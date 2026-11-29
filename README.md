@@ -172,10 +172,13 @@ npm install
 npm run dev
 ```
 
-Open <http://127.0.0.1:5173> and sign in as `admin` / `iCareAdmin@2026` (full
-dashboard) or `personnel` / `Staff@2026` (dashboard and reports only) — see
-[Accounts and signing in](#accounts-and-signing-in) for details and for adding
-staff. Production build: `npm run build`.
+Open <http://127.0.0.1:5173> (or go straight to
+<http://127.0.0.1:5173/login>) and sign in as `admin` / `iCareAdmin@2026` (full
+dashboard) or `personnel` / `Staff@2026` (dashboard and reports only). This is a
+staff-only app with no sign-up page: accounts are created by an administrator in
+**People**, and the mobile app's student login is separate — see
+[Accounts and signing in](#accounts-and-signing-in).
+Production build: `npm run build`.
 
 Sign-in is real JWT auth against the same Django API the phone uses — there is no
 seeded report or statistics data, so the dashboard starts empty until a student
@@ -199,9 +202,10 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with Expo Go on the phone (same Wi-Fi). Students register in
-the app before they can log in — the steps are in
-[Accounts and signing in](#accounts-and-signing-in). Screens live in
+Scan the QR code with Expo Go on the phone (same Wi-Fi). The app starts on the
+splash, then **Welcome Back!**; students register there with **Register** before
+they can log in (steps in [Accounts and signing in](#accounts-and-signing-in)).
+Staff do not use this app. Screens live in
 `mobile/src/app/` (Expo Router — each file is a route):
 
 | Route | Screen |
@@ -275,9 +279,25 @@ tunnel or an emulator alias. For a physical phone, start Django with
 
 ## Accounts and signing in
 
-There are two kinds of account, and they sign in to different apps. Both come
-from the seed command, so run `python manage.py seed_dummy_sis --with-admin
---with-staff` once before trying either.
+Students and staff do **not** share a login page: they use two different apps,
+and only students can register themselves. Both demo account types come from the
+seed command, so run `python manage.py seed_dummy_sis --with-admin --with-staff`
+once before trying either.
+
+### Which login page?
+
+| | Student | Staff / administrator |
+|---|---|---|
+| App | `mobile/` — Expo Go on the phone, or press `w` for the browser | `web/` — the browser dashboard |
+| Login screen | **Welcome Back!**, the first screen after the splash (`mobile/src/app/(auth)/login.jsx`) | the `/login` route, <http://127.0.0.1:5173/login> (`web/src/pages/LoginPage.jsx`, headed **Staff sign in**) |
+| Register | In the app: **Register** → Student Verification → Create Your Account | **No public sign-up.** An administrator creates staff accounts under **People** |
+| Credentials | the iCare username chosen at registration + password | `admin` / `personnel` demo accounts, or accounts created in **People** |
+| Password reset | no self-service reset yet | no self-service reset yet; `python manage.py changepassword <username>` |
+
+Opening the dashboard while signed out — or any protected page such as
+<http://127.0.0.1:5173/reports> — redirects to `/login`. Unknown paths also fall
+back to the dashboard, which does the same, so the login page is always the way
+in.
 
 ### Staff and administrators — web dashboard
 
