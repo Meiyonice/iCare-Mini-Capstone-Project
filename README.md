@@ -1,13 +1,83 @@
 # iCare — School Anonymous and Confidential Reporting and Management System
 
-Mini-capstone project. Three separate projects in one repository:
+Mini-capstone project. Students report bullying, harassment, safety and welfare
+concerns from a phone; school personnel and administrators triage them from a web
+dashboard. Three separate projects share one API and one database.
 
-| Folder | Stack | Who uses it |
+## What the system does
+
+A student verifies their identity against the school's Student Information
+System (SIS), creates an iCare account, and submits a concern — **anonymous** or
+**confidential** — with a description and optional photo evidence. The report
+gets a tracking code, a status (`pending` → `in progress` → `resolved`) and a
+conversation thread. Staff pick the report up in the dashboard, assign it to a
+case handler, change its status, reply, and leave internal notes the student
+never sees. Every action is written to an audit log.
+
+| Role | Uses | Can |
 |---|---|---|
-| `backend/` | Python, Django 6, Django REST Framework, SimpleJWT | both frontends |
-| `web/` | React 19 + Vite | school personnel and administrators |
-| `mobile/` | React Native (Expo SDK 58) | students, Android |
-| `mobile/assets/brand/`, `web/src/assets/brand/` | the supplied logo and background artwork, copied into each app | — |
+| **Student** | `mobile/` | Register, submit anonymous or confidential reports, follow status, chat with staff, read notifications |
+| **Personnel** | `web/` | See assigned and unassigned reports, reply, change status, write internal notes |
+| **Administrator** | `web/` | Everything personnel can, plus assignment, people, categories, grace-period settings and the audit log |
+
+Rules the backend enforces (the apps only display them):
+
+- **Anonymous** — the report is stored with no link to the student at all.
+  **Confidential** — the student is recorded for follow-up, but their identity is
+  never included in any staff payload. Both look the same on the dashboard.
+- **SIS verification** — only students whose enrollment status is `active` can
+  register. The SIS is simulated in `backend/sis/` so the project runs offline.
+- **Grace period** — after graduating, dropping or being expelled a student keeps
+  access for a configurable number of days (30 graduated, 7 dropped/expelled by
+  default). Sign-in is then refused, but no data is deleted.
+- **Tracking code** — a short human-readable code for a report, resolvable only
+  by the student who owns it.
+
+## How the pieces fit together
+
+```
+mobile/ (Expo app, students)   ─┐
+                                ├─ HTTP + JSON + JWT ─→ backend/ (Django REST) ─→ db.sqlite3
+web/ (React dashboard, staff)  ─┘                              │
+                                                               └─ media/ (photo evidence)
+```
+
+Both frontends talk only to `backend/`; neither touches the database directly.
+Auth is JWT: a short-lived access token plus a rotating refresh token.
+
+Stack: Django 6 + Django REST Framework + SimpleJWT · React 19 + Vite ·
+React Native 0.88 on Expo SDK 58 (Android, with a browser build for quick UI
+checks). Development uses SQLite; PostgreSQL is a configuration change.
+
+| Path | What lives there |
+|---|---|
+| `backend/config/` | settings, root URLs, health check |
+| `backend/accounts/` | user model, JWT auth, SIS registration, grace periods, people and settings admin |
+| `backend/reports/` | reports, messages, categories, attachments, staff endpoints, statistics |
+| `backend/audit/` | audit trail |
+| `backend/sis/` | simulated Student Information System |
+| `backend/requirements.txt` | pinned Python dependencies |
+| `web/src/api/`, `web/src/auth/` | fetch wrapper and session context |
+| `web/src/pages/`, `web/src/components/` | screens and shared UI |
+| `web/src/styles/` | design tokens and layout CSS |
+| `mobile/src/app/` | Expo Router screens — one file is one route |
+| `mobile/src/lib/` | API client, session storage, formatting |
+| `mobile/src/theme/`, `mobile/src/components/` | design tokens and shared UI |
+| `mobile/assets/brand/`, `web/src/assets/brand/` | the logo and background artwork each app uses |
+
+New to the codebase? Read these four files in order: `backend/config/settings.py`
+(what is configured), `backend/reports/models.py` (the data everything is built
+on), `web/src/App.jsx` (which dashboard page goes where), and
+`mobile/src/app/_layout.jsx` (session handling and route guards).
+
+## Contents
+
+- [What the system does](#what-the-system-does) · [How the pieces fit together](#how-the-pieces-fit-together)
+- [Prerequisites](#prerequisites) · [Cloning](#cloning) · [Fast path](#fast-path)
+- [1. Backend](#1-backend) · [2. Web dashboard](#2-web-dashboard) · [3. Mobile app](#3-mobile-app)
+- [Auth endpoints](#auth-endpoints) · [Report endpoints](#report-endpoints) · [Dashboard and administration endpoints](#dashboard-and-administration-endpoints)
+- [Demo credentials](#demo-credentials-development-only) · [Environment variables](#environment-variables)
+- [Troubleshooting](#troubleshooting) · [Notes](#notes) · [Working together (Git)](#working-together-git)
 
 ## Prerequisites
 
@@ -25,6 +95,36 @@ Nothing is generated at clone time except dependencies, the database and each
 developer's own `backend/.env`. That file holds local secrets and is never
 committed, so copy the example first (step 1) — the app falls back to safe
 development defaults, but every developer should have their own file.
+
+## Fast path
+
+Three terminals, in this order. The seed command only works after `migrate`, and
+both frontends need the API running.
+
+```bash
+# Terminal 1 — API on http://127.0.0.1:8000
+cd backend
+python -m venv .venv                                      # first time only
+source .venv/Scripts/activate                             # macOS/Linux: source .venv/bin/activate
+pip install -r requirements.txt
+cp .env.example .env                                      # first time only
+python manage.py migrate
+python manage.py seed_dummy_sis --with-admin --with-staff
+python manage.py runserver 127.0.0.1:8000
+
+# Terminal 2 — staff dashboard on http://127.0.0.1:5173
+cd web
+npm install
+npm run dev
+
+# Terminal 3 — student app: scan the QR code in Expo Go, or press w for the browser
+cd mobile
+npm install
+npx expo start
+```
+
+If something fails, see [Troubleshooting](#troubleshooting); the sections below
+explain each step in detail.
 
 ## 1. Backend
 
@@ -54,6 +154,14 @@ One-liner without activating the venv:
 ```bash
 cd backend && ./.venv/Scripts/python.exe manage.py runserver 127.0.0.1:8000
 ```
+
+`backend/requirements.txt` pins every Python dependency (Django, Django REST
+Framework, SimpleJWT, CORS headers, django-filter, python-dotenv, Pillow), so
+everyone runs the same versions. Always install with `pip install -r
+requirements.txt`; when you add a package, pin its version there and commit it.
+
+After pulling a change that touches `backend/*/models.py`, run
+`python manage.py migrate` again before starting the server.
 
 ## 2. Web dashboard
 
@@ -182,6 +290,41 @@ exist to prove the block and to test login/expiry behaviour.
 SIS passwords are hashed, so they cannot be read back from the admin — this
 command is the only place they appear in clear text.
 
+## Environment variables
+
+Each app reads its own file. All of them are git-ignored, and each has a
+committed `.example` to copy:
+
+| File | Variable | Meaning |
+|---|---|---|
+| `backend/.env` | `DJANGO_SECRET_KEY` | Signing key. Has an insecure development fallback; required to be real when `DJANGO_DEBUG=False` |
+| | `DJANGO_DEBUG` | `True` in development |
+| | `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost` — add your computer's LAN IP for a phone |
+| | `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Which dev-server origins may call the API (5173 dashboard, 8081 Expo web) |
+| | `POSTGRES_DB` + user/password/host/port | Empty means SQLite |
+| `web/.env` | `VITE_API_URL` | API address, default `http://127.0.0.1:8000` |
+| `mobile/.env` | `EXPO_PUBLIC_API_URL` | API address; by default taken from the Expo dev-server host |
+
+Only `VITE_*` and `EXPO_PUBLIC_*` values are readable by the browser or the app,
+so never put a secret in those files.
+
+## Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| `ModuleNotFoundError: No module named 'django'` | The virtualenv is not active — `source backend/.venv/Scripts/activate` |
+| Dashboard says "Failed to fetch" or shows a CORS error | Django is not running, or the dashboard origin is missing from `CORS_ALLOWED_ORIGINS` in `backend/.env` |
+| Phone can't reach the API | Start Django with `runserver 0.0.0.0:8000`, add your computer's LAN IP to `DJANGO_ALLOWED_HOSTS`, keep phone and laptop on the same Wi-Fi, and allow Python through the Windows firewall |
+| Android emulator can't reach the API | `127.0.0.1` is the emulator itself — set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000` in `mobile/.env` |
+| `Address already in use` | Another server is running. Use `runserver 127.0.0.1:8001`, `npm run dev -- --port 5174`, or `npx expo start --port 8082`, and point `VITE_API_URL` / `EXPO_PUBLIC_API_URL` at the new port |
+| Phone rejects the demo login | Students sign in with the **iCare username** they chose at registration, not their student ID |
+| A student cannot register | Only `active` enrollment records can register — use a `2023-001xx` record from the seed data |
+| Login refused after graduating or dropping | The grace period expired by design. Check People → Student access, or re-run `seed_dummy_sis` |
+| Dashboard is empty | Expected: no reports are seeded. Submit one from the app first |
+| Starting over with a clean database | Delete `backend/db.sqlite3`, then `python manage.py migrate && python manage.py seed_dummy_sis --with-admin --with-staff` |
+| Expo Go complains about the SDK version | `cd mobile && npm install`, then restart with `npx expo start -c` |
+| Anything that works in the browser but fails on the phone | Almost always networking: see the LAN IP rows above |
+
 ## Notes
 
 - Brand assets live with the apps that use them: `mobile/assets/brand/` and
@@ -232,6 +375,8 @@ git push -u origin feature/report-filters     # then open a pull request
   frontend that consumes them, so nobody's checkout breaks mid-week.
 - Line endings are normalised to LF by `.gitattributes`, so commits from Windows
   and macOS stay comparable.
+- After a pull that changes a model or migration, run `python manage.py migrate`
+  and restart the server; the API and both apps must run against the same schema.
 - **Progress:** backend, web dashboard and mobile app are all implemented and
   build clean: `manage.py check` passes, the dashboard builds with `npm run build`,
   and `npx expo export --platform android` produces an Android bundle.
