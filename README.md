@@ -75,6 +75,7 @@ on), `web/src/App.jsx` (which dashboard page goes where), and
 - [What the system does](#what-the-system-does) · [How the pieces fit together](#how-the-pieces-fit-together)
 - [Prerequisites](#prerequisites) · [Cloning](#cloning) · [Fast path](#fast-path)
 - [1. Backend](#1-backend) · [2. Web dashboard](#2-web-dashboard) · [3. Mobile app](#3-mobile-app)
+- [Accounts and signing in](#accounts-and-signing-in) · [Demo credentials](#demo-credentials-development-only)
 - [Auth endpoints](#auth-endpoints) · [Report endpoints](#report-endpoints) · [Dashboard and administration endpoints](#dashboard-and-administration-endpoints)
 - [Demo credentials](#demo-credentials-development-only) · [Environment variables](#environment-variables)
 - [Troubleshooting](#troubleshooting) · [Notes](#notes) · [Working together (Git)](#working-together-git)
@@ -172,8 +173,9 @@ npm run dev
 ```
 
 Open <http://127.0.0.1:5173> and sign in as `admin` / `iCareAdmin@2026` (full
-dashboard) or `personnel` / `Staff@2026` (dashboard and reports only).
-Production build: `npm run build`.
+dashboard) or `personnel` / `Staff@2026` (dashboard and reports only) — see
+[Accounts and signing in](#accounts-and-signing-in) for details and for adding
+staff. Production build: `npm run build`.
 
 Sign-in is real JWT auth against the same Django API the phone uses — there is no
 seeded report or statistics data, so the dashboard starts empty until a student
@@ -197,7 +199,9 @@ npm install
 npx expo start
 ```
 
-Scan the QR code with Expo Go on the phone (same Wi-Fi). Screens live in
+Scan the QR code with Expo Go on the phone (same Wi-Fi). Students register in
+the app before they can log in — the steps are in
+[Accounts and signing in](#accounts-and-signing-in). Screens live in
 `mobile/src/app/` (Expo Router — each file is a route):
 
 | Route | Screen |
@@ -269,10 +273,68 @@ tunnel or an emulator alias. For a physical phone, start Django with
 | `GET /api/notifications/` | student | Own notifications (`?unread=1`), plus `POST …/<id>/read/` and `…/read-all/` |
 | `GET /api/audit/` | admin | Audit trail (filters: `action`, `search`, paginated) |
 
+## Accounts and signing in
+
+There are two kinds of account, and they sign in to different apps. Both come
+from the seed command, so run `python manage.py seed_dummy_sis --with-admin
+--with-staff` once before trying either.
+
+### Staff and administrators — web dashboard
+
+1. Start the API and the dashboard as in the [fast path](#fast-path).
+2. Open <http://127.0.0.1:5173>. The form is headed **Staff sign in**.
+3. Use one of the demo accounts:
+
+   | Username | Password | Role | Sees |
+   |---|---|---|---|
+   | `admin` | `iCareAdmin@2026` | Administrator | Dashboard, Reports, People, Categories, Audit log, Settings |
+   | `personnel` | `Staff@2026` | School personnel | Dashboard and Reports only |
+
+4. To add a real staff account: sign in as `admin` → **People** → **+ Add
+   personnel**, then choose the role (personnel or administrator). A new account
+   can sign in immediately; **Disable** on its row blocks sign-in without
+   deleting anything.
+
+`manage.py createsuperuser` only creates a Django admin login for
+<http://127.0.0.1:8000/admin/> — it does **not** grant dashboard rights, because
+the default role of a new account is `student`. Create dashboard accounts from
+**People**, or re-run `seed_dummy_sis --with-admin` to restore the `admin`
+account above.
+
+### Students — mobile app
+
+Registration is a one-time, two-stage flow. Afterwards the student signs in with
+the iCare username they chose — not their student ID.
+
+1. Start the mobile app and open it in Expo Go, or press `w` for the browser.
+2. On **Welcome Back!** tap **Register** at the bottom of the screen.
+3. **Student Verification** — enter a student ID and that student's *school*
+   password, then tap **Verify Student**. Use an active record, for example
+   `2023-00101` with `Sis@2026` (Ana Reyes); `2023-00102` and `2023-00103` work
+   too. Graduated, dropped and expelled records are rejected on purpose.
+4. **Create Your Account** — choose a username, a password of at least 8
+   characters, and confirm it. The app signs you in straight away.
+5. On later visits, sign in on **Welcome Back!** with that username and password.
+
+The student ID is used only at verification: the school record and the iCare
+account are separate, and one student ID can be registered once. To try
+registration again, use another active ID (`2023-00102`, `2023-00103`). If a
+demo student's school password stops working, restore it with
+`python manage.py seed_dummy_sis --reset-passwords`; that resets SIS passwords
+only and leaves registered iCare accounts alone.
+
+### Why a student cannot sign in to the dashboard
+
+Both apps call the same `/api/auth/login/`, but the dashboard is for staff: a
+student account has no staff navigation or data, and every staff endpoint checks
+the role and returns `403` for it. Likewise, staff accounts never appear in the
+mobile app.
+
 ## Demo credentials (development only)
 
-`python manage.py seed_dummy_sis --with-admin` prints the full table, including
-each student's current access date. In short:
+`python manage.py seed_dummy_sis --with-admin --with-staff` prints the full
+table, including each student's current access date and any registered iCare
+account. In short:
 
 | Who | Credentials |
 |---|---|
