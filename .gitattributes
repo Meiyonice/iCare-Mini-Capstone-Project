@@ -1,0 +1,26 @@
+# Normalise line endings: LF in the repository on every operating system.
+# Windows checkouts stay LF too, which Python, Node and Expo all accept.
+* text=auto eol=lf
+
+# Shell and Clojure/Docker-style scripts must keep LF.
+*.sh text eol=lf
+
+# Windows-only launch scripts keep CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary assets: never diff, merge or convert.
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.ico binary
+*.pdf binary
+*.ttf binary
+*.otf binary
+
+# Lockfiles are generated; keep them out of diffs during merges that do not
+# touch dependencies.
+package-lock.json -diff

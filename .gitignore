@@ -1,0 +1,33 @@
+# Python / Django
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.sqlite3-journal
+.venv/
+venv/
+backend/.venv/
+backend/media/
+backend/staticfiles/
+.env
+.env.local
+
+# Node / frontends
+node_modules/
+web/dist/
+mobile/.expo/
+mobile/dist/
+mobile/web-build/
+npm-debug.log*
+yarn-error.log*
+*.log
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local screenshots and chat tooling (not source)
+screenshots/
+.freebuff/
+.cloud-attachments/

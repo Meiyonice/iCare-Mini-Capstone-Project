@@ -1,0 +1,213 @@
+import secrets
+import uuid
+from pathlib import Path
+
+from django.db import models, transaction
+from django.utils import timezone
+
+from reports.validators import validate_attachment
+
+TRACKING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no I/O/0/1 lookalikes
+
+
+def generate_tracking_code(length=10):
+    chars = [secrets.choice(TRACKING_ALPHABET) for _ in range(length)]
+    return "".join(chars[:5]) + "-" + "".join(chars[5:])
+
+
+class Category(models.Model):
+    """Report categories, managed by the administrator."""
+
+    name = models.CharField(max_length=120, unique=True)
+    slug = models.SlugField(max_length=120, unique=True)
+    icon = models.CharField(
+        max_length=40,
+        blank=True,
+        help_text="Icon key used by the mobile and web apps, e.g. 'bullying'.",
+    )
+    order = models.PositiveSmallIntegerField(default=0)
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        ordering = ["order", "name"]
+        verbose_name_plural = "Categories"
+
+    def __str__(self):
+        return self.name
+
+
+class ReportType(models.TextChoices):
+    ANONYMOUS = "anonymous", "Anonymous"
+    CONFIDENTIAL = "confidential", "Confidential"
+
+
+class ReportStatus(models.TextChoices):
+    SUBMITTED = "submitted", "Submitted"
+    UNDER_REVIEW = "under_review", "In Review"
+    IN_PROGRESS = "in_progress", "In Progress"
+    AWAITING_INFO = "awaiting_info", "Awaiting Additional Information"
+    RESOLVED = "resolved", "Resolved"
+    CLOSED = "closed", "Closed"
+
+
+class ReportSequence(models.Model):
+    """Single row, so report numbers are unique and gap-free under concurrency."""
+
+    last_number = models.PositiveIntegerField(default=1000)
+
+    def __str__(self):
+        return f"last report number: {self.last_number}"
+
+
+class Report(models.Model):
+    report_number = models.PositiveIntegerField(unique=True, editable=False)
+    tracking_code = models.CharField(max_length=16, unique=True, editable=False)
+
+    report_type = models.CharField(max_length=20, choices=ReportType.choices)
+    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="reports")
+
+    title = models.CharField(max_length=160)
+    description = models.TextField(max_length=5000)
+    status = models.CharField(
+        max_length=24, choices=ReportStatus.choices, default=ReportStatus.SUBMITTED
+    )
+
+    # Always stored, so the submitting student can see the report in My Reports
+    # and hold a conversation. Staff-facing serializers never include it for
+    # anonymous reports — see reports/serializers.py in Phase 3.
+    submitted_by = models.ForeignKey(
+        "accounts.User", on_delete=models.PROTECT, related_name="reports_submitted"
+    )
+    assigned_to = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reports_assigned",
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    last_activity_at = models.DateTimeField(default=timezone.now)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+    closed_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [
+            models.Index(fields=["status", "-created_at"]),
+            models.Index(fields=["report_type"]),
+            models.Index(fields=["assigned_to", "status"]),
+        ]
+
+    def __str__(self):
+        return f"Report #{self.report_number} — {self.title}"
+
+    def save(self, *args, **kwargs):
+        if self._state.adding:
+            with transaction.atomic():
+                sequence, _ = ReportSequence.objects.select_for_update().get_or_create(
+                    pk=1, defaults={"last_number": 1000}
+                )
+                if not self.report_number:
+                    sequence.last_number += 1
+                    sequence.save(update_fields=["last_number"])
+                    self.report_number = sequence.last_number
+                if not self.tracking_code:
+                    while True:
+                        code = generate_tracking_code()
+                        if not Report.objects.filter(tracking_code=code).exists():
+                            self.tracking_code = code
+                            break
+        super().save(*args, **kwargs)
+
+    @property
+    def is_anonymous(self):
+        return self.report_type == ReportType.ANONYMOUS
+
+    def touch(self):
+        self.last_activity_at = timezone.now()
+        self.save(update_fields=["last_activity_at", "updated_at"])
+
+
+def attachment_upload_path(instance, filename):
+    suffix = Path(filename).suffix.lower()
+    return f"reports/{instance.report_id}/{uuid.uuid4().hex}{suffix}"
+
+
+class AttachmentKind(models.TextChoices):
+    IMAGE = "image", "Image"
+    VIDEO = "video", "Video"
+    AUDIO = "audio", "Audio"
+    DOCUMENT = "document", "Document"
+
+
+class ReportAttachment(models.Model):
+    report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name="attachments")
+    kind = models.CharField(
+        max_length=16, choices=AttachmentKind.choices, default=AttachmentKind.IMAGE
+    )
+    file = models.FileField(upload_to=attachment_upload_path, validators=[validate_attachment])
+    original_name = models.CharField(max_length=255, blank=True)
+    mime_type = models.CharField(max_length=120, blank=True)
+    size_bytes = models.PositiveIntegerField(default=0)
+    uploaded_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at"]
+
+    def __str__(self):
+        return self.original_name or Path(self.file.name).name
+
+
+class SenderRole(models.TextChoices):
+    STUDENT = "student", "Student"
+    STAFF = "staff", "School Personnel"
+
+
+class ReportMessage(models.Model):
+    report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name="messages")
+    sender = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    sender_role = models.CharField(max_length=16, choices=SenderRole.choices)
+    body = models.TextField(max_length=5000)
+
+    # Internal notes are for authorized personnel only and must never be sent to
+    # the student app. The API filters on this field, not the frontend.
+    is_internal = models.BooleanField(default=False)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_by_student_at = models.DateTimeField(null=True, blank=True)
+    read_by_staff_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["created_at"]
+        indexes = [models.Index(fields=["report", "is_internal"])]
+
+    def __str__(self):
+        label = "internal note" if self.is_internal else "message"
+        return f"{label} on report #{self.report.report_number}"
+
+
+class ReportStatusHistory(models.Model):
+    report = models.ForeignKey(
+        Report, on_delete=models.CASCADE, related_name="status_history"
+    )
+    from_status = models.CharField(max_length=24, choices=ReportStatus.choices, blank=True)
+    to_status = models.CharField(max_length=24, choices=ReportStatus.choices)
+    changed_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    note = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name_plural = "Report status history"
+
+    def __str__(self):
+        return f"#{self.report.report_number}: {self.from_status or '—'} → {self.to_status}"

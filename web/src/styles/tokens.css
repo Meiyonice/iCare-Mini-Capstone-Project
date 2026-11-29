@@ -1,0 +1,86 @@
+/*
+ * iCare design tokens — sampled pixel-by-pixel from the supplied backgrounds
+ * (bg/*.png) and the eight Figma screens. Mobile mirrors these in
+ * mobile/src/theme/tokens.js. Change a value here and in both places, or the
+ * two apps drift apart.
+ */
+
+:root {
+  /* Brand purple ramp */
+  --brand-900: #512d8b; /* splash, status bar, dashboard sidebar */
+  --brand-800: #53318d; /* splash top gradient */
+  --brand-700: #5c3598; /* primary buttons, Submit-a-Concern card */
+  --brand-600: #5f389c; /* active filter chip */
+  --brand-500: #7c58b8; /* hover / secondary interactive */
+
+  /* Lavender ramp */
+  --lav-400: #d5b8f1; /* card borders, dividers, selected outline */
+  --lav-300: #dec0f6; /* idle chip fill, icon tint */
+  --lav-200: #e2c8f9; /* page background */
+  --lav-100: #eddefb; /* subtle fill */
+
+  /* Surfaces */
+  --surface: #efe2fd; /* report cards */
+  --surface-raised: #f2e2fc; /* tab bar, floating bars */
+  --surface-input: #eddffd; /* text fields */
+  --surface-page: #ffffff; /* dashboard canvas (web) */
+
+  /* Wave accents baked into the background PNGs — for CSS gradients only */
+  --wave-light: #cfb0ee;
+  --wave-mid: #cca7ea;
+  --wave-deep: #a177cf;
+
+  /* Text */
+  --text-primary: #160033;
+  --text-secondary: #4c2d77;
+  --text-muted: #7b62a3;
+  --text-on-brand: #ffffff;
+
+  /* Status pills */
+  --status-submitted-bg: #e6d9fb;
+  --status-submitted-fg: #5c3598;
+  --status-review-bg: #fbe0c0;
+  --status-review-fg: #a9691f;
+  --status-progress-bg: #fbe0c0;
+  --status-progress-fg: #a9691f;
+  --status-info-bg: #d8e6fb; /* awaiting additional information */
+  --status-info-fg: #2d5590;
+  --status-resolved-bg: #bee4db;
+  --status-resolved-fg: #2f6f5a;
+  --status-closed-bg: #ded7e6;
+  --status-closed-fg: #4a4354;
+
+  /* Feedback */
+  --danger: #b3261e;
+  --danger-bg: #fbe2e0;
+  --success: #2f6f5a;
+
+  /* Shape */
+  --radius-card: 22px;
+  --radius-input: 20px;
+  --radius-button: 22px;
+  --radius-pill: 999px;
+  --radius-sm: 12px;
+
+  /* Spacing scale used by the mobile screens (20px gutters, 18px card padding) */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-10: 40px;
+
+  /* Type */
+  --font-sans: 'Poppins', 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --text-display: 56px;
+  --text-title: 26px;
+  --text-section: 19px;
+  --text-body: 15px;
+  --text-caption: 13px;
+
+  /* Elevation — soft, low-contrast, as in the mockups */
+  --shadow-card: 0 6px 18px rgba(81, 45, 139, 0.08);
+  --shadow-raised: 0 10px 30px rgba(81, 45, 139, 0.14);
+}
