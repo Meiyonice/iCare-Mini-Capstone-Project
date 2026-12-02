@@ -11,15 +11,71 @@ iCare links the two with a OneToOne field, which also guarantees a student ID ca
 only ever be registered once.
 """
 
-from django.contrib.auth.models import AbstractUser
+from django.contrib.auth.models import AbstractUser, BaseUserManager
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
+from pathlib import Path
+import uuid
+
+
+def avatar_upload_path(instance, filename):
+    suffix = Path(filename).suffix.lower() or ".jpg"
+    return f"avatars/{instance.pk or 'new'}/{uuid.uuid4().hex}{suffix}"
+
+
+class UserManager(BaseUserManager):
+    """
+    Accounts sign in with an Account ID only, so there is no email parameter.
+
+    Django's stock manager always passes ``email`` to the model, which no longer
+    exists here; this manager keeps ``create_user``/``create_superuser`` working
+    (including ``createsuperuser`` and the test helpers).
+    """
+
+    use_in_migrations = True
+
+    def _create_user(self, username, password, **extra_fields):
+        if not username:
+            raise ValueError("An Account ID is required.")
+        user = self.model(username=username, **extra_fields)
+        user.set_password(password)
+        user.save(using=self._db)
+        return user
+
+    def create_user(self, username, password=None, **extra_fields):
+        extra_fields.setdefault("is_staff", False)
+        extra_fields.setdefault("is_superuser", False)
+        return self._create_user(username, password, **extra_fields)
+
+    def create_superuser(self, username, password=None, **extra_fields):
+        extra_fields.setdefault("is_staff", True)
+        extra_fields.setdefault("is_superuser", True)
+        if extra_fields.get("is_staff") is not True:
+            raise ValueError("Superuser must have is_staff=True.")
+        if extra_fields.get("is_superuser") is not True:
+            raise ValueError("Superuser must have is_superuser=True.")
+        return self._create_user(username, password, **extra_fields)
 
 
 class Role(models.TextChoices):
     STUDENT = "student", "Student"
-    PERSONNEL = "personnel", "School Personnel"
+    PERSONNEL = "personnel", "Staff"
+    COORDINATOR = "coordinator", "Coordinator"
     ADMIN = "admin", "Administrator"
+
+
+# Roles that belong to the staff-facing dashboard. Coordinator is a distinct
+# role with its own workflows, not a renamed Staff account.
+STAFF_ROLES = (Role.PERSONNEL, Role.COORDINATOR, Role.ADMIN)
+
+
+class ThemePreference(models.TextChoices):
+    """Per-account appearance choice. Never a system-wide setting."""
+
+    LIGHT = "light", "Light"
+    DARK = "dark", "Dark"
+    SYSTEM = "system", "System"
 
 
 class AccessState(models.TextChoices):
@@ -30,8 +86,16 @@ class AccessState(models.TextChoices):
 
 
 class User(AbstractUser):
+    # iCare identifies people by Account ID; email is not collected or stored.
+    email = None
+
     role = models.CharField(max_length=20, choices=Role.choices, default=Role.STUDENT)
     full_name = models.CharField(max_length=150, blank=True)
+
+    objects = UserManager()
+
+    # `createsuperuser` should ask for an Account ID and password only.
+    REQUIRED_FIELDS = []
 
     # Students only: the verified SIS record this account was created from.
     student_record = models.OneToOneField(
@@ -54,6 +118,61 @@ class User(AbstractUser):
     )
 
     must_change_password = models.BooleanField(default=False)
+
+    # Explicit safeguarding permission. Being an administrator or coordinator
+    # never grants it automatically; it is assigned and audited separately.
+    safeguarding_approver = models.BooleanField(
+        default=False,
+        help_text="May approve anonymous identity disclosure requests.",
+    )
+    # Assignment recommendation factor: staff can mark themselves unavailable.
+    is_available = models.BooleanField(
+        default=True,
+        help_text="Consider this account when recommending report assignees.",
+    )
+
+    avatar = models.ImageField(
+        upload_to=avatar_upload_path,
+        null=True,
+        blank=True,
+        help_text="Profile picture, cropped square and resized by the server.",
+    )
+
+    # Ordinary contact details: the account holder may change these at once.
+    # Account ID remains the sign-in identifier, so this is contact information
+    # only; nothing in iCare delivers mail unless a mail backend is configured.
+    contact_email = models.EmailField(
+        blank=True,
+        default="",
+        help_text="Contact email (institutional preferred). Optional.",
+    )
+    contact_number = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        help_text="Mobile or landline contact number. Optional.",
+    )
+
+    # Per-account appearance, chosen in Account → Personalization.
+    theme_preference = models.CharField(
+        max_length=10,
+        choices=ThemePreference.choices,
+        default=ThemePreference.SYSTEM,
+    )
+
+    # Soft deletion: the row and every report, message and audit record stay in
+    # place; only sign-in is blocked. This keeps history readable without
+    # resurrecting a deleted identity.
+    deleted_at = models.DateTimeField(null=True, blank=True, db_index=True)
+    deleted_by = models.ForeignKey(
+        "self",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="deleted_accounts",
+    )
+    deletion_reason = models.CharField(max_length=255, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -72,7 +191,13 @@ class User(AbstractUser):
         return self.role == Role.STUDENT
 
     @property
+    def is_deleted(self):
+        return self.deleted_at is not None
+
+    @property
     def access_state(self):
+        if self.is_deleted:
+            return AccessState.DISABLED
         if not self.is_active:
             return AccessState.DISABLED
         if self.access_expires_at is None:
@@ -83,7 +208,7 @@ class User(AbstractUser):
 
     def has_active_access(self, at=None):
         """Backend source of truth for 'may this account use iCare right now?'."""
-        if not self.is_active:
+        if self.is_deleted or not self.is_active:
             return False
         if not self.is_student:
             return True
@@ -111,6 +236,15 @@ class SystemSettings(models.Model):
         help_text="Days before expiry at which students are notified, e.g. [30, 7].",
     )
 
+    # Report handling targets. They are shown as "overdue" in the coordinator
+    # dashboard and never change a report's priority automatically.
+    acknowledge_within_hours = models.PositiveSmallIntegerField(default=24)
+    followup_within_hours = models.PositiveSmallIntegerField(default=72)
+    # How long an approved identity disclosure stays readable.
+    disclosure_access_hours = models.PositiveSmallIntegerField(default=72)
+    # How many recommended assignees the coordinator sees.
+    recommendation_count = models.PositiveSmallIntegerField(default=5)
+
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -137,8 +271,23 @@ class Notification(models.Model):
         ACCESS_EXPIRING = "access_expiring", "Access expiring soon"
         ACCESS_EXPIRED = "access_expired", "Access expired"
         REPORT_UPDATE = "report_update", "Report update"
+        NEW_REPORT = "new_report", "New report submitted"
+        REPORT_ASSIGNED = "report_assigned", "Report assigned"
         NEW_MESSAGE = "new_message", "New message"
+        SECURITY_ALERT = "security_alert", "Security alert"
         SYSTEM = "system", "System announcement"
+        ANNOUNCEMENT = "announcement", "Announcement"
+        MAINTENANCE = "maintenance", "Maintenance notice"
+        REPORT_TRIAGE = "report_triage", "Report awaiting triage"
+        ASSIGNMENT_PENDING = "assignment_pending", "Assignment awaiting approval"
+        ASSIGNMENT_ACK_DELAYED = "assignment_ack_delayed", "Assignment not acknowledged"
+        REPORT_OVERDUE = "report_overdue", "Report overdue"
+        CRITICAL_ESCALATION = "critical_escalation", "Critical escalation"
+        REASSIGNMENT = "reassignment", "Report reassigned"
+        DISCLOSURE_REQUEST = "disclosure_request", "Identity disclosure request"
+        DISCLOSURE_DECISION = "disclosure_decision", "Identity disclosure decision"
+        DISCLOSURE_ACCESS = "disclosure_access", "Identity disclosure access"
+        DISCLOSURE_REVOKED = "disclosure_revoked", "Identity disclosure revoked"
 
     user = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="notifications"
@@ -153,6 +302,11 @@ class Notification(models.Model):
         on_delete=models.SET_NULL,
         related_name="notifications",
     )
+
+    # Announcement this notification belongs to, if any. Stored as a plain id
+    # (announcements are archived, never deleted) so the two apps do not need a
+    # circular migration.
+    announcement_id = models.PositiveIntegerField(null=True, blank=True, db_index=True)
 
     # Prevents the daily job from sending the same reminder twice.
     dedupe_key = models.CharField(
@@ -172,3 +326,65 @@ class Notification(models.Model):
     @property
     def is_read(self):
         return self.read_at is not None
+
+
+class ProfileChangeRequest(models.Model):
+    """
+    A request to change official institutional information.
+
+    Ordinary details (contact email, phone, picture, password) are edited
+    directly. Official details (name, department, position) are only applied
+    after another administrator approves the request, so the record keeps who
+    asked, what it said before, why, and who decided.
+    """
+
+    class Field(models.TextChoices):
+        FULL_NAME = "full_name", "Full name"
+        DEPARTMENT = "department", "Department"
+        POSITION = "position", "Position"
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Pending review"
+        APPROVED = "approved", "Approved"
+        REJECTED = "rejected", "Rejected"
+
+    user = models.ForeignKey(
+        "accounts.User", on_delete=models.CASCADE, related_name="profile_change_requests"
+    )
+    field = models.CharField(max_length=20, choices=Field.choices)
+    current_value = models.TextField(blank=True)
+    requested_value = models.TextField()
+    reason = models.TextField(blank=True)
+    status = models.CharField(
+        max_length=10, choices=Status.choices, default=Status.PENDING, db_index=True
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="decided_profile_change_requests",
+    )
+    decision_reason = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Profile change request"
+        verbose_name_plural = "Profile change requests"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "field"],
+                condition=Q(status="pending"),
+                name="unique_pending_profile_change",
+            )
+        ]
+        indexes = [models.Index(fields=["status", "created_at"])]
+
+    def __str__(self):
+        return f"{self.get_field_display()} → {self.user_id} ({self.status})"
+
+    @property
+    def field_label(self):
+        return self.get_field_display()

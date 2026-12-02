@@ -54,7 +54,9 @@ INSTALLED_APPS = [
     "sis",
     "accounts",
     "reports",
+    "disclosure",
     "audit",
+    "announcements",
 ]
 
 MIDDLEWARE = [
@@ -151,7 +153,13 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.UserRateThrottle",
     ),
     # "auth" covers the public verify / register / login endpoints.
-    "DEFAULT_THROTTLE_RATES": {"anon": "60/min", "user": "600/min", "auth": "10/min"},
+    # "track" covers reference + secret report lookups.
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min",
+        "user": "600/min",
+        "auth": "10/min",
+        "track": "10/min",
+    },
     "DATETIME_FORMAT": "iso-8601",
 }
 

@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 
 import logoPale from '../assets/brand/logo-pale.png';
+import Icon from '../components/Icon';
 import { ErrorBanner } from '../components/ui';
 import { useAuth } from '../auth/AuthContext';
 
@@ -58,22 +59,45 @@ const HIGHLIGHTS = [
 
 export default function LoginPage() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, logout, user } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [remember, setRemember] = useState(true);
+  const [forgot, setForgot] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const passwordChanged = new URLSearchParams(window.location.search).get('changed') === '1';
+  const showDemo = !import.meta.env.PROD;
 
   const onSubmit = async (event) => {
     event.preventDefault();
     setError('');
     setBusy(true);
-    const result = await login(username, password);
+    const result = await login(username, password, remember);
     setBusy(false);
-    if (result.ok) navigate('/', { replace: true });
-    else setError(result.error);
+
+    if (!result.ok) {
+      setError(result.error);
+      return;
+    }
+
+    // Student accounts are valid iCare logins, but they belong in the mobile
+    // app — this portal is for staff and administrators only.
+    if (result.user?.role === 'student') {
+      await logout();
+      setPassword('');
+      setError(
+        'This portal is for staff and administrators. Students sign in from the iCare mobile app.',
+      );
+      return;
+    }
+
+    navigate('/', { replace: true });
   };
+
+  // Staff already signed in have no business on this screen.
+  if (user && user.role !== 'student') return <Navigate to="/" replace />;
 
   return (
     <div className="login-shell">
@@ -118,14 +142,16 @@ export default function LoginPage() {
             <strong>iCare</strong>
           </div>
 
-          <span className="login-eyebrow">Staff portal</span>
-          <h1>Welcome back</h1>
-          <p className="sub">Sign in with your school-issued staff account to review student concerns.</p>
+          <h1>Welcome Back!</h1>
+          <p className="sub">Please enter your login details below.</p>
 
+          {passwordChanged ? (
+            <div className="success-banner">Password changed. Sign in with your new password.</div>
+          ) : null}
           <ErrorBanner message={error} />
 
           <div className="field">
-            <label htmlFor="username">Username</label>
+            <label htmlFor="username">Account ID</label>
             <div className="login-input">
               <UserIcon />
               <input
@@ -133,7 +159,7 @@ export default function LoginPage() {
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
                 autoComplete="username"
-                placeholder="e.g. personnel"
+                placeholder="Enter your account id"
                 required
               />
             </div>
@@ -157,11 +183,37 @@ export default function LoginPage() {
                 type="button"
                 onClick={() => setShowPassword((value) => !value)}
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
+                title={showPassword ? 'Hide password' : 'Show password'}
               >
-                {showPassword ? 'Hide' : 'Show'}
+                <Icon name="eye" size={18} />
               </button>
             </div>
           </div>
+
+          <div className="login-row">
+            <label className="login-check">
+              <input
+                type="checkbox"
+                checked={remember}
+                onChange={(event) => setRemember(event.target.checked)}
+              />
+              <span>Remember me</span>
+            </label>
+            <button
+              type="button"
+              className="login-link"
+              onClick={() => setForgot((value) => !value)}
+            >
+              Forgot password?
+            </button>
+          </div>
+
+          {forgot ? (
+            <p className="login-hint">
+              Staff passwords are reset by an administrator under <strong>People &amp; access</strong>.
+              Contact the Guidance Office if you cannot sign in.
+            </p>
+          ) : null}
 
           <button className="btn login-submit" type="submit" disabled={busy}>
             {busy ? (
@@ -174,18 +226,29 @@ export default function LoginPage() {
             )}
           </button>
 
-          <div className="login-demo">
-            <strong>Demo accounts</strong>
-            <div className="row">
-              <span>Administrator</span>
-              <code>admin · iCareAdmin@2026</code>
+          {showDemo ? (
+            <div className="login-demo">
+              <strong>Demo accounts</strong>
+              <div className="row">
+                <span>Administrator</span>
+                <code>ADM-2026-001 · iCareAdmin@2026</code>
+              </div>
+              <div className="row">
+                <span>Coordinator</span>
+                <code>CRD-2026-001 · Coordinator@2026</code>
+              </div>
+              <div className="row">
+                <span>Staff</span>
+                <code>STF-2026-0001 · Staff@2026</code>
+              </div>
             </div>
-            <div className="row">
-              <span>School personnel</span>
-              <code>personnel · Staff@2026</code>
-            </div>
-          </div>
+          ) : null}
 
+          <div className="login-divider" aria-hidden="true" />
+
+          <p className="login-legal">
+            Authorized staff only. Account credentials are issued by the school administrator.
+          </p>
           <p className="login-foot">Students sign in from the iCare mobile app.</p>
         </form>
       </section>

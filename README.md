@@ -1,464 +1,569 @@
-# iCare — School Anonymous and Confidential Reporting and Management System
+# iCare — School Reporting and Case Management System
 
-Mini-capstone project. Students report bullying, harassment, safety and welfare
-concerns from a phone; school personnel and administrators triage them from a web
-dashboard. Three separate projects share one API and one database.
+iCare lets students report bullying, harassment, safety and welfare concerns from a
+phone, and lets school staff and administrators review those concerns from a web
+dashboard. Students can report **anonymously** or **confidentially**, attach photo
+evidence, follow the case, and chat with staff. Every staff action is written to an
+audit log.
 
-## What the system does
-
-A student verifies their identity against the school's Student Information
-System (SIS), creates an iCare account, and submits a concern — **anonymous** or
-**confidential** — with a description and optional photo evidence. The report
-gets a tracking code, a status (`pending` → `in progress` → `resolved`) and a
-conversation thread. Staff pick the report up in the dashboard, assign it to a
-case handler, change its status, reply, and leave internal notes the student
-never sees. Every action is written to an audit log.
-
-| Role | Uses | Can |
-|---|---|---|
-| **Student** | `mobile/` | Register, submit anonymous or confidential reports, follow status, chat with staff, read notifications |
-| **Personnel** | `web/` | See assigned and unassigned reports, reply, change status, write internal notes |
-| **Administrator** | `web/` | Everything personnel can, plus assignment, people, categories, grace-period settings and the audit log |
-
-Rules the backend enforces (the apps only display them):
-
-- **Anonymous** — the report is stored with no link to the student at all.
-  **Confidential** — the student is recorded for follow-up, but their identity is
-  never included in any staff payload. Both look the same on the dashboard.
-- **SIS verification** — only students whose enrollment status is `active` can
-  register. The SIS is simulated in `backend/sis/` so the project runs offline.
-- **Grace period** — after graduating, dropping or being expelled a student keeps
-  access for a configurable number of days (30 graduated, 7 dropped/expelled by
-  default). Sign-in is then refused, but no data is deleted.
-- **Tracking code** — a short human-readable code for a report, resolvable only
-  by the student who owns it.
-
-## How the pieces fit together
+The repository contains three projects that share one Django API and one database:
 
 ```
-mobile/ (Expo app, students)   ─┐
+mobile/  (Expo app, students)  ─┐
                                 ├─ HTTP + JSON + JWT ─→ backend/ (Django REST) ─→ db.sqlite3
-web/ (React dashboard, staff)  ─┘                              │
-                                                               └─ media/ (photo evidence)
+web/     (React dashboard)     ─┘                              └─ media/ (evidence + avatars)
 ```
 
-Both frontends talk only to `backend/`; neither touches the database directly.
-Auth is JWT: a short-lived access token plus a rotating refresh token.
+| Role | App | Main abilities |
+|---|---|---|
+| **Student** | `mobile/` | Register with the school SIS, submit anonymous/confidential reports, track progress, chat, read notifications |
+| **Staff** | `web/` | See assigned and unassigned reports, reply, change status, write internal notes |
+| **Coordinator** | `web/` | Triage the whole caseload, approve assignments and reassignments, set priority, monitor acknowledgement and follow-up targets, escalate, and manage identity disclosure |
+| **Administrator** | `web/` | Everything coordinators and personnel can do, plus people and access management, categories, audit log, security log, system metrics and settings |
 
-Stack: Django 6 + Django REST Framework + SimpleJWT · React 19 + Vite ·
-React Native 0.88 on Expo SDK 58 (Android, with a browser build for quick UI
-checks). Development uses SQLite; PostgreSQL is a configuration change.
+Privacy rules are enforced by the API, not only by the UI:
 
-| Path | What lives there |
+- **Anonymous reports** never show the student's name, Account ID or student ID to
+  staff. The identity is retained internally so the report cannot be lost, but it is
+  never included in a staff response. The single exception is a recorded, two-person
+  safeguarding disclosure: one administrator or coordinator requests it, a different
+  one approves it, access is time-limited and revocable, and every reveal is logged.
+- **Confidential reports** reveal the student only after the report is assigned to a
+  case handler; the unassigned queue shows a non-identifying summary.
+- **Conflict of interest** — a report can list the staff members it is about. Those
+  staff members cannot see, open, be assigned to, or administer that report.
+- **Anonymous tracking** — when an anonymous report is submitted, the student gets a
+  one-time **secret code** in addition to the reference. Reference + secret code lets
+  them check the report later without signing in.
+
+---
+
+## Requirements
+
+Install these first:
+
+| Tool | Version used | Check with |
+|---|---|---|
+| Python | 3.12+ (tested on 3.14) | `python --version` |
+| Node.js + npm | Node 20+ (tested on 24) | `node --version`, `npm --version` |
+| Expo Go (phone) | latest from the app store | — |
+| Git | any recent version | `git --version` |
+
+Windows users: use **PowerShell**. Run `npm.cmd` instead of `npm` if PowerShell blocks
+`npm.ps1`; the commands below work either way when you activate the Python virtual
+environment first.
+
+---
+
+## Setup and run — step by step
+
+Run the three parts in this order. The API must be running before either frontend can
+sign in.
+
+### Part 1 — Backend API
+
+1. Open a terminal at the repository root and go to the backend folder:
+
+   ```powershell
+   cd backend
+   ```
+
+2. Create a Python virtual environment (first time only):
+
+   ```powershell
+   python -m venv .venv
+   ```
+
+3. Activate it.
+
+   PowerShell:
+
+   ```powershell
+   .\.venv\Scripts\Activate.ps1
+   ```
+
+   macOS / Linux:
+
+   ```bash
+   source .venv/bin/activate
+   ```
+
+   If PowerShell refuses to run the activation script, either allow it for the
+   current window or skip activation and prefix later commands with
+   `.\.venv\Scripts\python.exe`.
+
+4. Install the Python packages:
+
+   ```powershell
+   pip install -r requirements.txt
+   ```
+
+5. Create your local environment file (first time only):
+
+   ```powershell
+   Copy-Item .env.example .env
+   ```
+
+   Development defaults work without editing it. For anything beyond local testing,
+   put a fresh secret in `DJANGO_SECRET_KEY`:
+
+   ```powershell
+   python -c "import secrets;print(secrets.token_urlsafe(50))"
+   ```
+
+6. Create or update the database:
+
+   ```powershell
+   python manage.py migrate
+   ```
+
+7. Load demo data, including one ready-to-use account per role:
+
+   ```powershell
+   python manage.py seed_dummy_sis --with-admin --with-coordinator --with-staff --with-student
+   ```
+
+   This is safe to re-run. It prints the demo Account IDs and passwords, plus the
+   simulated SIS student records.
+
+8. Start the API:
+
+   ```powershell
+   python manage.py runserver 127.0.0.1:8000
+   ```
+
+9. Confirm it is alive. Open <http://127.0.0.1:8000/api/health/>. You should see
+   `"status": "ok"` and `"database": "ok"`.
+
+Leave this terminal running. Django's admin site is at
+<http://127.0.0.1:8000/admin/> (it is separate from the iCare dashboard).
+
+> Not activating the virtual environment? Run the same commands as
+> `.\backend\.venv\Scripts\python.exe manage.py <command>`.
+
+### Part 2 — Web dashboard (staff and administrators)
+
+1. Open a **second** terminal and go to the web folder:
+
+   ```powershell
+   cd web
+   ```
+
+2. Install the JavaScript packages (first time only):
+
+   ```powershell
+   npm install
+   ```
+
+3. Start the development server:
+
+   ```powershell
+   npm run dev
+   ```
+
+4. Open <http://127.0.0.1:5173/login> and sign in with one of the demo accounts below
+   using its **Account ID** (for example `ADM-2026-001`).
+
+5. Optional production check:
+
+   ```powershell
+   npm run build
+   ```
+
+   The dashboard is staff-only. There is no sign-up page; an administrator creates
+   accounts under **People & access**.
+
+### Part 3 — Mobile app (students)
+
+1. Open a **third** terminal and go to the mobile folder:
+
+   ```powershell
+   cd mobile
+   ```
+
+2. Install the JavaScript packages (first time only):
+
+   ```powershell
+   npm install
+   ```
+
+3. Start Expo:
+
+   ```powershell
+   npx expo start
+   ```
+
+4. Scan the QR code with **Expo Go** on a phone connected to the same Wi-Fi, or press
+   `w` to open the browser preview.
+
+5. Sign in with the demo student Account ID below, or tap **Register** to create a new
+   student account with a simulated SIS ID.
+
+The phone finds the API automatically from the Expo dev-server host. If it cannot,
+see [Troubleshooting](#troubleshooting).
+
+---
+
+## Demo accounts
+
+These accounts are created by step 7 above. Use the **Account ID** and the password.
+
+| Role | Account ID | Password | Where to sign in | Sees |
+|---|---|---|---|---|
+| **Administrator** | `ADM-2026-001` | `iCareAdmin@2026` | Web dashboard | Everything |
+| **Coordinator** | `CRD-2026-001` | `Coordinator@2026` | Web dashboard | Triage, assignment, priority, disclosure |
+| **Staff** | `STF-2026-0001` | `Staff@2026` | Web dashboard | Dashboard and reports in their scope |
+| **Student** | `STU-2026-0001` | `Student@2026` | Mobile app | Their own reports and messages |
+
+The student account already has an active simulated SIS record. New students can also
+register with an active SIS record, for example Student ID `2023-00101` and SIS
+password `Sis@2026` (Ana Reyes), as long as that record is not already linked to an
+iCare account.
+
+> **Demo data is for development only.** Change or remove these accounts before
+> deploying the system anywhere real.
+
+### First things to try
+
+1. Sign in to the web dashboard as `ADM-2026-001` and open **Dashboard**.
+2. In the mobile app, sign in as `STU-2026-0001`, tap **Submit a concern**, choose
+   **Anonymous**, and submit a report. Copy the one-time secret code shown on the
+   confirmation dialog.
+3. Back in the dashboard, open **Reports**. The anonymous reporter appears as
+   *Anonymous student*; no name or Account ID is exposed.
+4. As an administrator, open the report and assign it to `STF-2026-0001`. Coordinators
+   can also assign from **Triage**, which shows unassigned work, acknowledgement and
+   follow-up targets, critical reports and staff workload.
+5. Sign out and sign in as `STF-2026-0001`. Open the assigned report, acknowledge it,
+   change its status, and send a reply.
+6. Sign back in as `STU-2026-0001` to see the reply and the status change.
+7. To try identity disclosure, sign in as `CRD-2026-001` and open an anonymous report.
+   Request disclosure with a reason; sign in as `ADM-2026-001` to approve it. The
+   identity becomes readable to both for the configured window, and every reveal is
+   logged under **Security log**.
+8. As `ADM-2026-001`, open **People & access**, **Audit log**, **Security log** and
+   **System metrics** to see account management, logged activity and measured service
+   health.
+
+---
+
+## Using iCare
+
+### Students (mobile)
+
+- **Submit** — choose Anonymous or Confidential, pick a category, write a title and
+  description, attach a photo, then submit.
+- **Track** — confidential reports are visible under **My reports**; anonymous reports
+  also return a reference and one-time secret code. Keep the secret code: it is shown
+  once and is required (with the reference) to check the report later without signing
+  in.
+- **Conversation** — replies from staff appear in the report thread. Internal staff
+  notes are never shown to students.
+- **Profile** — shows the student's SIS details, access state and notification count.
+  Students keep an initials avatar.
+
+### Staff (web)
+
+- **Dashboard** — counts scoped to reports the user may see.
+- **Reports** — search by reference, title or text; filter by status, category, type,
+  assignment, department and date. Tables have sticky headers, a scrollable body and
+  date separator rows grouped by the browser's local date.
+- **Report detail** — read the concern and evidence, acknowledge an assignment, reply to
+  the student, add an internal note, and change status. A report can only be managed by
+  its assigned handler or an administrator; coordinators gain the same case-handler
+  powers only while they are the assigned handler.
+- **Account** — one page with three sections: **Profile** (picture, contact
+  details, official-information change requests), **Personalization** (light,
+  dark or system appearance) and **Security** (password). The profile menu and
+  the sidebar link both open this page; there is no second settings dialog.
+- **Audit log** — coordinators get the report-workflow slice of the trail
+  (creation, status, assignment, escalation, case messages). Account, security
+  and configuration events stay with administrators, and reporter identities
+  are never exposed through the log.
+
+### Coordinators (web)
+
+Coordinators see the whole caseload so they can balance it. Their oversight powers are
+separate from case-handler powers:
+
+- **Triage** — unassigned reports, acknowledgement and follow-up targets, critical and
+  escalated reports, recent assignment activity and per-staff workload.
+- **Assignment** — choose a case handler from ranked recommendations (department match,
+  availability, open cases and time since the last assignment). Recommendations never
+  auto-assign; the coordinator approves every assignment, and reassignment requires a
+  reason and is kept in an append-only history.
+- **Priority** — set low, normal, high or critical with a required reason. Escalations
+  are recorded in their own history and notify the coordinator group.
+- **Case handling** — a coordinator can also be assigned a report, and only then can
+  change its status or reply to the student.
+- **Identity disclosure** — see the safeguarding section below.
+
+### Administrators (web)
+
+Everything coordinators and staff can do, plus:
+
+- **Assignment and conflict of interest** — assign or reassign a report, and record the
+  people involved so a conflict of interest is enforced.
+- **People & access** — create staff accounts, edit roles and details, grant the
+  separate `safeguarding_approver` permission to administrators or coordinators,
+  disable or delete accounts (soft delete; reports and audit history are preserved),
+  restore deleted accounts, reset a password, and monitor student access (active,
+  grace, expired, disabled). Account IDs are issued automatically in the school format
+  (`STF-2026-0001` for staff, `CRD-2026-001` for coordinators, `ADM-2026-001` for
+  administrators) when left blank. A contact email (institutional preferred) and an
+  optional mobile number can be stored for staff and coordinators; sign-in still uses
+  the Account ID, not the email address. The **Change requests** tab reviews official
+  name, department and position changes, and no administrator can approve their own.
+- **Announcements** — compose a notice or a maintenance notice, choose the audience
+  (all users, students, staff or coordinators), save it as a draft or publish it. The
+  API resolves recipients from their roles and writes one notification per account.
+- **Categories** — add, rename, hide or delete report categories, and set a default
+  department used only as an assignment recommendation signal.
+- **Audit log / Security log** — every login, view, change, failed sign-in, disclosure
+  request, decision, reveal and revocation, filterable by action, category, date and
+  free text. Coordinators may open the audit log but only receive report-workflow
+  entries; the security log remains administrator-only.
+- **System metrics** — real local measurements only: API/database health, database
+  round-trip latency, storage and media usage, record counts, runtime versions and
+  recent activity. Unavailable measurements are shown as unavailable, not invented.
+- **Settings** — grace periods per enrollment status, access-expiration reminders, and
+  case targets (acknowledgement, follow-up, disclosure window, recommendation count).
+- **Account** — the same three sections every account gets, plus the ability to
+  review pending official-information requests from other administrators. An
+  administrator can change their own contact details and password here; their own
+  name, department and position still need another administrator's approval, and
+  resetting another staff account is done in **People & access**.
+
+When an administrator resets a password, the account receives a temporary password
+and must choose a new one at the next sign-in. The API refuses every other endpoint
+until the password is changed, so the rule cannot be skipped by ignoring the UI.
+
+### Account information policy
+
+| What | Can the account holder change it? |
 |---|---|
-| `backend/config/` | settings, root URLs, health check |
-| `backend/accounts/` | user model, JWT auth, SIS registration, grace periods, people and settings admin |
-| `backend/reports/` | reports, messages, categories, attachments, staff endpoints, statistics |
-| `backend/audit/` | audit trail |
-| `backend/sis/` | simulated Student Information System |
-| `backend/requirements.txt` | pinned Python dependencies |
-| `web/src/api/`, `web/src/auth/` | fetch wrapper and session context |
-| `web/src/pages/`, `web/src/components/` | screens and shared UI |
-| `web/src/styles/` | design tokens and layout CSS |
-| `mobile/src/app/` | Expo Router screens — one file is one route |
-| `mobile/src/lib/` | API client, session storage, formatting |
-| `mobile/src/theme/`, `mobile/src/components/` | design tokens and shared UI |
-| `mobile/assets/brand/`, `web/src/assets/brand/` | the logo and background artwork each app uses |
+| Profile picture, contact email, mobile number, password | Yes, immediately, after validation |
+| Appearance (light / dark / system) | Yes, saved per account |
+| Full name, department, position | Only through a change request an administrator approves |
+| Account ID, role, permissions, account status | No — administrator only |
+| Suspending, restoring or deleting an account | No — administrator only, and never your own |
 
-New to the codebase? Read these four files in order: `backend/config/settings.py`
-(what is configured), `backend/reports/models.py` (the data everything is built
-on), `web/src/App.jsx` (which dashboard page goes where), and
-`mobile/src/app/_layout.jsx` (session handling and route guards).
+A change request records the field, its current value, the requested value, the reason
+and the timestamp. The official value stays unchanged while the request is pending.
+Approval applies the value, rejection leaves it alone, and both notify the requester and
+write an audit entry. Duplicate pending requests for the same field are refused, and
+nobody can review their own request. Contact details are visible to the account holder
+and to administrators; coordinators do not receive another person's contact details in
+case lists.
 
-## Contents
+### Anonymous identity disclosure
 
-- [What the system does](#what-the-system-does) · [How the pieces fit together](#how-the-pieces-fit-together)
-- [Prerequisites](#prerequisites) · [Cloning](#cloning) · [Fast path](#fast-path)
-- [1. Backend](#1-backend) · [2. Web dashboard](#2-web-dashboard) · [3. Mobile app](#3-mobile-app)
-- [Accounts and signing in](#accounts-and-signing-in) · [Demo credentials](#demo-credentials-development-only)
-- [Auth endpoints](#auth-endpoints) · [Report endpoints](#report-endpoints) · [Dashboard and administration endpoints](#dashboard-and-administration-endpoints)
-- [Demo credentials](#demo-credentials-development-only) · [Environment variables](#environment-variables)
-- [Troubleshooting](#troubleshooting) · [Notes](#notes) · [Working together (Git)](#working-together-git)
+Anonymity is enforced by the application, not by cryptography: the database keeps the
+submitting account so a credible safeguarding risk can be acted on. That link is never
+exposed without this workflow:
 
-## Prerequisites
+1. An administrator or coordinator who holds the `safeguarding_approver` permission
+   requests disclosure for an anonymous report, with a written reason.
+2. A **different** approver approves or denies it. The requester can never decide their
+   own request.
+3. Approval opens the reporter's name, Student ID and Account ID to the requester and
+   the approver for the configured window (72 hours by default). Access can be revoked
+   early.
+4. Every request, decision, reveal and revocation is written to the security log; each
+   reveal is also stored against the disclosure and the other party is notified.
 
-Python 3.12+ (tested on 3.14), Node 20+ (tested on 24), npm, and the **Expo Go**
-app on your Android phone for mobile testing.
+The permission is explicit and auditable. Being an administrator or coordinator does
+not grant it automatically, and nobody can grant it to their own account.
 
-## Cloning
+---
 
-```bash
-git clone <repository-url> iCare
-cd iCare
+## Testing
+
+Run the backend test suite from `backend/`:
+
+```powershell
+python manage.py test
 ```
 
-Nothing is generated at clone time except dependencies, the database and each
-developer's own `backend/.env`. That file holds local secrets and is never
-committed, so copy the example first (step 1) — the app falls back to safe
-development defaults, but every developer should have their own file.
+The suite covers login and failed-login auditing, forced password changes, profile
+updates, avatar processing and replacement, soft deletion/restore, role demotion,
+self-edit guards, coordinator assignment and acknowledgement, priority history,
+recommendations, coordinator overview scoping, report scoping, anonymous identity
+redaction, the two-person disclosure workflow (including expiry and revocation),
+conflict of interest, status permissions, secret-code lookup, notification creation,
+metrics access and audit privacy.
 
-## Fast path
+Run the project checks:
 
-Three terminals, in this order. The seed command only works after `migrate`, and
-both frontends need the API running.
-
-```bash
-# Terminal 1 — API on http://127.0.0.1:8000
-cd backend
-python -m venv .venv                                      # first time only
-source .venv/Scripts/activate                             # macOS/Linux: source .venv/bin/activate
-pip install -r requirements.txt
-cp .env.example .env                                      # first time only
-python manage.py migrate
-python manage.py seed_dummy_sis --with-admin --with-staff
-python manage.py runserver 127.0.0.1:8000
-
-# Terminal 2 — staff dashboard on http://127.0.0.1:5173
-cd web
-npm install
-npm run dev
-
-# Terminal 3 — student app: scan the QR code in Expo Go, or press w for the browser
-cd mobile
-npm install
-npx expo start
+```powershell
+python manage.py check
+cd ../web
+npm run build
 ```
 
-If something fails, see [Troubleshooting](#troubleshooting); the sections below
-explain each step in detail.
+---
 
-## 1. Backend
+## API overview
 
-```bash
-cd backend
-python -m venv .venv                 # first time only
-source .venv/Scripts/activate        # Windows Git Bash / PowerShell
-pip install -r requirements.txt
-cp .env.example .env                 # first time only; .env is git-ignored
-# Put a fresh value in DJANGO_SECRET_KEY:
-python -c "import secrets;print(secrets.token_urlsafe(50))"
-python manage.py migrate
-python manage.py createsuperuser
-python manage.py runserver 127.0.0.1:8000
+All endpoints are under `http://127.0.0.1:8000`. Protected endpoints need
+`Authorization: Bearer <access token>`.
 
-# Demo data: simulated SIS students + a demo administrator and personnel
-python manage.py seed_dummy_sis --with-admin --with-staff
-
-# Daily access/expiry job (cron or Windows Task Scheduler; safe to re-run)
-python manage.py sync_student_access --dry-run
-```
-
-API health check: <http://127.0.0.1:8000/api/health/> · Admin: <http://127.0.0.1:8000/admin/>
-
-One-liner without activating the venv:
-
-```bash
-cd backend && ./.venv/Scripts/python.exe manage.py runserver 127.0.0.1:8000
-```
-
-`backend/requirements.txt` pins every Python dependency (Django, Django REST
-Framework, SimpleJWT, CORS headers, django-filter, python-dotenv, Pillow), so
-everyone runs the same versions. Always install with `pip install -r
-requirements.txt`; when you add a package, pin its version there and commit it.
-
-After pulling a change that touches `backend/*/models.py`, run
-`python manage.py migrate` again before starting the server.
-
-## 2. Web dashboard
-
-```bash
-cd web
-npm install
-npm run dev
-```
-
-Open <http://127.0.0.1:5173> (or go straight to
-<http://127.0.0.1:5173/login>) and sign in as `admin` / `iCareAdmin@2026` (full
-dashboard) or `personnel` / `Staff@2026` (dashboard and reports only). This is a
-staff-only app with no sign-up page: accounts are created by an administrator in
-**People**, and the mobile app's student login is separate — see
-[Accounts and signing in](#accounts-and-signing-in).
-Production build: `npm run build`.
-
-Sign-in is real JWT auth against the same Django API the phone uses — there is no
-seeded report or statistics data, so the dashboard starts empty until a student
-submits something through the app.
-
-| Page | What it does |
-|---|---|
-| Dashboard | Totals, open/resolved, reports by status, type and category, recent activity |
-| Reports | Search and filter by status, category, type and assignment; paginated |
-| Report detail | Description and evidence, reporter payload, status history, status change, assignment (admin), conversation with internal notes |
-| People | Personnel accounts (create/disable) and the student access monitor (active, grace, expired, disabled) |
-| Categories | Add, hide or delete report categories |
-| Audit log | Every login, view, export and change, with actor, target and IP |
-| Settings | Grace days per enrollment status and access-expiration reminder days |
-
-## 3. Mobile app
-
-```bash
-cd mobile
-npm install
-npx expo start
-```
-
-Scan the QR code with Expo Go on the phone (same Wi-Fi). The app starts on the
-splash, then **Welcome Back!**; students register there with **Register** before
-they can log in (steps in [Accounts and signing in](#accounts-and-signing-in)).
-Staff do not use this app. Screens live in
-`mobile/src/app/` (Expo Router — each file is a route):
-
-| Route | Screen |
-|---|---|
-| `index.jsx` | Splash with the pale logo |
-| `(auth)/login.jsx` | Student log in |
-| `(auth)/verify.jsx` | SIS verification (student ID + SIS password) |
-| `(auth)/create-account.jsx` | Choose the iCare username and password |
-| `(tabs)/home.jsx` | Greeting, submit a concern, recent reports |
-| `submit.jsx` | Step 1 type and category, step 2 description and evidence |
-| `(tabs)/my-reports.jsx` | All / In Progress / Resolved |
-| `reports/[id].jsx` | Report detail and conversation |
-| `(tabs)/messages.jsx` | Updates across the student's reports |
-| `(tabs)/profile.jsx` | Account details and access status |
-
-For a quick UI check on the computer, `npx expo start --web` serves the same app
-at <http://127.0.0.1:8081> (tokens then live in browser localStorage instead of
-the phone keystore; `expo-secure-store` has no browser implementation).
-
-The API base URL is taken from the Expo dev-server host, so a phone on the same
-Wi-Fi reaches Django without configuration. Override it with
-`EXPO_PUBLIC_API_URL` in `mobile/.env` (see `mobile/.env.example`) when using a
-tunnel or an emulator alias. For a physical phone, start Django with
-`runserver 0.0.0.0:8000` and add your computer's LAN IP to `ALLOWED_HOSTS` in
-`backend/.env`.
-
-## Auth endpoints
+### Authentication
 
 | Method | Endpoint | Purpose |
 |---|---|---|
 | POST | `/api/auth/sis/verify/` | Student ID + SIS password → 15-minute registration ticket |
-| POST | `/api/auth/register/` | Ticket + username/password → iCare account + tokens |
-| POST | `/api/auth/login/` | iCare username/password → tokens (refused once the grace period ends) |
+| POST | `/api/auth/register/` | Ticket + Account ID/password → iCare account + tokens |
+| POST | `/api/auth/login/` | Account ID + password → access/refresh tokens |
 | POST | `/api/auth/refresh/` | Rotate the access token |
 | POST | `/api/auth/logout/` | Blacklist the refresh token |
-| GET | `/api/auth/me/` | Own profile, role and access state |
-| POST | `/api/auth/change-password/` | Change the iCare password |
+| GET/PATCH | `/api/auth/me/` | Read or update the signed-in profile |
+| POST | `/api/auth/change-password/` | Change the account password |
+| POST/DELETE | `/api/auth/avatar/` | Upload (cropped server-side) or remove a profile picture |
 
-## Report endpoints
+### Reports
 
 | Surface | Endpoint | Purpose |
 |---|---|---|
-| Student | `GET/POST /api/reports/` | Own reports (filters: `status`, `category`, `search`) / submit with attachments |
+| Student | `GET/POST /api/reports/` | Own reports / submit with attachments (`?secret_code` is returned once) |
 | Student | `GET /api/reports/<id>/` | Own report detail |
-| Student | `GET /api/reports/track/<code>/` | Resolve a tracking code (own reports only) |
+| Student | `GET /api/reports/track/<code>/` | Resolve one of the student's own tracking codes |
+| Public | `POST /api/reports/lookup/` | Reference + secret code → anonymous report summary and thread |
 | Student | `GET/POST /api/reports/<id>/messages/` | Conversation; internal notes are never returned |
-| Staff | `GET /api/reports/staff/` | Scoped list (`assigned=me` or `unassigned`) |
-| Staff | `GET /api/reports/staff/<id>/` | Detail, reporter payload, status history |
-| Staff | `POST /api/reports/staff/<id>/status/` | Status change (assigned personnel or admin) |
-| Staff | `POST /api/reports/staff/<id>/assign/` | Assign to personnel (administrator only) |
+| Staff | `GET /api/reports/staff/` | Scoped list; filters `status`, `priority`, `category`, `report_type`, `assigned_to`, `department`, `position`, `date_from`, `date_to`, `search` |
+| Staff | `GET /api/reports/staff/<id>/` | Detail, masked reporter payload, status/assignment/priority history, `can_manage`, `can_acknowledge` |
+| Staff | `POST /api/reports/staff/<id>/status/` | Status change (assigned handler or administrator) |
+| Coordinator | `POST /api/reports/staff/<id>/assign/` | Assign or reassign a case handler; reassignment requires a reason |
+| Coordinator | `POST /api/reports/staff/<id>/acknowledge/` | Assignee confirms receipt of the report |
+| Coordinator | `POST /api/reports/staff/<id>/priority/` | Change priority with a required reason |
+| Coordinator | `GET /api/reports/staff/<id>/recommendations/` | Ranked assignee suggestions (never auto-assigns) |
+| Coordinator | `GET /api/reports/coordinator/overview/` | Triage queues, overdue targets and workload |
+| Coordinator | `POST /api/reports/staff/<id>/involved/` | Record people involved (conflict of interest) |
 | Staff | `GET/POST /api/reports/staff/<id>/messages/` | Reply, or internal note with `is_internal: true` |
-| Staff | `GET /api/reports/staff/<id>/history/` | Status trail |
 | Both | `GET /api/reports/categories/` | Active report categories |
 | Both | `GET /api/reports/attachments/<id>/` | Download evidence (permission-checked) |
 
-## Dashboard and administration endpoints
+### Identity disclosure
+
+Every endpoint requires the `safeguarding_approver` permission **and** an administrator
+or coordinator role.
+
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET/POST | `/api/disclosure/requests/` | List visible requests / request disclosure for an anonymous report |
+| GET | `/api/disclosure/requests/<id>/` | One request and its history |
+| POST | `/api/disclosure/requests/<id>/approve/` | Second approver approves; starts the access window |
+| POST | `/api/disclosure/requests/<id>/deny/` | Second approver denies |
+| POST | `/api/disclosure/requests/<id>/revoke/` | Requester, approver or administrator closes access |
+| POST | `/api/disclosure/requests/<id>/identity/` | Reveal the reporter; writes an access log and audit entry |
+| GET | `/api/disclosure/report/<report_id>/` | Disclosure state for one report, without the identity |
+
+### Administration and monitoring
 
 | Endpoint | Who | Purpose |
 |---|---|---|
-| `GET /api/reports/stats/` | personnel, admin | Dashboard counts, scoped to the caller's reports |
-| `GET/POST /api/reports/staff/categories/` | admin | List all categories / add one |
-| `PATCH/DELETE /api/reports/staff/categories/<id>/` | admin | Rename or hide, delete (in-use categories are hidden instead) |
-| `GET /api/manage/users/` | admin | Personnel and admin accounts (filters: `role`, `search`, `is_active`) |
-| `POST /api/manage/users/` | admin | Create a personnel or admin account (students cannot be created here) |
-| `PATCH /api/manage/users/<id>/` | admin | Change role, details or enable/disable sign-in |
-| `GET /api/manage/students/` | admin | Student access monitor (filters: `access`, `search`) |
-| `GET /api/manage/personnel/` | admin | Lightweight list for the assignment dropdown |
-| `GET/PATCH /api/manage/settings/` | admin | Grace days per status and access-expiration reminder days |
-| `GET /api/notifications/` | student | Own notifications (`?unread=1`), plus `POST …/<id>/read/` and `…/read-all/` |
-| `GET /api/audit/` | admin | Audit trail (filters: `action`, `search`, paginated) |
+| `GET /api/reports/stats/` | staff, coordinator, admin | Dashboard counts scoped to the caller |
+| `GET/POST /api/reports/staff/categories/` | admin | List or add categories |
+| `PATCH/DELETE /api/reports/staff/categories/<id>/` | admin | Rename, hide or delete |
+| `GET/POST /api/manage/users/` | admin | Staff accounts; filters include `scope=staff`, `role`, `search`, `is_active`, `include_deleted` |
+| `PATCH/DELETE /api/manage/users/<id>/` | admin | Edit, disable or soft-delete |
+| `POST /api/manage/users/<id>/restore/` | admin | Restore a deleted account |
+| `POST /api/manage/users/<id>/reset-password/` | admin | Issue a temporary password and force a change |
+| `GET /api/manage/students/` | admin | Student access monitor (`access`, `search`) |
+| `GET /api/manage/personnel/` | coordinator, admin | Lightweight list for assignment and conflict-of-interest controls |
+| `GET/PATCH /api/manage/settings/` | admin | Grace periods, reminders and case-handling targets |
+| `GET /api/notifications/` | signed-in | Own notifications (`?unread=1`), plus `POST /api/notifications/<id>/read/` and `POST /api/notifications/read-all/` |
+| `GET /api/notifications/unread-count/` | signed-in | Unread badge count |
+| `GET/POST /api/auth/change-requests/` | signed-in | Own official-information requests; `POST` submits one (`field`, `requested_value`, `reason`) |
+| `GET /api/manage/change-requests/` | admin | Review queue (`status=pending`, `approved`, `rejected`, `all`; `field`, `search`) |
+| `POST /api/manage/change-requests/<id>/decision/` | admin | Approve or reject with an optional note; self-review is refused |
+| `GET/POST /api/announcements/` | staff / admin | Read your audience's announcements; administrators create (`publish: true` sends immediately) |
+| `GET/PATCH /api/announcements/<id>/` | staff / admin | Read one announcement (audience-checked); administrators correct it |
+| `POST /api/announcements/<id>/publish/` | admin | Publish a draft and deliver its notifications |
+| `POST /api/announcements/<id>/archive/` | admin | Archive without deleting history |
+| `GET /api/audit/` | admin, coordinator | Audit trail (`action`, `category`, `search`, date filters); coordinators receive report-workflow entries only |
+| `GET /api/security/` | admin | Security subset of the audit trail |
+| `GET /api/system/metrics/` | admin | Measured system health, storage, counts and activity |
 
-## Accounts and signing in
+Notifications are refreshed by polling about once a minute; there is no WebSocket
+connection. Announcement delivery writes one notification per recipient, keyed by
+announcement and account, so publishing again never creates duplicates. There is a
+`django_filters` entry in `DEFAULT_FILTER_BACKENDS` but the package is not in
+`INSTALLED_APPS`; the views here filter explicitly and do not rely on it.
 
-Students and staff do **not** share a login page: they use two different apps,
-and only students can register themselves. Both demo account types come from the
-seed command, so run `python manage.py seed_dummy_sis --with-admin --with-staff`
-once before trying either.
-
-### Which login page?
-
-| | Student | Staff / administrator |
-|---|---|---|
-| App | `mobile/` — Expo Go on the phone, or press `w` for the browser | `web/` — the browser dashboard |
-| Login screen | **Welcome Back!**, the first screen after the splash (`mobile/src/app/(auth)/login.jsx`) | the `/login` route, <http://127.0.0.1:5173/login> (`web/src/pages/LoginPage.jsx`, headed **Staff sign in**) |
-| Register | In the app: **Register** → Student Verification → Create Your Account | **No public sign-up.** An administrator creates staff accounts under **People** |
-| Credentials | the iCare username chosen at registration + password | `admin` / `personnel` demo accounts, or accounts created in **People** |
-| Password reset | no self-service reset yet | no self-service reset yet; `python manage.py changepassword <username>` |
-
-Opening the dashboard while signed out — or any protected page such as
-<http://127.0.0.1:5173/reports> — redirects to `/login`. Unknown paths also fall
-back to the dashboard, which does the same, so the login page is always the way
-in.
-
-### Staff and administrators — web dashboard
-
-1. Start the API and the dashboard as in the [fast path](#fast-path).
-2. Open <http://127.0.0.1:5173>. The form is headed **Staff sign in**.
-3. Use one of the demo accounts:
-
-   | Username | Password | Role | Sees |
-   |---|---|---|---|
-   | `admin` | `iCareAdmin@2026` | Administrator | Dashboard, Reports, People, Categories, Audit log, Settings |
-   | `personnel` | `Staff@2026` | School personnel | Dashboard and Reports only |
-
-4. To add a real staff account: sign in as `admin` → **People** → **+ Add
-   personnel**, then choose the role (personnel or administrator). A new account
-   can sign in immediately; **Disable** on its row blocks sign-in without
-   deleting anything.
-
-`manage.py createsuperuser` only creates a Django admin login for
-<http://127.0.0.1:8000/admin/> — it does **not** grant dashboard rights, because
-the default role of a new account is `student`. Create dashboard accounts from
-**People**, or re-run `seed_dummy_sis --with-admin` to restore the `admin`
-account above.
-
-### Students — mobile app
-
-Registration is a one-time, two-stage flow. Afterwards the student signs in with
-the iCare username they chose — not their student ID.
-
-1. Start the mobile app and open it in Expo Go, or press `w` for the browser.
-2. On **Welcome Back!** tap **Register** at the bottom of the screen.
-3. **Student Verification** — enter a student ID and that student's *school*
-   password, then tap **Verify Student**. Use an active record, for example
-   `2023-00101` with `Sis@2026` (Ana Reyes); `2023-00102` and `2023-00103` work
-   too. Graduated, dropped and expelled records are rejected on purpose.
-4. **Create Your Account** — choose a username, a password of at least 8
-   characters, and confirm it. The app signs you in straight away.
-5. On later visits, sign in on **Welcome Back!** with that username and password.
-
-The student ID is used only at verification: the school record and the iCare
-account are separate, and one student ID can be registered once. To try
-registration again, use another active ID (`2023-00102`, `2023-00103`). If a
-demo student's school password stops working, restore it with
-`python manage.py seed_dummy_sis --reset-passwords`; that resets SIS passwords
-only and leaves registered iCare accounts alone.
-
-### Why a student cannot sign in to the dashboard
-
-Both apps call the same `/api/auth/login/`, but the dashboard is for staff: a
-student account has no staff navigation or data, and every staff endpoint checks
-the role and returns `403` for it. Likewise, staff accounts never appear in the
-mobile app.
-
-## Demo credentials (development only)
-
-`python manage.py seed_dummy_sis --with-admin --with-staff` prints the full
-table, including each student's current access date and any registered iCare
-account. In short:
-
-| Who | Credentials |
-|---|---|
-| Every simulated SIS student | SIS password `Sis@2026` (student IDs below) |
-| Registrable students (Active only) | `2023-00101` Ana Reyes · `2023-00102` Mark Villanueva · `2023-00103` Grace Lim |
-| Django admin (superuser) | `admin` / `iCareAdmin@2026` |
-| School personnel (dashboard) | `personnel` / `Staff@2026` |
-
-Enrollment cases for testing the grace rules: `2022-00205` graduated 10 days ago
-(in grace), `2022-00206` graduated 45 days ago (already expired), `2024-00310`
-dropped 3 days ago, `2024-00311` expelled 20 days ago, `2021-00401` other
-termination today. Only Active students can register, so the non-active records
-exist to prove the block and to test login/expiry behaviour.
-
-SIS passwords are hashed, so they cannot be read back from the admin — this
-command is the only place they appear in clear text.
+---
 
 ## Environment variables
 
-Each app reads its own file. All of them are git-ignored, and each has a
-committed `.example` to copy:
+Each app has its own git-ignored `.env` and a committed `.env.example`.
 
 | File | Variable | Meaning |
 |---|---|---|
-| `backend/.env` | `DJANGO_SECRET_KEY` | Signing key. Has an insecure development fallback; required to be real when `DJANGO_DEBUG=False` |
-| | `DJANGO_DEBUG` | `True` in development |
-| | `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost` — add your computer's LAN IP for a phone |
-| | `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Which dev-server origins may call the API (5173 dashboard, 8081 Expo web) |
+| `backend/.env` | `DJANGO_SECRET_KEY` | Signing key. Development has a fallback; use a real value when `DJANGO_DEBUG=False` |
+| | `DJANGO_DEBUG` | `True` for development |
+| | `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost`; add the computer's LAN IP for a phone |
+| | `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Allowed dashboard/Expo origins |
 | | `POSTGRES_DB` + user/password/host/port | Empty means SQLite |
 | `web/.env` | `VITE_API_URL` | API address, default `http://127.0.0.1:8000` |
-| `mobile/.env` | `EXPO_PUBLIC_API_URL` | API address; by default taken from the Expo dev-server host |
+| `mobile/.env` | `EXPO_PUBLIC_API_URL` | API address; defaults to the Expo dev-server host |
 
-Only `VITE_*` and `EXPO_PUBLIC_*` values are readable by the browser or the app,
-so never put a secret in those files.
+Only `VITE_*` and `EXPO_PUBLIC_*` values reach the browser or phone, so never put a
+secret in those files.
+
+---
 
 ## Troubleshooting
 
-| Symptom | Cause and fix |
+| Symptom | Fix |
 |---|---|
-| `ModuleNotFoundError: No module named 'django'` | The virtualenv is not active — `source backend/.venv/Scripts/activate` |
-| Dashboard says "Failed to fetch" or shows a CORS error | Django is not running, or the dashboard origin is missing from `CORS_ALLOWED_ORIGINS` in `backend/.env` |
-| Phone can't reach the API | Start Django with `runserver 0.0.0.0:8000`, add your computer's LAN IP to `DJANGO_ALLOWED_HOSTS`, keep phone and laptop on the same Wi-Fi, and allow Python through the Windows firewall |
-| Android emulator can't reach the API | `127.0.0.1` is the emulator itself — set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000` in `mobile/.env` |
-| `Address already in use` | Another server is running. Use `runserver 127.0.0.1:8001`, `npm run dev -- --port 5174`, or `npx expo start --port 8082`, and point `VITE_API_URL` / `EXPO_PUBLIC_API_URL` at the new port |
-| Phone rejects the demo login | Students sign in with the **iCare username** they chose at registration, not their student ID |
-| A student cannot register | Only `active` enrollment records can register — use a `2023-001xx` record from the seed data |
-| Login refused after graduating or dropping | The grace period expired by design. Check People → Student access, or re-run `seed_dummy_sis` |
-| Dashboard is empty | Expected: no reports are seeded. Submit one from the app first |
-| Starting over with a clean database | Delete `backend/db.sqlite3`, then `python manage.py migrate && python manage.py seed_dummy_sis --with-admin --with-staff` |
-| Expo Go complains about the SDK version | `cd mobile && npm install`, then restart with `npx expo start -c` |
-| Anything that works in the browser but fails on the phone | Almost always networking: see the LAN IP rows above |
+| `ModuleNotFoundError: No module named 'django'` | Activate the virtual environment (Part 1, step 3) or use `.\.venv\Scripts\python.exe` |
+| Dashboard says the API cannot be reached / CORS error | Start Django and check `CORS_ALLOWED_ORIGINS` in `backend/.env` |
+| Phone cannot reach the API | Run `python manage.py runserver 0.0.0.0:8000`, add the computer's LAN IP to `DJANGO_ALLOWED_HOSTS`, keep phone and computer on the same Wi-Fi, allow Python through the firewall |
+| Android emulator cannot reach the API | `127.0.0.1` is the emulator itself; set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000` in `mobile/.env` |
+| `Address already in use` | Use another port: `runserver 127.0.0.1:8001`, `npm run dev -- --port 5174`, `npx expo start --port 8082`, then update the matching `VITE_API_URL` / `EXPO_PUBLIC_API_URL` |
+| Student rejects the login | Sign in with the iCare **Account ID** chosen at registration, not the Student ID |
+| A student cannot register | Only active enrollment records can register; use `2023-00101` / `Sis@2026` |
+| Login refused after graduating or dropping | The grace period expired by design; check **People & access → Student access** |
+| Dashboard is empty | Expected — no reports are seeded. Submit one from the mobile app |
+| Start over with a clean database | Delete `backend/db.sqlite3`, then run `migrate` and the seed command again |
+| Expo Go reports an SDK mismatch | `cd mobile`, run `npm install`, then `npx expo start -c` |
+| Password reset by an administrator | Sign in with the temporary password and choose a new one when prompted |
 
-## Notes
+---
 
-- Brand assets live with the apps that use them: `mobile/assets/brand/` and
-  `web/src/assets/brand/`, holding `logo-pale.png`, `logo-purple.png`,
-  `bg-splash.png` and `bg-app.png`. The mobile app also uses `bg-app-2.png`, the
-  variation with the shallow top band for list and report-form screens. The root
-  `logo/` and `bg/` folders they came
-  from were removed, so the two apps are self-contained. App icons
-  (`mobile/assets/icon.png`, `mobile/assets/adaptive-icon.png`,
-  `web/public/favicon.png`) were generated from the same logo.
-- Design tokens live in `web/src/styles/tokens.css` and
-  `mobile/src/theme/tokens.js`; they are sampled from the supplied artwork.
-- Two logos, two jobs: `logo-pale.png` is the **splash/start** mark only;
-  `logo-purple.png` is used on every screen after it, and in the dashboard.
-- Development uses SQLite; set `POSTGRES_DB` in `backend/.env` (and install
-  `psycopg[binary]`) to switch to PostgreSQL.
-- `.env`, `db.sqlite3`, `media/` and `node_modules/` are git-ignored.
+## Project structure
 
-## Working together (Git)
-
-Everything needed to run the project is in the repository. Anything that is not
-is either a per-developer file or generated output:
-
-| Not committed | How each developer recreates it |
+| Path | Contents |
 |---|---|
-| `backend/.env` | `cp backend/.env.example backend/.env` |
-| `backend/db.sqlite3` | `python manage.py migrate`, then `seed_dummy_sis --with-admin --with-staff` |
-| `backend/media/` | created on the first evidence upload |
-| `backend/.venv/` | `python -m venv .venv` + `pip install -r requirements.txt` |
-| `web/node_modules/`, `mobile/node_modules/` | `npm install` in each folder |
-| `web/dist/`, `mobile/dist/`, `mobile/.expo/` | build and dev-server output |
+| `backend/config/` | Settings, root URLs, health check |
+| `backend/accounts/` | User model, JWT auth, SIS registration, grace periods, notifications, people/settings administration |
+| `backend/reports/` | Reports, messages, categories, attachments, staff endpoints, statistics |
+| `backend/audit/` | Append-only audit and security logs |
+| `backend/sis/` | Simulated Student Information System |
+| `web/src/pages/`, `web/src/components/` | Dashboard screens and shared UI |
+| `web/src/api/`, `web/src/auth/` | Fetch wrapper and session context |
+| `web/src/styles/` | Design tokens and layout CSS |
+| `mobile/src/app/` | Expo Router screens (one file = one route) |
+| `mobile/src/lib/` | API client, session storage, formatting |
+| `mobile/src/theme/`, `mobile/src/components/` | Design tokens and shared UI |
 
-Day-to-day workflow:
+New to the codebase? Read these in order: `backend/config/settings.py`,
+`backend/reports/models.py`, `web/src/App.jsx`, `mobile/src/app/_layout.jsx`.
 
-```bash
-git checkout -b feature/report-filters        # one branch per task
-git add -A
-git commit -m "Add a status filter to the reports table"
-git pull --rebase origin main                 # replay your work on top of main
-git push -u origin feature/report-filters     # then open a pull request
-```
+---
 
-- Keep `main` runnable: pull before starting, push small commits, and open a
-  pull request that a groupmate reviews before merging.
-- Never commit `backend/.env`, the SQLite database or `node_modules/`; the
-  ignores above already cover them.
-- Likewise, `/api`-level changes should ship with a matching change in the
-  frontend that consumes them, so nobody's checkout breaks mid-week.
-- Line endings are normalised to LF by `.gitattributes`, so commits from Windows
-  and macOS stay comparable.
-- After a pull that changes a model or migration, run `python manage.py migrate`
-  and restart the server; the API and both apps must run against the same schema.
-- **Progress:** backend, web dashboard and mobile app are all implemented and
-  build clean: `manage.py check` passes, the dashboard builds with `npm run build`,
-  and `npx expo export --platform android` produces an Android bundle.
+## Notes and limitations
+
+- Development uses SQLite. Set `POSTGRES_DB` and install `psycopg[binary]` to switch
+  to PostgreSQL.
+- Student self-service password reset and email delivery are not implemented; an
+  administrator resets staff passwords from **People & access**.
+- Profile pictures are supported for staff and administrators; students keep an
+  initials avatar.
+- System metrics report only values this process can measure locally. Metrics such
+  as CPU and RAM are intentionally omitted rather than estimated.
+- The audit log is append-only and account deletion is a soft delete, so reports,
+  messages, assignments and history survive staff turnover.
+- `.env`, `db.sqlite3`, `media/`, `node_modules/` and build output are git-ignored.
+- Run the backend tests (`python manage.py test`) after changing the API. The current
+  suite has 50 tests and passes; the web build passes with `npm run build`.

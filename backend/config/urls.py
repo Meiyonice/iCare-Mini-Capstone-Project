@@ -10,7 +10,10 @@ urlpatterns = [
     path("api/health/", health, name="health"),
     path("api/auth/", include("accounts.urls")),
     path("api/reports/", include("reports.urls")),
+    path("api/disclosure/", include("disclosure.urls")),
     path("api/audit/", include("audit.urls")),
+    path("api/security/", include("audit.urls_security")),
+    path("api/announcements/", include("announcements.urls")),
     path("api/", include("accounts.urls_admin")),
 ]
 

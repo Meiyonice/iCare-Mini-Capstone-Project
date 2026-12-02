@@ -9,10 +9,23 @@ here so the school can answer "who saw what, and when".
 from django.db import models
 
 
+class AuditCategory(models.TextChoices):
+    SECURITY = "security", "Security / authentication"
+    ACCOUNT = "account", "Account management"
+    REPORT = "report", "Report activity"
+    SYSTEM = "system", "System configuration"
+
+
 class AuditLog(models.Model):
     actor = models.ForeignKey(
         "accounts.User", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="audit_entries",
+    )
+    # Snapshot: deleting or renaming an account must not erase who did what.
+    actor_name = models.CharField(max_length=150, blank=True)
+    category = models.CharField(
+        max_length=20, choices=AuditCategory.choices, default=AuditCategory.SYSTEM,
+        db_index=True,
     )
     action = models.CharField(max_length=80, db_index=True)
     target_type = models.CharField(max_length=60, blank=True)

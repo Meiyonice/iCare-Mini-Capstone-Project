@@ -3,19 +3,32 @@ import { Navigate, Route, Routes } from 'react-router-dom';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import Layout from './components/Layout';
 import AuditPage from './pages/AuditPage';
+import AccountPage from './pages/AccountPage';
+import AnnouncementDetailPage from './pages/AnnouncementDetailPage';
+import AnnouncementsPage from './pages/AnnouncementsPage';
 import CategoriesPage from './pages/CategoriesPage';
+import CoordinatorDashboardPage from './pages/CoordinatorDashboardPage';
 import DashboardPage from './pages/DashboardPage';
+import DisclosurePage from './pages/DisclosurePage';
 import LoginPage from './pages/LoginPage';
+import NoticesPage from './pages/NoticesPage';
 import PeoplePage from './pages/PeoplePage';
 import ReportDetailPage from './pages/ReportDetailPage';
 import ReportsPage from './pages/ReportsPage';
+import SecurityPage from './pages/SecurityPage';
 import SettingsPage from './pages/SettingsPage';
+import SystemPage from './pages/SystemPage';
 
-function Protected({ adminOnly = false, children }) {
-  const { user, loading, isAdmin } = useAuth();
+function Protected({ adminOnly = false, approverOnly = false, roles = null, children }) {
+  const { user, loading, isAdmin, isApprover } = useAuth();
   if (loading) return <div className="empty">Loading…</div>;
   if (!user) return <Navigate to="/login" replace />;
+  // This portal is staff-only: a student account is never given the shell,
+  // even when the password happens to match (the API would 403 every call).
+  if (user.role === 'student') return <Navigate to="/login" replace />;
   if (adminOnly && !isAdmin) return <Navigate to="/" replace />;
+  if (approverOnly && !isApprover) return <Navigate to="/" replace />;
+  if (roles && !roles.includes(user.role)) return <Navigate to="/" replace />;
   return children;
 }
 
@@ -37,6 +50,30 @@ export default function App() {
           <Route path="reports" element={<ReportsPage />} />
           <Route path="reports/:id" element={<ReportDetailPage />} />
           <Route
+            path="triage"
+            element={
+              <Protected roles={['coordinator', 'admin']}>
+                <CoordinatorDashboardPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="disclosure"
+            element={
+              <Protected approverOnly>
+                <DisclosurePage />
+              </Protected>
+            }
+          />
+          <Route
+            path="account"
+            element={
+              <Protected>
+                <AccountPage />
+              </Protected>
+            }
+          />
+          <Route
             path="people"
             element={
               <Protected adminOnly>
@@ -53,9 +90,33 @@ export default function App() {
             }
           />
           <Route
-            path="audit"
+            path="announcements"
             element={
               <Protected adminOnly>
+                <AnnouncementsPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="announcements/:id"
+            element={
+              <Protected>
+                <AnnouncementDetailPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="notices"
+            element={
+              <Protected roles={['personnel', 'coordinator']}>
+                <NoticesPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="audit"
+            element={
+              <Protected roles={['admin', 'coordinator']}>
                 <AuditPage />
               </Protected>
             }
@@ -65,6 +126,22 @@ export default function App() {
             element={
               <Protected adminOnly>
                 <SettingsPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="security"
+            element={
+              <Protected adminOnly>
+                <SecurityPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="system"
+            element={
+              <Protected adminOnly>
+                <SystemPage />
               </Protected>
             }
           />

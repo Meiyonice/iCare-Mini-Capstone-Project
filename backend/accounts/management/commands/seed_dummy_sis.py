@@ -17,13 +17,18 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 
+from accounts.services import sync_student_access
 from sis.models import EnrollmentStatus, StudentRecord
 
 DEMO_PASSWORD = "Sis@2026"
-ADMIN_USERNAME = "admin"
+ADMIN_USERNAME = "ADM-2026-001"
 ADMIN_PASSWORD = "iCareAdmin@2026"
-STAFF_USERNAME = "personnel"
+STAFF_USERNAME = "STF-2026-0001"
 STAFF_PASSWORD = "Staff@2026"
+COORDINATOR_USERNAME = "CRD-2026-001"
+COORDINATOR_PASSWORD = "Coordinator@2026"
+STUDENT_USERNAME = "STU-2026-0001"
+STUDENT_PASSWORD = "Student@2026"
 
 # student_id, full name, program, year, status, days since the status took effect
 DEMO_STUDENTS = [
@@ -50,7 +55,17 @@ class Command(BaseCommand):
         parser.add_argument(
             "--with-staff",
             action="store_true",
-            help=f"Also create/update the demo personnel account ({STAFF_USERNAME}).",
+            help=f"Also create/update the demo staff account ({STAFF_USERNAME}).",
+        )
+        parser.add_argument(
+            "--with-coordinator",
+            action="store_true",
+            help=f"Also create/update the demo coordinator account ({COORDINATOR_USERNAME}).",
+        )
+        parser.add_argument(
+            "--with-student",
+            action="store_true",
+            help=f"Also create/update a ready-to-use demo student ({STUDENT_USERNAME}).",
         )
         parser.add_argument(
             "--reset-passwords",
@@ -91,6 +106,12 @@ class Command(BaseCommand):
             admin.is_staff = True
             admin.is_superuser = True
             admin.role = "admin"
+            admin.is_active = True
+            admin.deleted_at = None
+            admin.must_change_password = False
+            # Demo bootstrap only: the safeguarding permission is explicit and
+            # auditable, never implied by the administrator role.
+            admin.safeguarding_approver = True
             admin.set_password(ADMIN_PASSWORD)
             admin.save()
             self.stdout.write(
@@ -111,12 +132,76 @@ class Command(BaseCommand):
             staff.department = "Guidance Office"
             staff.position = "Guidance Counselor"
             staff.is_staff = False
+            staff.is_superuser = False
+            staff.is_active = True
+            staff.deleted_at = None
+            staff.must_change_password = False
             staff.set_password(STAFF_PASSWORD)
             staff.save()
             self.stdout.write(
                 self.style.SUCCESS(
-                    f"Personnel account {'created' if made else 'updated'}: "
+                    f"Staff account {'created' if made else 'updated'}: "
                     f"{STAFF_USERNAME} / {STAFF_PASSWORD}"
+                )
+            )
+
+        if options["with_coordinator"]:
+            User = get_user_model()
+            coordinator, made = User.objects.get_or_create(
+                username=COORDINATOR_USERNAME,
+                defaults={"role": "coordinator", "full_name": "iCare Coordinator"},
+            )
+            coordinator.role = "coordinator"
+            coordinator.full_name = "iCare Coordinator"
+            coordinator.department = "Student Affairs"
+            coordinator.position = "Student Affairs Coordinator"
+            coordinator.is_staff = False
+            coordinator.is_superuser = False
+            coordinator.is_active = True
+            coordinator.deleted_at = None
+            coordinator.must_change_password = False
+            # Demo bootstrap only, same explicit grant as the administrator.
+            coordinator.safeguarding_approver = True
+            coordinator.set_password(COORDINATOR_PASSWORD)
+            coordinator.save()
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Coordinator account {'created' if made else 'updated'}: "
+                    f"{COORDINATOR_USERNAME} / {COORDINATOR_PASSWORD}"
+                )
+            )
+
+        if options["with_student"]:
+            User = get_user_model()
+            student, made = User.objects.get_or_create(
+                username=STUDENT_USERNAME,
+                defaults={"role": "student", "full_name": "Ana Reyes"},
+            )
+            if student.student_record_id is None:
+                record = (
+                    StudentRecord.objects.filter(
+                        enrollment_status=EnrollmentStatus.ACTIVE,
+                        icare_account__isnull=True,
+                    )
+                    .order_by("student_id")
+                    .first()
+                )
+                if record is not None:
+                    student.student_record = record
+                    student.full_name = record.full_name
+            student.role = "student"
+            student.is_staff = False
+            student.is_superuser = False
+            student.is_active = True
+            student.deleted_at = None
+            student.must_change_password = False
+            student.set_password(STUDENT_PASSWORD)
+            student.save()
+            sync_student_access(student)
+            self.stdout.write(
+                self.style.SUCCESS(
+                    f"Student account {'created' if made else 'updated'}: "
+                    f"{STUDENT_USERNAME} / {STUDENT_PASSWORD}"
                 )
             )
 
@@ -152,6 +237,16 @@ class Command(BaseCommand):
 
         self.stdout.write("-" * 110)
         self.stdout.write(self.style.SUCCESS(f"{created} created, {updated} refreshed."))
+        self.stdout.write("")
+        self.stdout.write(self.style.MIGRATE_HEADING("Ready-to-use iCare logins"))
+        self.stdout.write(f"  Administrator  {ADMIN_USERNAME} / {ADMIN_PASSWORD}")
+        self.stdout.write(f"  Coordinator    {COORDINATOR_USERNAME} / {COORDINATOR_PASSWORD}")
+        self.stdout.write(f"  Staff          {STAFF_USERNAME} / {STAFF_PASSWORD}")
+        self.stdout.write(f"  Student        {STUDENT_USERNAME} / {STUDENT_PASSWORD}")
+        self.stdout.write(
+            "  (Run with --with-admin --with-coordinator --with-staff --with-student "
+            "to create every demo login.)"
+        )
         self.stdout.write(
             "Only Active / Currently Enrolled students can register (2023-00101, "
             "2023-00102, 2023-00103)."

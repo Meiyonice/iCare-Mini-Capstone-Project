@@ -14,6 +14,8 @@ const ICON_BY_KIND = {
   access_expired: 'lock-closed-outline',
   report_update: 'document-text-outline',
   new_message: 'chatbubble-outline',
+  announcement: 'megaphone-outline',
+  maintenance: 'construct-outline',
   system: 'information-circle-outline',
 };
 
@@ -46,14 +48,39 @@ export default function MessagesScreen() {
       );
       refreshUser();
     }
-    if (item.report) router.push(`/reports/${item.report}`);
+    if (item.announcement_id) router.push(`/announcements/${item.announcement_id}`);
+    else if (item.report) router.push(`/reports/${item.report}`);
   };
+
+  // Opening every notice one by one was the only way to clear the badge.
+  const markAll = async () => {
+    const result = await api('/api/notifications/read-all/', { method: 'POST' });
+    if (result.ok) {
+      setItems((current) =>
+        current.map((entry) => ({ ...entry, is_read: true, read_at: entry.read_at || new Date().toISOString() })),
+      );
+      refreshUser();
+    }
+  };
+
+  const unreadCount = items.filter((entry) => !entry.is_read).length;
 
   return (
     <ScreenBackground>
       <View style={styles.header}>
         <Text style={styles.title}>Messages</Text>
-        <Ionicons name="notifications-outline" size={22} color={colors.white} />
+        {unreadCount > 0 ? (
+          <Pressable
+            onPress={markAll}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel={`Mark all ${unreadCount} messages as read`}
+          >
+            <Text style={styles.markAll}>Mark all read</Text>
+          </Pressable>
+        ) : (
+          <Ionicons name="notifications-outline" size={22} color={colors.white} />
+        )}
       </View>
 
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
@@ -63,7 +90,7 @@ export default function MessagesScreen() {
           <EmptyState
             icon="chatbubble-ellipses-outline"
             title="No messages yet"
-            message="Replies from school personnel and updates about your reports appear here."
+            message="Replies from school staff and updates about your reports appear here."
           />
         ) : (
           items.map((item) => (
@@ -108,6 +135,7 @@ const styles = StyleSheet.create({
     paddingBottom: spacing.md,
   },
   title: { fontSize: 26, fontFamily: fonts.bold, color: colors.white },
+  markAll: { fontSize: 13, fontFamily: fonts.semi, color: colors.white },
   list: {
     paddingHorizontal: spacing.xl,
     paddingBottom: layout.tabBarHeight + spacing.lg,

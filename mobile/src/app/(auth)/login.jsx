@@ -18,7 +18,7 @@ export default function LoginScreen() {
   const onSubmit = async () => {
     setError('');
     if (!username.trim() || !password) {
-      setError('Enter your iCare username and password.');
+      setError('Enter your iCare Account ID and password.');
       return;
     }
     setBusy(true);
@@ -54,7 +54,7 @@ export default function LoginScreen() {
         <View style={styles.form}>
           <Field
             icon="person-outline"
-            placeholder="Username"
+            placeholder="Account ID"
             value={username}
             onChangeText={setUsername}
             testID="login-username"

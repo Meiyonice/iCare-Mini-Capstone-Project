@@ -1,3 +1,491 @@
-from django.test import TestCase
+from datetime import datetime, time, timedelta
+from io import BytesIO
 
-# Create your tests here.
+from django.core.files.uploadedfile import SimpleUploadedFile
+from django.test import TestCase
+from django.utils import timezone
+from PIL import Image
+from rest_framework.test import APIClient, APITestCase
+
+from accounts.models import Notification, Role, SystemSettings, User
+from accounts.services import create_access_notifications
+from audit.models import AuditCategory, AuditLog
+
+
+def make_user(username, role=Role.PERSONNEL, **extra):
+    return User.objects.create_user(
+        username=username,
+        password=extra.pop("password", "StrongPass!2026"),
+        role=role,
+        full_name=extra.pop("full_name", username.title()),
+        **extra,
+    )
+
+
+def image_upload(name="face.png", size=(900, 600), color=(120, 80, 160)):
+    buffer = BytesIO()
+    Image.new("RGB", size, color).save(buffer, format="PNG")
+    buffer.seek(0)
+    return SimpleUploadedFile(name, buffer.read(), content_type="image/png")
+
+
+class LoginTests(APITestCase):
+    def test_successful_login_is_audited(self):
+        user = make_user("staff.one", full_name="Staff One")
+        response = self.client.post(
+            "/api/auth/login/",
+            {"username": "staff.one", "password": "StrongPass!2026"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("access", response.data)
+        entry = AuditLog.objects.filter(action="auth.login").first()
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry.actor_id, user.pk)
+        self.assertEqual(entry.category, AuditCategory.SECURITY)
+        self.assertEqual(entry.actor_name, "Staff One")
+
+    def test_failed_login_is_audited_without_actor(self):
+        make_user("staff.two")
+        response = self.client.post(
+            "/api/auth/login/",
+            {"username": "staff.two", "password": "wrong"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 401)
+        entry = AuditLog.objects.filter(action="auth.login_failed").first()
+        self.assertIsNotNone(entry)
+        self.assertIsNone(entry.actor_id)
+        self.assertEqual(entry.category, AuditCategory.SECURITY)
+
+    def test_deleted_account_cannot_sign_in(self):
+        user = make_user("gone")
+        user.deleted_at = user.created_at
+        user.is_active = False
+        user.save(update_fields=["deleted_at", "is_active"])
+        response = self.client.post(
+            "/api/auth/login/",
+            {"username": "gone", "password": "StrongPass!2026"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 401)
+
+    def test_temporary_password_must_be_changed_before_other_calls(self):
+        user = make_user("temp.user")
+        user.must_change_password = True
+        user.save(update_fields=["must_change_password"])
+
+        login = self.client.post(
+            "/api/auth/login/",
+            {"username": "temp.user", "password": "StrongPass!2026"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+        token = login.data["access"]
+
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {token}")
+        blocked = client.get("/api/reports/staff/")
+        self.assertEqual(blocked.status_code, 401)
+        self.assertEqual(
+            getattr(blocked.data.get("detail"), "code", None), "password_change_required"
+        )
+
+        changed = client.post(
+            "/api/auth/change-password/",
+            {
+                "current_password": "StrongPass!2026",
+                "new_password": "BrandNew!2026",
+                "new_password_confirm": "BrandNew!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(changed.status_code, 200)
+
+        old = self.client.post(
+            "/api/auth/login/",
+            {"username": "temp.user", "password": "StrongPass!2026"},
+            format="json",
+        )
+        self.assertEqual(old.status_code, 401)
+        new = self.client.post(
+            "/api/auth/login/",
+            {"username": "temp.user", "password": "BrandNew!2026"},
+            format="json",
+        )
+        self.assertEqual(new.status_code, 200)
+        self.assertFalse(new.data["user"]["must_change_password"])
+
+
+class ProfileTests(APITestCase):
+    def setUp(self):
+        self.user = make_user("profile.user", full_name="Profile User")
+        self.client.force_authenticate(user=self.user)
+
+    def test_contact_details_can_be_updated_but_account_id_cannot(self):
+        response = self.client.patch(
+            "/api/auth/me/",
+            {
+                "contact_email": "staff.one@school.edu.ph",
+                "contact_number": "+63 917 123 4567",
+                "theme_preference": "dark",
+                "username": "hacker",
+            },
+            format="json",
+        )
+        # Account ID is managed by the school: the whole patch is refused.
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.username, "profile.user")
+        self.assertEqual(self.user.theme_preference, "system")
+
+        ok = self.client.patch(
+            "/api/auth/me/",
+            {
+                "contact_email": "staff.one@school.edu.ph",
+                "contact_number": "+63 917 123 4567",
+                "theme_preference": "dark",
+            },
+            format="json",
+        )
+        self.assertEqual(ok.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.contact_email, "staff.one@school.edu.ph")
+        self.assertEqual(self.user.contact_number, "+63 917 123 4567")
+        self.assertEqual(self.user.theme_preference, "dark")
+        self.assertNotIn("email", ok.data)
+        self.assertTrue(
+            AuditLog.objects.filter(action="user.profile_updated", actor=self.user).exists()
+        )
+
+    def test_official_name_cannot_be_changed_directly(self):
+        response = self.client.patch(
+            "/api/auth/me/", {"full_name": "Updated Name"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.full_name, "Profile User")
+
+    def test_avatar_is_cropped_square_and_replaces_previous_file(self):
+        first = self.client.post("/api/auth/avatar/", {"avatar": image_upload()}, format="multipart")
+        self.assertEqual(first.status_code, 200, first.data)
+        self.user.refresh_from_db()
+        self.assertTrue(self.user.avatar.name.endswith(".jpg"))
+        with Image.open(self.user.avatar.path) as stored:
+            self.assertEqual(stored.size, (512, 512))
+
+        old_path = self.user.avatar.path
+        second = self.client.post(
+            "/api/auth/avatar/",
+            {"avatar": image_upload(size=(400, 900), color=(20, 160, 90))},
+            format="multipart",
+        )
+        self.assertEqual(second.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertNotEqual(self.user.avatar.path, old_path)
+        self.assertFalse(__import__("os").path.exists(old_path))
+
+    def test_non_image_upload_is_rejected(self):
+        bad = SimpleUploadedFile("notes.txt", b"not an image", content_type="text/plain")
+        response = self.client.post("/api/auth/avatar/", {"avatar": bad}, format="multipart")
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.avatar)
+
+    def test_avatar_can_be_removed(self):
+        self.client.post("/api/auth/avatar/", {"avatar": image_upload()}, format="multipart")
+        self.user.refresh_from_db()
+        path = self.user.avatar.path
+        response = self.client.delete("/api/auth/avatar/")
+        self.assertEqual(response.status_code, 200)
+        self.user.refresh_from_db()
+        self.assertFalse(self.user.avatar)
+        self.assertFalse(__import__("os").path.exists(path))
+
+
+class AccountLifecycleTests(APITestCase):
+    def setUp(self):
+        self.admin = make_user("admin.one", role=Role.ADMIN, full_name="Admin One")
+        self.staff = make_user("staff.three", full_name="Staff Three")
+        self.client.force_authenticate(user=self.admin)
+
+    def test_staff_scope_excludes_students(self):
+        make_user("student.one", role=Role.STUDENT)
+        response = self.client.get("/api/manage/users/?scope=staff")
+        self.assertEqual(response.status_code, 200)
+        usernames = {row["username"] for row in response.data["results"]}
+        self.assertIn("staff.three", usernames)
+        self.assertNotIn("student.one", usernames)
+
+    def test_account_id_is_generated_when_left_blank(self):
+        response = self.client.post(
+            "/api/manage/users/",
+            {
+                "full_name": "New Counselor",
+                "role": "personnel",
+                "department": "Guidance",
+                "position": "Counselor",
+                "password": "StrongPass!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertRegex(response.data["username"], r"^STF-\d{4}-\d{4}$")
+        self.assertTrue(User.objects.filter(username=response.data["username"]).exists())
+
+    def test_duplicate_account_id_is_rejected(self):
+        response = self.client.post(
+            "/api/manage/users/",
+            {
+                "username": "staff.three",
+                "full_name": "Duplicate",
+                "role": "personnel",
+                "password": "StrongPass!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("username", response.data)
+
+    def test_delete_is_soft_and_restore_works(self):
+        response = self.client.delete(
+            f"/api/manage/users/{self.staff.pk}/",
+            {"reason": "Left the school"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 204)
+        self.staff.refresh_from_db()
+        self.assertIsNotNone(self.staff.deleted_at)
+        self.assertFalse(self.staff.is_active)
+        self.assertEqual(self.staff.deletion_reason, "Left the school")
+
+        login = self.client.post(
+            "/api/auth/login/",
+            {"username": "staff.three", "password": "StrongPass!2026"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 401)
+
+        restored = self.client.post(f"/api/manage/users/{self.staff.pk}/restore/")
+        self.assertEqual(restored.status_code, 200)
+        self.staff.refresh_from_db()
+        self.assertIsNone(self.staff.deleted_at)
+        self.assertTrue(self.staff.is_active)
+        self.assertTrue(
+            AuditLog.objects.filter(action="user.deleted", target_id=str(self.staff.pk)).exists()
+        )
+        self.assertTrue(
+            AuditLog.objects.filter(action="user.restored", target_id=str(self.staff.pk)).exists()
+        )
+
+    def test_admin_cannot_delete_self(self):
+        response = self.client.delete(f"/api/manage/users/{self.admin.pk}/")
+        self.assertEqual(response.status_code, 400)
+
+    def test_last_admin_cannot_be_demoted(self):
+        response = self.client.patch(
+            f"/api/manage/users/{self.admin.pk}/",
+            {"role": "personnel"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_admin_cannot_edit_own_official_details_directly(self):
+        # Official details on your own account need another administrator's
+        # approval, even when the self-edit arrives at the management endpoint.
+        response = self.client.patch(
+            f"/api/manage/users/{self.admin.pk}/",
+            {
+                "full_name": self.admin.full_name,
+                "department": "Guidance Office",
+                "position": "School Head",
+                "role": "admin",
+                "is_active": True,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.department, "")
+        self.assertEqual(self.admin.position, "")
+
+    def test_admin_can_still_edit_own_ordinary_details(self):
+        # Sending fields unchanged, or ordinary contact details, is not a change
+        # to official information and must keep working.
+        response = self.client.patch(
+            f"/api/manage/users/{self.admin.pk}/",
+            {
+                "full_name": self.admin.full_name,
+                "department": self.admin.department,
+                "position": self.admin.position,
+                "contact_number": "+63 917 000 0000",
+                "role": "admin",
+                "is_active": True,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200, response.data)
+        self.admin.refresh_from_db()
+        self.assertEqual(self.admin.contact_number, "+63 917 000 0000")
+
+    def test_admin_cannot_change_own_role_or_safeguarding_flag(self):
+        response = self.client.patch(
+            f"/api/manage/users/{self.admin.pk}/", {"role": "personnel"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        response = self.client.patch(
+            f"/api/manage/users/{self.admin.pk}/",
+            {"safeguarding_approver": True},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+
+    def test_coordinator_account_id_uses_crd_prefix(self):
+        response = self.client.post(
+            "/api/manage/users/",
+            {
+                "full_name": "New Coordinator",
+                "role": "coordinator",
+                "password": "StrongPass!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        self.assertRegex(response.data["username"], r"^CRD-\d{4}-\d{3}$")
+
+    def test_safeguarding_approver_requires_staff_role(self):
+        response = self.client.post(
+            "/api/manage/users/",
+            {
+                "full_name": "Not An Approver",
+                "role": "personnel",
+                "password": "StrongPass!2026",
+                "safeguarding_approver": True,
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("safeguarding_approver", response.data)
+
+    def test_password_reset_returns_temporary_password_and_forces_change(self):
+        response = self.client.post(f"/api/manage/users/{self.staff.pk}/reset-password/")
+        self.assertEqual(response.status_code, 200)
+        temp = response.data["temporary_password"]
+        self.staff.refresh_from_db()
+        self.assertTrue(self.staff.must_change_password)
+        self.assertTrue(self.staff.check_password(temp))
+
+
+class SessionRuleTests(APITestCase):
+    """A JWT is not a snapshot of permissions: every request re-reads the account."""
+
+    def bearer(self, user):
+        from rest_framework_simplejwt.tokens import RefreshToken
+
+        client = APIClient()
+        client.credentials(
+            HTTP_AUTHORIZATION=f"Bearer {RefreshToken.for_user(user).access_token}"
+        )
+        return client
+
+    def test_demoted_admin_loses_admin_endpoints_with_the_same_token(self):
+        admin = make_user("admin.role", role=Role.ADMIN)
+        client = self.bearer(admin)
+        self.assertEqual(client.get("/api/manage/users/").status_code, 200)
+
+        admin.role = Role.PERSONNEL
+        admin.save(update_fields=["role"])
+        self.assertEqual(client.get("/api/manage/users/").status_code, 403)
+
+    def test_suspended_account_is_rejected_mid_session(self):
+        staff = make_user("staff.suspend")
+        client = self.bearer(staff)
+        self.assertEqual(client.get("/api/auth/me/").status_code, 200)
+
+        staff.is_active = False
+        staff.save(update_fields=["is_active"])
+        self.assertEqual(client.get("/api/auth/me/").status_code, 401)
+
+    def test_student_token_stops_working_when_the_grace_period_ends(self):
+        student = make_user("student.grace", role=Role.STUDENT)
+        student.access_expires_at = timezone.now() + timedelta(minutes=5)
+        student.save(update_fields=["access_expires_at"])
+        client = self.bearer(student)
+        self.assertEqual(client.get("/api/auth/me/").status_code, 200)
+
+        student.access_expires_at = timezone.now() - timedelta(minutes=1)
+        student.save(update_fields=["access_expires_at"])
+        response = client.get("/api/auth/me/")
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(getattr(response.data.get("detail"), "code", None), "access_expired")
+
+
+class AccessNotificationTests(TestCase):
+    """The daily access job must send one reminder per threshold, never duplicates."""
+
+    def setUp(self):
+        self.settings_obj = SystemSettings.load()
+        self.settings_obj.notify_days_before = [30, 7]
+        self.settings_obj.save(update_fields=["notify_days_before"])
+
+    def make_student(self, username, days_left):
+        user = User.objects.create_user(
+            username=username,
+            password="StrongPass!2026",
+            role=Role.STUDENT,
+            full_name=username,
+        )
+        expires_on = timezone.localdate() + timedelta(days=days_left)
+        user.access_expires_at = timezone.make_aware(
+            datetime.combine(expires_on, time(23, 59, 59)),
+            timezone.get_current_timezone(),
+        )
+        user.save(update_fields=["access_expires_at"])
+        return user
+
+    def reminders(self, user):
+        return Notification.objects.filter(
+            user=user, kind=Notification.Kind.ACCESS_EXPIRING
+        )
+
+    def test_short_grace_period_produces_one_reminder_not_one_per_threshold(self):
+        # A dropped student has 7 days of grace, so the 30-day reminder can never
+        # apply to them; only the 7-day one should be created.
+        student = self.make_student("student.short", 5)
+        created = create_access_notifications(student, settings_obj=self.settings_obj)
+        self.assertEqual(len(created), 1)
+        self.assertEqual(self.reminders(student).count(), 1)
+        self.assertIn("5 days", self.reminders(student).first().title)
+
+    def test_running_the_job_twice_in_a_day_does_not_duplicate(self):
+        student = self.make_student("student.twice", 30)
+        create_access_notifications(student, settings_obj=self.settings_obj)
+        create_access_notifications(student, settings_obj=self.settings_obj)
+        self.assertEqual(self.reminders(student).count(), 1)
+
+    def test_each_threshold_fires_at_most_once(self):
+        student = self.make_student("student.thresholds", 30)
+        start = timezone.localdate()
+        create_access_notifications(student, today=start, settings_obj=self.settings_obj)
+        create_access_notifications(
+            student, today=start + timedelta(days=23), settings_obj=self.settings_obj
+        )
+        create_access_notifications(
+            student, today=start + timedelta(days=24), settings_obj=self.settings_obj
+        )
+        self.assertEqual(
+            self.reminders(student).count(),
+            2,
+            list(self.reminders(student).values_list("title", flat=True)),
+        )
+
+    def test_expiry_produces_one_notification(self):
+        student = self.make_student("student.expired", -2)
+        create_access_notifications(student, settings_obj=self.settings_obj)
+        create_access_notifications(student, settings_obj=self.settings_obj)
+        self.assertEqual(
+            Notification.objects.filter(
+                user=student, kind=Notification.Kind.ACCESS_EXPIRED
+            ).count(),
+            1,
+        )

@@ -63,6 +63,13 @@ export default function CategoriesPage() {
   };
 
   const remove = async (category) => {
+    if (
+      !window.confirm(
+        `Delete “${category.name}”? Categories already used by reports are hidden instead of removed.`,
+      )
+    ) {
+      return;
+    }
     const result = await api(`/api/reports/staff/categories/${category.id}/`, {
       method: 'DELETE',
     });
@@ -87,11 +94,7 @@ export default function CategoriesPage() {
       </div>
 
       <ErrorBanner message={error} />
-      {notice ? (
-        <div className="error-banner" style={{ background: '#E6F4EC', color: '#2F6F5A' }}>
-          {notice}
-        </div>
-      ) : null}
+      {notice ? <div className="success-banner">{notice}</div> : null}
 
       {loading ? (
         <EmptyState>Loading categories…</EmptyState>

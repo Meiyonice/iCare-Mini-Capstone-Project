@@ -18,8 +18,31 @@ from datetime import datetime, time, timedelta
 
 from django.utils import timezone
 
-from accounts.models import Notification, SystemSettings
+from accounts.models import Notification, Role, SystemSettings, User
 from sis.models import EnrollmentStatus
+
+# Account IDs follow the school's scheme: ADM-<year>-<3 digits> for
+# administrators, CRD-<year>-<3 digits> for coordinators and STF-<year>-<4
+# digits> for school personnel.
+ACCOUNT_ID_PREFIX = {
+    Role.ADMIN: ("ADM", 3),
+    Role.COORDINATOR: ("CRD", 3),
+    Role.PERSONNEL: ("STF", 4),
+}
+
+
+def next_account_id(role, year=None):
+    """Return the next free Account ID for a staff role, e.g. STF-2026-0002."""
+    prefix, width = ACCOUNT_ID_PREFIX.get(role, ("STF", 4))
+    year = year or timezone.localdate().year
+    stem = f"{prefix}-{year}-"
+    used = User.objects.filter(username__startswith=stem).values_list("username", flat=True)
+    highest = 0
+    for value in used:
+        tail = value[len(stem):]
+        if tail.isdigit():
+            highest = max(highest, int(tail))
+    return f"{stem}{highest + 1:0{width}d}"
 
 GRACE_FIELD_BY_STATUS = {
     EnrollmentStatus.GRADUATED: "grace_days_graduated",
@@ -128,24 +151,30 @@ def create_access_notifications(user, today=None, settings_obj=None):
             created.append(notification)
         return created
 
-    for offset in sorted(set(settings_obj.notify_days_before or []), reverse=True):
-        if days_left > offset:
-            continue
-        notification, made = Notification.objects.get_or_create(
-            dedupe_key=f"access-expiring:{user.pk}:{offset}:{expires_on.isoformat()}",
-            defaults={
-                "user": user,
-                "kind": Notification.Kind.ACCESS_EXPIRING,
-                "title": f"Your iCare access expires in {days_left} day"
-                + ("" if days_left == 1 else "s"),
-                "body": (
-                    f"Access ends on {expires_on:%B %d, %Y}. You can still send "
-                    "reports and read replies until then. After that your account "
-                    "and report history are kept, but sign-in is disabled."
-                ),
-            },
-        )
-        if made:
-            created.append(notification)
+    # Only the nearest threshold that has been reached fires. Iterating every
+    # threshold >= days_left would create the 30-day and the 7-day reminder at
+    # once for a student in a 7-day grace period, or for any student whose
+    # expiry was backdated — two identical notifications for one event.
+    offsets = sorted(set(settings_obj.notify_days_before or []))
+    due_offset = next((offset for offset in offsets if days_left <= offset), None)
+    if due_offset is None:
+        return []
+
+    notification, made = Notification.objects.get_or_create(
+        dedupe_key=f"access-expiring:{user.pk}:{due_offset}:{expires_on.isoformat()}",
+        defaults={
+            "user": user,
+            "kind": Notification.Kind.ACCESS_EXPIRING,
+            "title": f"Your iCare access expires in {days_left} day"
+            + ("" if days_left == 1 else "s"),
+            "body": (
+                f"Access ends on {expires_on:%B %d, %Y}. You can still send "
+                "reports and read replies until then. After that your account "
+                "and report history are kept, but sign-in is disabled."
+            ),
+        },
+    )
+    if made:
+        created.append(notification)
 
     return created

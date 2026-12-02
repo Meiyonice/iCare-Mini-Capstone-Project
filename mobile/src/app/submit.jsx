@@ -23,13 +23,15 @@ const TYPES = [
     key: 'confidential',
     icon: 'lock-closed-outline',
     title: 'Confidential',
-    description: 'Your identity is visible only to authorized personnel.',
+    description:
+      'Your identity is visible only to authorized staff, including safeguarding staff.',
   },
   {
     key: 'anonymous',
     icon: 'happy-outline',
     title: 'Anonymous',
-    description: 'Your identity will not be shown to personnel.',
+    description:
+      'Your identity stays hidden from staff, except in a logged safeguarding review approved by two staff members.',
   },
 ];
 
@@ -118,9 +120,13 @@ export default function SubmitConcernScreen() {
     setBusy(false);
 
     if (result.ok) {
+      const secret = result.data.secret_code;
       Alert.alert(
         'Report submitted',
-        `Your report ${result.data.reference} was submitted. You can follow its progress in My Reports.`,
+        `Your report ${result.data.reference} was submitted.\n\n` +
+          (secret
+            ? `Reference: ${result.data.reference}\nSecret code: ${secret}\n\nKeep this secret code. It is shown only once and, together with the reference, lets you check this report without signing in.`
+            : 'You can follow its progress in My Reports.'),
       );
       router.replace('/(tabs)/my-reports');
       return;
@@ -206,10 +212,10 @@ export default function SubmitConcernScreen() {
                 value={description}
                 onChangeText={setDescription}
                 multiline
-                maxLength={1000}
+                maxLength={5000}
                 textAlignVertical="top"
               />
-              <Text style={styles.counter}>{description.length}/1000</Text>
+              <Text style={styles.counter}>{description.length}/5000</Text>
             </View>
 
             <Text style={styles.sectionLabel}>Attach Evidence (Optional)</Text>

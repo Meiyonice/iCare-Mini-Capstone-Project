@@ -1,10 +1,12 @@
+import re
+
 from django.contrib.auth.password_validation import validate_password
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
-from accounts.models import Role, User
+from accounts.models import ProfileChangeRequest, Role, User
 from accounts.services import sync_student_access
 from accounts.tickets import TicketError, read_registration_ticket
 from sis.providers import SimulatedSISProvider
@@ -17,13 +19,16 @@ class MeSerializer(serializers.ModelSerializer):
     access_state = serializers.CharField(read_only=True)
     student = serializers.SerializerMethodField()
     unread_notifications = serializers.SerializerMethodField()
+    avatar_url = serializers.SerializerMethodField()
 
     class Meta:
         model = User
         fields = (
-            "id", "username", "email", "role", "role_label", "full_name",
-            "access_state", "access_expires_at", "student",
-            "unread_notifications", "must_change_password",
+            "id", "username", "role", "role_label", "full_name",
+            "access_state", "access_expires_at", "student", "department",
+            "position", "avatar_url", "must_change_password",
+            "unread_notifications", "safeguarding_approver", "is_available",
+            "contact_email", "contact_number", "theme_preference",
         )
 
     def get_student(self, obj):
@@ -40,6 +45,110 @@ class MeSerializer(serializers.ModelSerializer):
     def get_unread_notifications(self, obj):
         return obj.notifications.filter(read_at__isnull=True).count()
 
+    def get_avatar_url(self, obj):
+        if not obj.avatar:
+            return None
+        request = self.context.get("request")
+        url = obj.avatar.url
+        return request.build_absolute_uri(url) if request else url
+
+
+class ProfileUpdateSerializer(serializers.ModelSerializer):
+    """
+    The fields the account holder may change immediately.
+
+    Full name, department and position are deliberately absent: they are
+    official records and go through ProfileChangeRequest so another
+    administrator reviews them. Account ID, role and sign-in state are never
+    writable here.
+    """
+
+    class Meta:
+        model = User
+        fields = ("contact_email", "contact_number", "theme_preference")
+
+    def validate_contact_number(self, value):
+        value = (value or "").strip()
+        if not value:
+            return ""
+        if not re.fullmatch(r"\+?[0-9][0-9 ()\-]{5,24}", value):
+            raise serializers.ValidationError(
+                "Enter a valid contact number, e.g. +63 917 123 4567."
+            )
+        return value
+
+    def validate_contact_email(self, value):
+        return (value or "").strip().lower()
+
+
+# Fields that require administrator approval before they take effect.
+OFFICIAL_PROFILE_FIELDS = tuple(ProfileChangeRequest.Field.values)
+
+
+class ProfileChangeRequestSerializer(serializers.ModelSerializer):
+    field_label = serializers.CharField(source="get_field_display", read_only=True)
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    decided_by_name = serializers.SerializerMethodField()
+    user_name = serializers.SerializerMethodField()
+    username = serializers.SerializerMethodField()
+    user_role_label = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ProfileChangeRequest
+        fields = (
+            "id", "user", "user_name", "username", "user_role_label", "field",
+            "field_label", "current_value", "requested_value", "reason", "status",
+            "status_label", "created_at", "decided_at", "decided_by_name",
+            "decision_reason",
+        )
+
+    def get_decided_by_name(self, obj):
+        return obj.decided_by.display_name if obj.decided_by else None
+
+    def get_user_name(self, obj):
+        return obj.user.display_name
+
+    def get_username(self, obj):
+        return obj.user.username
+
+    def get_user_role_label(self, obj):
+        return obj.user.get_role_display()
+
+
+class ProfileChangeRequestCreateSerializer(serializers.Serializer):
+    field = serializers.ChoiceField(choices=ProfileChangeRequest.Field.choices)
+    requested_value = serializers.CharField(max_length=150)
+    reason = serializers.CharField(max_length=500)
+
+    def validate(self, attrs):
+        user = self.context["request"].user
+        field = attrs["field"]
+        requested = attrs["requested_value"].strip()
+        current = (getattr(user, field, "") or "").strip()
+
+        if field == ProfileChangeRequest.Field.FULL_NAME and len(requested) < 2:
+            raise serializers.ValidationError(
+                {"requested_value": "Enter your full official name."}
+            )
+        if not requested:
+            raise serializers.ValidationError(
+                {"requested_value": "Enter the value you are asking for."}
+            )
+        if requested == current:
+            raise serializers.ValidationError(
+                {"requested_value": "That is already the value on your account."}
+            )
+        if ProfileChangeRequest.objects.filter(
+            user=user, field=field, status=ProfileChangeRequest.Status.PENDING
+        ).exists():
+            raise serializers.ValidationError(
+                {"field": "That change is already awaiting review."}
+            )
+        attrs["requested_value"] = requested
+        attrs["current_value"] = current
+        attrs["reason"] = attrs["reason"].strip()
+        return attrs
+
 
 class SISVerifySerializer(serializers.Serializer):
     student_id = serializers.CharField(max_length=32)
@@ -51,14 +160,13 @@ class RegisterSerializer(serializers.Serializer):
 
     ticket = serializers.CharField()
     username = serializers.CharField(max_length=150)
-    email = serializers.EmailField(required=False, allow_blank=True)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
 
     def validate_username(self, value):
         value = value.strip()
         if User.objects.filter(username__iexact=value).exists():
-            raise serializers.ValidationError("That username is already taken.")
+            raise serializers.ValidationError("That Account ID is already taken.")
         return value
 
     def validate(self, attrs):
@@ -96,7 +204,6 @@ class RegisterSerializer(serializers.Serializer):
         record = validated_data["record"]
         user = User.objects.create_user(
             username=validated_data["username"],
-            email=validated_data.get("email", ""),
             password=validated_data["password"],
             role=Role.STUDENT,
             full_name=record.full_name,
@@ -112,8 +219,15 @@ class LoginSerializer(TokenObtainPairSerializer):
     """iCare credentials only — the SIS is never consulted after registration."""
 
     default_error_messages = {
-        "no_active_account": "That username and password do not match an iCare account."
+        "no_active_account": "That Account ID and password do not match an iCare account."
     }
+
+    def get_token(self, user):
+        token = super().get_token(user)
+        # Read by accounts.authentication: a temporary password may only be
+        # exchanged for access to the password-change endpoint.
+        token["must_change_password"] = bool(user.must_change_password)
+        return token
 
     def validate(self, attrs):
         data = super().validate(attrs)
@@ -134,7 +248,10 @@ class LoginSerializer(TokenObtainPairSerializer):
             )
             raise AuthenticationFailed(message, code="access_expired")
 
-        data["user"] = MeSerializer(user).data
+        # The request context is required so avatar URLs come back absolute;
+        # without it the browser resolves them against the Vite origin and the
+        # picture shows as a broken image.
+        data["user"] = MeSerializer(user, context=self.context).data
         return data
 
 

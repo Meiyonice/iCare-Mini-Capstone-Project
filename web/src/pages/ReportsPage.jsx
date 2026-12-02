@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
-import { EmptyState, ErrorBanner, StatusPill, TypePill, formatDate } from '../components/ui';
+import { useAuth } from '../auth/AuthContext';
+import DataTable from '../components/DataTable';
+import Icon from '../components/Icon';
+import { EmptyState, ErrorBanner, PriorityPill, StatusPill, TypePill, formatDate } from '../components/ui';
+import { readFilters, writeFilters } from '../preferences';
 
 const STATUSES = [
   ['', 'All statuses'],
@@ -14,20 +18,37 @@ const STATUSES = [
   ['closed', 'Closed'],
 ];
 
+const BLANK = {
+  status: '',
+  priority: '',
+  category: '',
+  report_type: '',
+  assigned_to: '',
+  department: '',
+  date_from: '',
+  date_to: '',
+  search: '',
+};
+
+function formatTime(value) {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime())
+    ? '—'
+    : date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' });
+}
+
 export default function ReportsPage() {
   const navigate = useNavigate();
+  const { isAdmin, isCoordinator } = useAuth();
+  const canTriage = isAdmin || isCoordinator;
   const [categories, setCategories] = useState([]);
-  const [filters, setFilters] = useState({
-    status: '',
-    category: '',
-    report_type: '',
-    assigned: '',
-    search: '',
-  });
-  const [searchInput, setSearchInput] = useState('');
+  const [departments, setDepartments] = useState([]);
+  // Restored only when the person turned on "Remember report filters".
+  const [filters, setFilters] = useState(() => ({ ...BLANK, ...(readFilters('reports') || {}) }));
+  const [searchInput, setSearchInput] = useState(() => readFilters('reports')?.search || '');
   const [page, setPage] = useState(1);
-  const [data, setData] = useState({ count: 0, results: [] });
-  const [loading, setLoading] = useState(true);
+  const [data, setData] = useState(null);
+  const [showLoading, setShowLoading] = useState(true);
   const [error, setError] = useState('');
 
   useEffect(() => {
@@ -38,17 +59,43 @@ export default function ReportsPage() {
   }, []);
 
   useEffect(() => {
+    if (!canTriage) return;
+    (async () => {
+      const result = await api('/api/manage/personnel/');
+      if (result.ok) {
+        setDepartments(
+          [...new Set(result.data.map((person) => person.department).filter(Boolean))].sort(),
+        );
+      }
+    })();
+  }, [canTriage]);
+
+  useEffect(() => {
     const timer = setTimeout(() => {
-      setFilters((current) => ({ ...current, search: searchInput }));
+      setFilters((current) => {
+        // Typing and then landing on the same value should not trigger a second
+        // request (which made the table flash its loading state again).
+        if (current.search === searchInput) return current;
+        return { ...current, search: searchInput };
+      });
       setPage(1);
     }, 350);
     return () => clearTimeout(timer);
   }, [searchInput]);
 
   useEffect(() => {
+    writeFilters('reports', filters);
+  }, [filters]);
+
+  useEffect(() => {
     let active = true;
+    // A local request usually finishes well under 150 ms. Waiting before
+    // showing anything avoids a skeleton that appears for one frame and is
+    // immediately replaced by the table (or the empty state).
+    const timer = setTimeout(() => {
+      if (active) setShowLoading(true);
+    }, 150);
     (async () => {
-      setLoading(true);
       const params = new URLSearchParams();
       Object.entries(filters).forEach(([key, value]) => {
         if (value) params.set(key, value);
@@ -61,30 +108,43 @@ export default function ReportsPage() {
         setError('');
       } else {
         setError(errorMessage(result.data, 'Could not load reports.'));
+        setData((current) => current || { count: 0, results: [] });
       }
-      setLoading(false);
+      setShowLoading(false);
+      clearTimeout(timer);
     })();
     return () => {
       active = false;
+      clearTimeout(timer);
     };
   }, [filters, page]);
 
-  const pages = useMemo(() => Math.max(Math.ceil(data.count / 20), 1), [data.count]);
+  const pages = useMemo(() => Math.max(Math.ceil((data?.count || 0) / 20), 1), [data?.count]);
+  const activeFilters = Object.entries(filters).filter(([, value]) => value).length;
 
   const update = (key, value) => {
     setFilters((current) => ({ ...current, [key]: value }));
     setPage(1);
   };
 
+  const reset = () => {
+    setSearchInput('');
+    setFilters(BLANK);
+    setPage(1);
+  };
+
   return (
     <>
-      <div className="filters">
-        <input
-          className="input"
-          placeholder="Search reference, title or text…"
-          value={searchInput}
-          onChange={(event) => setSearchInput(event.target.value)}
-        />
+      <div className="filter-bar">
+        <div className="search-box">
+          <Icon name="search" size={16} />
+          <input
+            className="input"
+            placeholder="Search reference, title or text…"
+            value={searchInput}
+            onChange={(event) => setSearchInput(event.target.value)}
+          />
+        </div>
         <select
           className="select"
           value={filters.status}
@@ -95,6 +155,17 @@ export default function ReportsPage() {
               {label}
             </option>
           ))}
+        </select>
+        <select
+          className="select"
+          value={filters.priority}
+          onChange={(event) => update('priority', event.target.value)}
+        >
+          <option value="">All priorities</option>
+          <option value="critical">Critical</option>
+          <option value="high">High</option>
+          <option value="normal">Normal</option>
+          <option value="low">Low</option>
         </select>
         <select
           className="select"
@@ -119,57 +190,113 @@ export default function ReportsPage() {
         </select>
         <select
           className="select"
-          value={filters.assigned}
-          onChange={(event) => update('assigned', event.target.value)}
+          value={filters.assigned_to}
+          onChange={(event) => update('assigned_to', event.target.value)}
         >
           <option value="">Any assignment</option>
           <option value="me">Assigned to me</option>
-          <option value="unassigned">Unassigned</option>
+          <option value="unassigned">Unassigned queue</option>
         </select>
+        {canTriage ? (
+          <select
+            className="select"
+            value={filters.department}
+            onChange={(event) => update('department', event.target.value)}
+          >
+            <option value="">All departments</option>
+            {departments.map((department) => (
+              <option key={department} value={department}>
+                {department}
+              </option>
+            ))}
+          </select>
+        ) : null}
+        <label className="date-filter">
+          <span>From</span>
+          <input
+            type="date"
+            className="input"
+            value={filters.date_from}
+            onChange={(event) => update('date_from', event.target.value)}
+          />
+        </label>
+        <label className="date-filter">
+          <span>To</span>
+          <input
+            type="date"
+            className="input"
+            value={filters.date_to}
+            onChange={(event) => update('date_to', event.target.value)}
+          />
+        </label>
+        {activeFilters ? (
+          <button type="button" className="btn ghost small" onClick={reset}>
+            Clear {activeFilters} filter{activeFilters === 1 ? '' : 's'}
+          </button>
+        ) : null}
       </div>
 
       <ErrorBanner message={error} />
 
-      {loading ? (
-        <EmptyState>Loading reports…</EmptyState>
+      {data === null ? (
+        showLoading ? <EmptyState>Loading reports…</EmptyState> : null
       ) : data.results.length === 0 ? (
         <EmptyState>No reports match these filters.</EmptyState>
       ) : (
         <>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Reference</th>
-                  <th>Title</th>
-                  <th>Category</th>
-                  <th>Type</th>
-                  <th>Reporter</th>
-                  <th>Status</th>
-                  <th>Assigned</th>
-                  <th>Received</th>
-                </tr>
-              </thead>
-              <tbody>
-                {data.results.map((report) => (
-                  <tr key={report.id} onClick={() => navigate(`/reports/${report.id}`)}>
-                    <td className="mono">{report.reference}</td>
-                    <td>{report.title}</td>
-                    <td className="muted">{report.category?.name}</td>
-                    <td>
-                      <TypePill type={report.report_type} />
-                    </td>
-                    <td className="muted">{report.reporter?.label}</td>
-                    <td>
-                      <StatusPill status={report.status} label={report.status_label} />
-                    </td>
-                    <td className="muted">{report.assigned_to_name || '—'}</td>
-                    <td className="muted">{formatDate(report.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            columns={[
+              { key: 'reference', label: 'Reference' },
+              { key: 'title', label: 'Title' },
+              { key: 'category', label: 'Category' },
+              { key: 'type', label: 'Type' },
+              { key: 'priority', label: 'Priority' },
+              { key: 'reporter', label: 'Reporter' },
+              { key: 'status', label: 'Status' },
+              { key: 'assigned', label: 'Assigned' },
+              { key: 'received', label: 'Received' },
+            ]}
+            rows={data.results}
+            groupByDate
+            dateKey="created_at"
+            maxHeight="64vh"
+            minWidth={1000}
+            renderRow={(report) => (
+              <tr
+                key={report.id}
+                className="row-link"
+                onClick={() => navigate(`/reports/${report.id}`)}
+              >
+                <td className="mono">
+                  <Link
+                    className="row-ref"
+                    to={`/reports/${report.id}`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {report.reference}
+                  </Link>
+                </td>
+                <td>
+                  <span className="cell-title">{report.title}</span>
+                </td>
+                <td className="muted">{report.category?.name}</td>
+                <td>
+                  <TypePill type={report.report_type} />
+                </td>
+                <td>
+                  <PriorityPill priority={report.priority} label={report.priority_label} />
+                </td>
+                <td className="muted">{report.reporter?.label}</td>
+                <td>
+                  <StatusPill status={report.status} label={report.status_label} />
+                </td>
+                <td className="muted">{report.assigned_to_name || '—'}</td>
+                <td className="muted" title={formatDate(report.created_at)}>
+                  {formatTime(report.created_at)}
+                </td>
+              </tr>
+            )}
+          />
 
           <div className="pagination">
             <span>

@@ -1,32 +1,45 @@
 const BASE_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/$/, '');
 const STORAGE_KEY = 'icare.web.session';
 
-export function getSession() {
+function readStore(store) {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY)) || {};
+    return JSON.parse(store.getItem(STORAGE_KEY)) || null;
   } catch {
-    return {};
+    return null;
   }
 }
 
-export function setSession(session) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(session));
+export function getSession() {
+  return readStore(localStorage) || readStore(sessionStorage) || {};
+}
+
+export function setSession(session, remember = true) {
+  const store = remember ? localStorage : sessionStorage;
+  const other = remember ? sessionStorage : localStorage;
+  store.setItem(STORAGE_KEY, JSON.stringify(session));
+  other.removeItem(STORAGE_KEY);
 }
 
 export function clearSession() {
   localStorage.removeItem(STORAGE_KEY);
+  sessionStorage.removeItem(STORAGE_KEY);
+}
+
+export function isRemembered() {
+  return Boolean(localStorage.getItem(STORAGE_KEY));
 }
 
 async function rawRequest(path, { method = 'GET', body, token, isForm } = {}) {
+  const form = isForm || (typeof FormData !== 'undefined' && body instanceof FormData);
   let response;
   try {
     response = await fetch(`${BASE_URL}${path}`, {
       method,
       headers: {
-        ...(body && !isForm ? { 'Content-Type': 'application/json' } : {}),
+        ...(body && !form ? { 'Content-Type': 'application/json' } : {}),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
-      body: isForm ? body : body ? JSON.stringify(body) : undefined,
+      body: form ? body : body ? JSON.stringify(body) : undefined,
     });
   } catch {
     return {
@@ -49,6 +62,7 @@ async function rawRequest(path, { method = 'GET', body, token, isForm } = {}) {
 /** API call with one transparent token refresh on 401. */
 export async function api(path, options = {}) {
   const { access, refresh } = getSession();
+  const remember = isRemembered();
   let result = await rawRequest(path, { ...options, token: access });
 
   if (result.status === 401 && refresh) {
@@ -57,7 +71,10 @@ export async function api(path, options = {}) {
       body: { refresh },
     });
     if (refreshed.ok && refreshed.data?.access) {
-      setSession({ access: refreshed.data.access, refresh: refreshed.data.refresh || refresh });
+      setSession(
+        { access: refreshed.data.access, refresh: refreshed.data.refresh || refresh },
+        remember,
+      );
       result = await rawRequest(path, { ...options, token: refreshed.data.access });
     } else {
       clearSession();
@@ -77,5 +94,8 @@ export function errorMessage(data, fallback = 'Something went wrong.') {
 }
 
 export function attachmentUrl(path) {
-  return path?.startsWith('http') ? path : `${BASE_URL}${path}`;
+  if (!path) return '';
+  return path.startsWith('http') ? path : `${BASE_URL}${path}`;
 }
+
+export { BASE_URL };

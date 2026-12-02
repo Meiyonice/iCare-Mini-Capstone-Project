@@ -15,6 +15,11 @@ def generate_tracking_code(length=10):
     return "".join(chars[:5]) + "-" + "".join(chars[5:])
 
 
+def generate_secret_code(length=14):
+    """A one-time secret shown at submission; only its hash is stored."""
+    return "".join(secrets.choice(TRACKING_ALPHABET) for _ in range(length))
+
+
 class Category(models.Model):
     """Report categories, managed by the administrator."""
 
@@ -27,6 +32,9 @@ class Category(models.Model):
     )
     order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
+    # Used only as an assignment recommendation signal, never as an automatic
+    # routing rule.
+    default_department = models.CharField(max_length=120, blank=True)
 
     class Meta:
         ordering = ["order", "name"]
@@ -50,6 +58,15 @@ class ReportStatus(models.TextChoices):
     CLOSED = "closed", "Closed"
 
 
+class Priority(models.TextChoices):
+    """Manual assessment only — keywords never set a report's priority."""
+
+    CRITICAL = "critical", "Critical"
+    HIGH = "high", "High"
+    NORMAL = "normal", "Normal"
+    LOW = "low", "Low"
+
+
 class ReportSequence(models.Model):
     """Single row, so report numbers are unique and gap-free under concurrency."""
 
@@ -63,6 +80,10 @@ class Report(models.Model):
     report_number = models.PositiveIntegerField(unique=True, editable=False)
     tracking_code = models.CharField(max_length=16, unique=True, editable=False)
 
+    # Anonymous credential: the student is shown this secret once at submission.
+    # Only a password hash is stored, so a database reader cannot recover it.
+    secret_hash = models.CharField(max_length=128, blank=True, editable=False)
+
     report_type = models.CharField(max_length=20, choices=ReportType.choices)
     category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="reports")
 
@@ -71,10 +92,13 @@ class Report(models.Model):
     status = models.CharField(
         max_length=24, choices=ReportStatus.choices, default=ReportStatus.SUBMITTED
     )
+    priority = models.CharField(
+        max_length=10, choices=Priority.choices, default=Priority.NORMAL, db_index=True
+    )
 
     # Always stored, so the submitting student can see the report in My Reports
     # and hold a conversation. Staff-facing serializers never include it for
-    # anonymous reports — see reports/serializers.py in Phase 3.
+    # anonymous reports — see reports/serializers.py.
     submitted_by = models.ForeignKey(
         "accounts.User", on_delete=models.PROTECT, related_name="reports_submitted"
     )
@@ -84,6 +108,28 @@ class Report(models.Model):
         blank=True,
         on_delete=models.SET_NULL,
         related_name="reports_assigned",
+    )
+    assigned_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the current assignment was made."
+    )
+    acknowledged_at = models.DateTimeField(
+        null=True, blank=True, help_text="When the assignee confirmed receipt."
+    )
+    acknowledged_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="reports_acknowledged",
+    )
+
+    # Conflict of interest: any staff member named here must never see the
+    # report, even if they are an administrator or it is still unassigned.
+    involved_staff = models.ManyToManyField(
+        "accounts.User",
+        blank=True,
+        related_name="reports_involved_in",
+        help_text="Staff members who are the subject of this report and must be excluded.",
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -102,6 +148,10 @@ class Report(models.Model):
 
     def __str__(self):
         return f"Report #{self.report_number} — {self.title}"
+
+    @property
+    def reference(self):
+        return f"#{self.report_number}"
 
     def save(self, *args, **kwargs):
         if self._state.adding:
@@ -128,6 +178,72 @@ class Report(models.Model):
     def touch(self):
         self.last_activity_at = timezone.now()
         self.save(update_fields=["last_activity_at", "updated_at"])
+
+
+class ReportAssignment(models.Model):
+    """Append-only assignment history. Reassignment never overwrites a row."""
+
+    report = models.ForeignKey(
+        Report, on_delete=models.CASCADE, related_name="assignment_history"
+    )
+    from_user = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assignment_handoffs_from",
+    )
+    to_user = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assignment_handoffs_to",
+    )
+    assigned_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assignments_made",
+    )
+    assigned_by_name = models.CharField(max_length=150, blank=True)
+    reason = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Report assignment"
+        verbose_name_plural = "Report assignment history"
+
+    def __str__(self):
+        target = self.to_user.display_name if self.to_user else "unassigned"
+        return f"#{self.report.report_number} → {target}"
+
+
+class ReportPriorityChange(models.Model):
+    """Priority changes and escalations, kept as their own history."""
+
+    report = models.ForeignKey(
+        Report, on_delete=models.CASCADE, related_name="priority_history"
+    )
+    from_priority = models.CharField(max_length=10, choices=Priority.choices, blank=True)
+    to_priority = models.CharField(max_length=10, choices=Priority.choices)
+    changed_by = models.ForeignKey(
+        "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    changed_by_name = models.CharField(max_length=150, blank=True)
+    reason = models.CharField(max_length=255)
+    is_escalation = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Report priority change"
+        verbose_name_plural = "Report priority history"
+
+    def __str__(self):
+        return f"#{self.report.report_number}: {self.from_priority} → {self.to_priority}"
 
 
 def attachment_upload_path(instance, filename):
@@ -174,6 +290,8 @@ class ReportMessage(models.Model):
         "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
     )
     sender_role = models.CharField(max_length=16, choices=SenderRole.choices)
+    # Snapshot so a deleted or renamed account still reads correctly in history.
+    sender_name_snapshot = models.CharField(max_length=150, blank=True)
     body = models.TextField(max_length=5000)
 
     # Internal notes are for authorized personnel only and must never be sent to
@@ -202,6 +320,7 @@ class ReportStatusHistory(models.Model):
     changed_by = models.ForeignKey(
         "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
     )
+    changed_by_name = models.CharField(max_length=150, blank=True)
     note = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

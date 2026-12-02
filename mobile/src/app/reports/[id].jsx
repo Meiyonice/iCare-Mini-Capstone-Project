@@ -129,7 +129,7 @@ export default function ReportDetailScreen() {
 
             {messages.length === 0 ? (
               <Text style={styles.noMessages}>
-                No replies yet. School personnel will respond here.
+                No replies yet. School staff will respond here.
               </Text>
             ) : (
               messages.map((message) => {

@@ -70,7 +70,7 @@ export default function CreateAccountScreen() {
         <View style={styles.form}>
           <Field
             icon="person-outline"
-            placeholder="Preferred Username"
+            placeholder="Choose an Account ID"
             value={username}
             onChangeText={setUsername}
             testID="register-username"

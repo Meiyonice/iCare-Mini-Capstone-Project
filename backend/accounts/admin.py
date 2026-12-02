@@ -9,26 +9,53 @@ from accounts.models import Notification, SystemSettings, User
 class UserAdmin(DjangoUserAdmin):
     list_display = ("username", "full_name", "role", "is_active", "access_state_display")
     list_filter = ("role", "is_active", "is_staff")
-    search_fields = ("username", "email", "full_name", "student_record__student_id")
+    search_fields = ("username", "full_name", "student_record__student_id")
 
-    fieldsets = DjangoUserAdmin.fieldsets + (
+    # Built from scratch instead of extending DjangoUserAdmin.fieldsets because
+    # that default includes the email field, which iCare does not have.
+    fieldsets = (
+        (None, {"fields": ("username", "password")}),
+        ("Personal info", {"fields": ("first_name", "last_name", "full_name")}),
         (
             "iCare",
             {
                 "fields": (
                     "role",
-                    "full_name",
                     "student_record",
                     "department",
                     "position",
                     "access_expires_at",
                     "access_disabled_at",
                     "must_change_password",
+                    "avatar",
+                    "deleted_at",
+                    "deleted_by",
+                    "deletion_reason",
                 )
             },
         ),
+        (
+            "Permissions",
+            {
+                "fields": (
+                    "is_active",
+                    "is_staff",
+                    "is_superuser",
+                    "groups",
+                    "user_permissions",
+                )
+            },
+        ),
+        ("Important dates", {"fields": ("last_login", "date_joined")}),
     )
-    add_fieldsets = DjangoUserAdmin.add_fieldsets + (
+    add_fieldsets = (
+        (
+            None,
+            {
+                "classes": ("wide",),
+                "fields": ("username", "password1", "password2"),
+            },
+        ),
         ("iCare", {"fields": ("role", "full_name", "student_record", "department", "position")}),
     )
     readonly_fields = ("access_expires_at", "access_disabled_at")

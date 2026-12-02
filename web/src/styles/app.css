@@ -1,11 +1,21 @@
 /* Dashboard styles — built on the tokens sampled from the Figma designs. */
 
 .app-shell {
+  --sidebar-width: 232px;
   display: grid;
   /* minmax(0, 1fr) keeps a wide table from stretching the whole page. */
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
   min-height: 100vh;
   background: var(--surface-page);
+  /* One animated track moves both the rail and the content, so the header and
+     cards track the sidebar exactly instead of easing on a second timeline. */
+  transition: grid-template-columns 0.26s cubic-bezier(0.2, 0, 0.2, 1);
+}
+
+.app-shell.sidebar-collapsed {
+  /* 14px rail padding + 11px row padding + an 11px half-icon is 36px, which is
+     exactly half of 72px, so the logo and every icon share one centre line. */
+  --sidebar-width: 72px;
 }
 
 /* --- sidebar -------------------------------------------------------------- */
@@ -14,23 +24,52 @@
   color: #fff;
   display: flex;
   flex-direction: column;
-  padding: 24px 16px;
-  gap: 28px;
+  /* The grid track owns the width. Stretching to it (instead of animating a
+     second width value) removes the sub-pixel drift that made the rail jitter. */
+  width: 100%;
+  padding: 14px;
+  gap: 14px;
   position: sticky;
   top: 0;
   height: 100vh;
+  overflow: hidden;
+}
+
+.sidebar-head {
+  display: flex;
+  align-items: center;
+  gap: 0;
+  min-height: 40px;
 }
 
 .sidebar-brand {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 4px 8px;
+  /* 5px of brand padding puts the 34px mark on the same 36px centre line as
+     the nav icons; the value never changes between states. */
+  padding: 2px 0 2px 5px;
+  color: #fff;
+  text-decoration: none;
+  min-width: 0;
+  flex: 1;
 }
 
 .sidebar-brand img {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
+  flex-shrink: 0;
+}
+
+.sidebar-brand .brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  max-width: 160px;
+  overflow: hidden;
+  white-space: nowrap;
+  transition: opacity 0.18s ease, transform 0.22s ease,
+    max-width 0.26s cubic-bezier(0.2, 0, 0.2, 1);
 }
 
 .sidebar-brand strong {
@@ -38,7 +77,7 @@
   letter-spacing: 0.3px;
 }
 
-.sidebar-brand span {
+.sidebar-brand .brand-text > span {
   display: block;
   font-size: 10px;
   font-style: italic;
@@ -48,20 +87,49 @@
 .nav {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 12px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  /* Breathing room under the header in both rail states, so the collapsed
+     expand control never crowds the first icon. */
+  padding-top: 10px;
+  /* Only a genuinely short window scrolls; the compact rows below fit the
+     full admin menu on a typical laptop. */
+  padding-right: 2px;
+  margin-right: -2px;
+}
+
+.nav::-webkit-scrollbar {
+  width: 6px;
+}
+
+.nav::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+}
+
+.nav-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
 }
 
 .nav-item {
   display: flex;
   align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  border-radius: 12px;
+  gap: 11px;
+  padding: 8px 11px;
+  border-radius: 11px;
   color: rgba(255, 255, 255, 0.78);
   text-decoration: none;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 500;
+  white-space: nowrap;
+  min-height: 38px;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
 .nav-item:hover {
@@ -70,44 +138,170 @@
 }
 
 .nav-item.active {
-  background: rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.17);
   color: #fff;
   font-weight: 600;
+  box-shadow: inset 3px 0 0 var(--lav-300);
+}
+
+/* One fixed icon box for every row, so different glyph shapes centre on the
+   same axis and a selected row never nudges its icon. */
+.nav-icon {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+
+/* Labels stay in the flow when the rail collapses (they only fade), so the
+   icon in front of them never shifts position. */
+.nav-label {
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 200px;
+  /* The label gives up its width as the rail closes, so the icon can hold the
+     centre line of the rail instead of being pushed left by a faded label. */
+  transition: opacity 0.16s ease, transform 0.22s ease,
+    max-width 0.26s cubic-bezier(0.2, 0, 0.2, 1);
 }
 
 .nav-section {
-  font-size: 10px;
+  font-size: 9.5px;
   text-transform: uppercase;
   letter-spacing: 1px;
   opacity: 0.55;
-  padding: 12px 12px 4px;
+  padding: 2px 11px 3px;
+  white-space: nowrap;
+  transition: opacity 0.16s ease, transform 0.22s ease;
 }
 
-.sidebar-user {
+.sidebar-foot {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
   border-top: 1px solid rgba(255, 255, 255, 0.15);
-  padding-top: 14px;
+  padding-top: 12px;
+  margin-top: auto;
+  min-width: 0;
+}
+
+/* 11px of inner padding lines the avatar and the footer icons up with the
+   nav icons (14px rail padding + 11px item padding). */
+.sidebar-user-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  padding-left: 11px;
+}
+
+.sidebar-logout {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.85);
+  font-family: inherit;
   font-size: 12px;
+  font-weight: 600;
+  padding: 6px 10px 6px 11px;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease;
 }
 
-.sidebar-user strong {
-  display: block;
-  font-size: 13px;
+.sidebar-logout .nav-icon {
+  height: 18px;
 }
 
-.sidebar-user span {
+.sidebar-logout:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #fff;
+}
+
+/* The collapse control is a normal rail row: same padding, icon box and label
+   behaviour as the nav items, so it never jumps when the rail changes width. */
+.sidebar-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 11px;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 11px;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.72);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.16s ease, color 0.16s ease, border-color 0.16s ease;
+}
+
+.sidebar-toggle:hover {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.32);
+  color: #fff;
+}
+
+.sidebar-toggle:focus-visible {
+  outline: 2px solid var(--lav-300);
+  outline-offset: 2px;
+}
+
+.sidebar-user-copy {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  white-space: nowrap;
+  transition: opacity 0.16s ease, transform 0.22s ease;
+}
+
+.sidebar-user-copy strong {
+  font-size: 12.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sidebar-user-copy span {
+  font-size: 10.5px;
   opacity: 0.7;
 }
 
-.sidebar-user button {
-  margin-top: 10px;
-  background: rgba(255, 255, 255, 0.14);
-  color: #fff;
-  border: 0;
-  border-radius: 10px;
-  padding: 8px 12px;
-  font-size: 12px;
+/* Collapsed state: the rail narrows around a fixed icon column. Padding, row
+   heights and icon offsets are identical in both states; only the labels fade
+   and give up their width, so nothing jumps while the track animates. */
+.sidebar-collapsed .brand-text,
+.sidebar-collapsed .nav-label,
+.sidebar-collapsed .nav-section,
+.sidebar-collapsed .sidebar-user-copy {
+  opacity: 0;
+  transform: translateX(-6px);
+  pointer-events: none;
+}
+
+.sidebar-collapsed .brand-text,
+.sidebar-collapsed .nav-label {
+  max-width: 0;
+}
+
+.sidebar-collapsed .nav-item.active {
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.22);
+}
+
+/* The footer account row is a real nav row, so it picks up hover and the
+   selected treatment for free and lines up with the icons above it. */
+.sidebar-account {
   width: 100%;
 }
+
 
 /* --- main ----------------------------------------------------------------- */
 .main {
@@ -121,18 +315,54 @@
   align-items: center;
   justify-content: space-between;
   gap: 16px;
-  padding: 20px 28px;
+  padding: 16px 28px;
   border-bottom: 1px solid var(--lav-300);
-  background: rgba(255, 255, 255, 0.75);
-  backdrop-filter: blur(6px);
+  background: rgba(255, 255, 255, 0.82);
+  backdrop-filter: blur(8px);
   position: sticky;
   top: 0;
-  z-index: 5;
+  z-index: 20;
+}
+
+.topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.topbar-heading {
+  min-width: 0;
+}
+
+.crumbs {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-bottom: 3px;
+  white-space: nowrap;
+}
+
+.crumbs a {
+  color: var(--text-muted);
+  text-decoration: none;
+}
+
+.crumbs a:hover {
+  color: var(--brand-700);
+}
+
+.crumbs span {
+  color: var(--brand-700);
+  font-weight: 600;
 }
 
 .topbar h1 {
-  font-size: 22px;
+  font-size: 21px;
   font-weight: 700;
+  letter-spacing: -0.2px;
 }
 
 .topbar p {
@@ -141,8 +371,27 @@
   margin-top: 2px;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.topbar-date {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  padding-right: 6px;
+  white-space: nowrap;
+}
+
+.menu-btn {
+  display: none;
+}
+
 .content {
   padding: 24px 28px 48px;
+  min-width: 0;
 }
 
 /* --- generic blocks ------------------------------------------------------- */
@@ -200,6 +449,13 @@
   display: grid;
   grid-template-columns: 1.35fr 1fr;
   gap: 16px;
+}
+
+/* Pages that stack two grid blocks (coordinator queues, metrics) need a gap
+   between the blocks, not only between the cards inside each one. */
+.cols + .cols,
+.cols + .card {
+  margin-top: 16px;
 }
 
 @media (max-width: 1080px) {
@@ -390,6 +646,24 @@ tbody tr:last-child td {
   font-size: 14px;
 }
 
+.skeleton-line {
+  display: block;
+  height: 11px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f1e9fb 25%, #e6daf7 50%, #f1e9fb 75%);
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.2s ease-in-out infinite;
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: 200% 0;
+  }
+  100% {
+    background-position: -200% 0;
+  }
+}
+
 .error-banner {
   background: var(--danger-bg);
   color: var(--danger);
@@ -467,14 +741,18 @@ tbody tr:last-child td {
   color: #fff;
   background-color: var(--brand-900);
   background-image: linear-gradient(
-      165deg,
-      rgba(60, 28, 110, 0.9) 0%,
-      rgba(81, 45, 139, 0.62) 46%,
-      rgba(81, 45, 139, 0.94) 100%
+      168deg,
+      rgba(60, 28, 110, 0.38) 0%,
+      rgba(81, 45, 139, 0.12) 44%,
+      rgba(45, 18, 82, 0.52) 100%
     ),
     url('../assets/brand/bg-splash.png');
-  background-size: cover;
+  /* The source splash is portrait; stretching it to the pane keeps the top
+     ribbon, bottom wave and school line art all visible on a wide login page
+     instead of cropping them away. */
+  background-size: 100% 100%;
   background-position: center;
+  background-repeat: no-repeat;
 }
 
 .login-art::after {
@@ -580,7 +858,7 @@ tbody tr:last-child td {
 .login-art-foot {
   font-size: 11px;
   letter-spacing: 0.4px;
-  color: rgba(255, 255, 255, 0.55);
+  color: rgba(255, 255, 255, 0.68);
 }
 
 /* Form side */
@@ -693,7 +971,7 @@ tbody tr:last-child td {
 }
 
 .login-input input::placeholder {
-  color: #a48bc4;
+  color: #7d5ea3;
 }
 
 .login-input input:focus {
@@ -721,6 +999,68 @@ tbody tr:last-child td {
 
 .login-toggle:hover {
   background: var(--lav-100);
+}
+
+.login-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 4px 0 2px;
+}
+
+.login-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--text-muted);
+  cursor: pointer;
+  user-select: none;
+}
+
+.login-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--brand-600);
+  cursor: pointer;
+}
+
+.login-link {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--brand-600);
+  cursor: pointer;
+}
+
+.login-link:hover {
+  text-decoration: underline;
+}
+
+.login-hint {
+  margin: 8px 0 2px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background: var(--lav-100);
+  color: var(--brand-800);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.login-divider {
+  height: 1px;
+  margin: 18px 0 14px;
+  background: rgba(120, 90, 160, 0.18);
+}
+
+.login-legal {
+  text-align: center;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-muted);
 }
 
 .login-submit {
@@ -793,73 +1133,104 @@ tbody tr:last-child td {
 }
 
 /* Narrow windows (a laptop window snapped to the side, a tablet): the sidebar
-   turns into a horizontal bar so the dashboard never needs sideways scrolling. */
+   becomes an off-canvas drawer behind a scrim, and the topbar keeps a menu
+   button. The table wrappers scroll rather than forcing the page wider. */
 @media (max-width: 900px) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .sidebar {
-    position: static;
-    height: auto;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 10px 14px;
-    padding: 10px 16px;
+    position: fixed;
+    z-index: 60;
+    left: 0;
+    top: 0;
+    width: 272px;
+    height: 100vh;
+    transform: translateX(-104%);
+    transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+    box-shadow: 18px 0 50px rgba(22, 0, 51, 0.28);
+    padding: 20px 16px;
   }
 
-  .sidebar-brand {
-    padding: 0;
-    flex-shrink: 0;
+  .app-shell.nav-open .sidebar {
+    transform: translateX(0);
   }
 
-  .sidebar-brand span {
-    display: none;
-  }
-
-  .sidebar-brand strong {
-    font-size: 16px;
-  }
-
-  .nav {
-    flex-direction: row;
-    flex-wrap: wrap;
-    flex: 1 1 auto;
-    gap: 4px;
-  }
-
-  .nav-section {
-    display: none;
-  }
-
-  .nav-item {
-    white-space: nowrap;
-    padding: 8px 10px;
-  }
-
-  .sidebar-user {
-    margin-left: auto;
-    display: flex;
-    align-items: center;
-    gap: 10px;
+  .sidebar-scrim {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 55;
     border: 0;
-    padding: 0;
-    flex-shrink: 0;
+    background: rgba(22, 0, 51, 0.45);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
   }
 
-  .sidebar-user span {
+  .app-shell.nav-open .sidebar-scrim {
+    opacity: 1;
+    pointer-events: auto;
+  }
+
+  /* The drawer is always full width, so the rail state must not leak into it. */
+  .sidebar-collapsed .brand-text,
+  .sidebar-collapsed .nav-label,
+  .sidebar-collapsed .nav-section,
+  .sidebar-collapsed .sidebar-user-copy {
+    opacity: 1;
+    transform: none;
+    pointer-events: auto;
+  }
+
+  .sidebar-collapsed .nav-label {
+    max-width: 200px;
+  }
+
+  .sidebar-collapsed .sidebar-head {
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-height: 40px;
+    padding-bottom: 0;
+  }
+
+  .sidebar-collapsed .sidebar-brand {
+    flex: 1;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 2px 4px;
+    max-height: none;
+    overflow: visible;
+  }
+
+  .sidebar-collapsed .brand-text {
+    max-width: none;
+  }
+
+  .sidebar-collapsed .nav-item,
+  .sidebar-collapsed .sidebar-logout {
+    justify-content: flex-start;
+    gap: 11px;
+    padding: 8px 11px;
+  }
+
+  /* A full-width drawer has nothing to collapse into. */
+  .sidebar-toggle {
     display: none;
   }
 
-  .sidebar-user button {
-    margin-top: 0;
-    width: auto;
-    white-space: nowrap;
+  .icon-btn.menu-btn {
+    display: grid;
   }
 
   .topbar {
-    padding: 14px 18px;
+    padding: 12px 18px;
+  }
+
+  .topbar-date {
+    display: none;
   }
 
   .content {
@@ -867,18 +1238,23 @@ tbody tr:last-child td {
   }
 }
 
+@media (min-width: 901px) {
+  .sidebar-scrim {
+    display: none;
+  }
+}
+
 @media (max-width: 640px) {
-  .topbar-date {
+  .topbar h1 {
+    font-size: 18px;
+  }
+
+  .topbar p {
     display: none;
   }
 
-  .nav-item {
-    font-size: 13px;
-    padding: 7px 9px;
-  }
-
-  .sidebar {
-    gap: 8px 10px;
+  .profile-trigger-name {
+    display: none;
   }
 }
 
@@ -1003,8 +1379,8 @@ tbody tr:last-child td {
   background: #fff;
   border-radius: 18px;
   padding: 24px;
-  width: min(460px, 100%);
-  max-height: 88vh;
+  width: min(520px, 100%);
+  max-height: calc(100vh - 48px);
   overflow-y: auto;
 }
 
@@ -1038,11 +1414,26 @@ tbody tr:last-child td {
   color: var(--text-secondary);
 }
 
+.tab:hover {
+  border-color: var(--brand-500);
+  color: var(--brand-700);
+}
+
+/* The selected section is the one thing on the page that must not be
+   mistaken for an outline button, so it carries a fill, an inset highlight
+   and a soft drop shadow. */
 .tab.active {
-  background: var(--brand-700);
+  background: linear-gradient(135deg, var(--brand-700), var(--brand-600));
   border-color: var(--brand-700);
   color: #fff;
   font-weight: 600;
+  box-shadow:
+    0 6px 16px rgba(67, 22, 110, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22);
+}
+
+.tab.active:hover {
+  color: #fff;
 }
 
 .attachments {
@@ -1067,4 +1458,1749 @@ tbody tr:last-child td {
 
 .attachment:hover {
   background: var(--lav-100);
+}
+
+/* --- shared shell additions ------------------------------------------------ */
+.sidebar-scrim {
+  display: none;
+}
+
+.icon-btn {
+  display: inline-grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 1px solid var(--lav-300);
+  border-radius: 11px;
+  background: #fff;
+  color: var(--brand-700);
+  flex-shrink: 0;
+}
+
+.icon-btn:hover {
+  background: var(--lav-100);
+}
+
+.icon-btn.danger {
+  color: var(--danger);
+  border-color: #efc4bf;
+}
+
+.icon-btn.danger:hover {
+  background: var(--danger-bg);
+}
+
+/* The drawer button only exists for narrow windows. Scoping the hide rule to
+   wide screens keeps it from overriding the drawer media query above, which
+   has the same specificity but appears earlier in the file. */
+@media (min-width: 901px) {
+  .icon-btn.menu-btn {
+    display: none;
+  }
+}
+
+.link-btn {
+  border: 0;
+  background: transparent;
+  color: var(--brand-700);
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 2px 0;
+}
+
+.link-btn:disabled {
+  opacity: 0.45;
+}
+
+.nowrap {
+  white-space: nowrap;
+}
+
+.tiny {
+  font-size: 10.5px;
+  line-height: 1.45;
+}
+
+.success-banner {
+  background: #e6f4ec;
+  color: var(--success);
+  border: 1px solid #bfe2d2;
+  border-radius: 12px;
+  padding: 10px 14px;
+  font-size: 13px;
+  margin-bottom: 14px;
+  line-height: 1.5;
+}
+
+.info-note {
+  display: flex;
+  gap: 9px;
+  align-items: flex-start;
+  background: #faf6ff;
+  border: 1px solid var(--lav-300);
+  border-radius: 12px;
+  padding: 11px 13px;
+  font-size: 12px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.info-note svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-600);
+}
+
+.divider {
+  border: 0;
+  border-top: 1px solid #efe8f9;
+  margin: 18px 0;
+}
+
+/* --- avatars --------------------------------------------------------------- */
+.avatar {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  overflow: hidden;
+  color: #fff;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  flex-shrink: 0;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+
+.avatar img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* --- coordinator queues ---------------------------------------------------- */
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.queue-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid rgba(120, 90, 160, 0.16);
+  border-radius: 12px;
+  background: #fff;
+  color: inherit;
+  text-decoration: none;
+}
+
+.queue-row:hover {
+  border-color: var(--brand-400, #9b7ac9);
+  background: #faf7ff;
+}
+
+.queue-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.queue-copy strong {
+  font-size: 13px;
+}
+
+/* Case management is a long form; each group gets its own heading and rule so
+   the actions are scannable instead of one continuous column of controls. */
+.case-section + .case-section {
+  margin-top: 18px;
+  padding-top: 18px;
+  border-top: 1px solid var(--lav-300);
+}
+
+.case-section-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 10px;
+}
+
+.case-section-head h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.case-section-head .tiny {
+  line-height: 1.45;
+}
+
+.queue-row.recommendation {
+  align-items: flex-start;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+
+.queue-row.recommendation:disabled {
+  cursor: default;
+  opacity: 0.65;
+}
+
+.queue-badge {
+  flex-shrink: 0;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: var(--lav-100);
+  color: var(--brand-700);
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* --- topbar dropdowns (notifications, profile) ----------------------------- */
+.bell-wrap,
+.profile-wrap {
+  position: relative;
+}
+
+.bell-trigger {
+  position: relative;
+}
+
+.bell-trigger[aria-expanded='true'] {
+  background: var(--lav-100);
+  border-color: var(--lav-400);
+}
+
+.bell-badge {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  min-width: 17px;
+  height: 17px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 9.5px;
+  font-weight: 700;
+  display: grid;
+  place-items: center;
+  border: 2px solid #fff;
+}
+
+.dropdown {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 9px);
+  background: #fff;
+  border: 1px solid var(--lav-300);
+  border-radius: 14px;
+  box-shadow: 0 20px 50px rgba(81, 45, 139, 0.2);
+  z-index: 70;
+  overflow: hidden;
+  transform-origin: top right;
+  animation: dropdown-in 0.16s cubic-bezier(0.32, 0.72, 0, 1) both;
+}
+
+@keyframes dropdown-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.bell-dropdown {
+  width: min(360px, calc(100vw - 32px));
+}
+
+.dropdown-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid #f0eafa;
+}
+
+.dropdown-head.between {
+  justify-content: space-between;
+}
+
+.dropdown-head strong {
+  font-size: 13px;
+}
+
+.dropdown-empty {
+  padding: 26px 18px;
+  text-align: center;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.bell-list {
+  max-height: 380px;
+  overflow-y: auto;
+}
+
+.bell-item {
+  display: flex;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid #f6f1fd;
+  background: #fff;
+  padding: 11px 14px;
+  color: var(--text-primary);
+}
+
+.bell-item:hover {
+  background: #faf7ff;
+}
+
+.bell-item.unread {
+  background: #f7f1ff;
+}
+
+.bell-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: transparent;
+  margin-top: 6px;
+  flex-shrink: 0;
+}
+
+.bell-item.unread .bell-dot {
+  background: var(--brand-600);
+}
+
+.bell-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bell-copy strong {
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.bell-copy > span {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.bell-time {
+  font-size: 10px !important;
+}
+
+.profile-trigger {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  border: 1px solid transparent;
+  border-radius: 14px;
+  background: transparent;
+  padding: 3px 6px 3px 3px;
+  color: var(--text-primary);
+}
+
+.profile-trigger:hover,
+.profile-trigger[aria-expanded='true'] {
+  background: var(--lav-100);
+  border-color: var(--lav-300);
+}
+
+/* The caret turns over when the menu opens, so the trigger reads as a toggle. */
+.profile-caret {
+  display: grid;
+  place-items: center;
+  color: var(--text-muted);
+  transition: transform 0.24s cubic-bezier(0.34, 1.15, 0.64, 1), color 0.16s ease;
+}
+
+.profile-caret.open {
+  transform: rotate(180deg);
+  color: var(--brand-700);
+}
+
+.profile-trigger-name {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  min-width: 0;
+  line-height: 1.25;
+}
+
+.profile-trigger-name strong {
+  font-size: 12px;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-trigger-name span {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.profile-dropdown {
+  width: 244px;
+  padding-bottom: 6px;
+}
+
+.profile-dropdown .dropdown-head {
+  border-bottom: 0;
+  padding-bottom: 8px;
+}
+
+.profile-dropdown .dropdown-head > div {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.profile-dropdown .dropdown-head strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.profile-dropdown .dropdown-head .muted {
+  font-size: 10.5px;
+}
+
+.dropdown-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  padding: 9px 14px;
+  font-size: 12.5px;
+  color: var(--text-primary);
+  text-align: left;
+}
+
+.dropdown-item:hover {
+  background: #faf7ff;
+}
+
+.dropdown-item.danger {
+  color: var(--danger);
+}
+
+/* --- filter bar ------------------------------------------------------------ */
+.filter-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 9px;
+  margin-bottom: 16px;
+}
+
+.filter-bar .input,
+.filter-bar .select {
+  width: auto;
+  min-width: 148px;
+  padding: 9px 11px;
+  font-size: 13px;
+  border-radius: 10px;
+}
+
+.search-box {
+  position: relative;
+  display: flex;
+  align-items: center;
+  flex: 1 1 240px;
+  max-width: 360px;
+}
+
+.search-box svg {
+  position: absolute;
+  left: 11px;
+  color: var(--text-muted);
+  pointer-events: none;
+}
+
+.search-box .input {
+  padding-left: 34px;
+  width: 100%;
+  min-width: 0;
+}
+
+.date-filter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  color: var(--text-muted);
+}
+
+.date-filter .input {
+  min-width: 132px;
+}
+
+/* --- scrollable, date-grouped tables --------------------------------------- */
+.table-scroll {
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+
+.table-scroll thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: #f8f4ff;
+  box-shadow: inset 0 -1px 0 var(--lav-300);
+}
+
+.table-scroll tbody tr:last-child td {
+  border-bottom: 1px solid #f2edfa;
+}
+
+.date-row td {
+  position: sticky;
+  top: 37px;
+  z-index: 1;
+  background: #f4ecfd;
+  color: var(--brand-700);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 7px 14px;
+  border-bottom: 1px solid #e6d8f7;
+}
+
+.date-row span {
+  position: relative;
+  padding-left: 12px;
+}
+
+.date-row span::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--brand-600);
+}
+
+.cell-title {
+  display: block;
+  max-width: 320px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.log-action {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.log-action code {
+  font-size: 11.5px;
+  color: var(--brand-700);
+  background: var(--lav-100);
+  border-radius: 6px;
+  padding: 2px 6px;
+}
+
+.log-details {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.person-cell {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.person-cell > span {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.35;
+}
+
+.person-cell strong {
+  font-size: 13px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 210px;
+}
+
+.person-cell .muted {
+  font-size: 10.5px;
+}
+
+.actions {
+  flex-wrap: nowrap;
+}
+
+/* --- report detail extras -------------------------------------------------- */
+.chip-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.person-chip {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  border: 1px solid var(--lav-300);
+  background: #faf6ff;
+  border-radius: 10px;
+  padding: 6px 10px;
+  font-size: 11.5px;
+}
+
+.person-chip strong {
+  font-size: 12px;
+}
+
+.person-chip span {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 180px;
+  overflow-y: auto;
+  border: 1px solid var(--lav-300);
+  border-radius: 10px;
+  padding: 7px 10px;
+  margin-bottom: 10px;
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  padding: 4px 0;
+  cursor: pointer;
+}
+
+.check-row input {
+  accent-color: var(--brand-700);
+}
+
+/* --- crop editor ----------------------------------------------------------- */
+.crop-modal {
+  width: min(420px, 100%);
+}
+
+.crop-stage {
+  position: relative;
+  width: 320px;
+  height: 320px;
+  max-width: 100%;
+  margin: 0 auto;
+  overflow: hidden;
+  border-radius: 16px;
+  background: #1d1030;
+  touch-action: none;
+  cursor: grab;
+}
+
+.crop-stage img {
+  position: absolute;
+  /* The global `img { max-width: 100% }` rule would clamp the width while the
+     inline height kept growing, which stretched the photo when zooming. */
+  max-width: none;
+  max-height: none;
+  transform: translate(-50%, -50%);
+  user-select: none;
+  pointer-events: none;
+}
+
+.crop-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 224px;
+  height: 224px;
+  transform: translate(-50%, -50%);
+  border: 2px solid rgba(255, 255, 255, 0.9);
+  border-radius: 50%;
+  box-shadow: 0 0 0 999px rgba(15, 6, 28, 0.52);
+  pointer-events: none;
+}
+
+.crop-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  color: var(--brand-700);
+}
+
+.crop-controls input[type='range'] {
+  flex: 1;
+  accent-color: var(--brand-700);
+}
+
+/* --- system metrics -------------------------------------------------------- */
+.metric-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 13px;
+  margin-bottom: 18px;
+}
+
+.metric-card {
+  position: relative;
+  background: #fff;
+  border: 1px solid var(--lav-300);
+  border-radius: 18px;
+  padding: 16px 17px 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.metric-card.good {
+  border-color: #b9e0d1;
+  background: linear-gradient(180deg, #f5fcf9, #fff);
+}
+
+.metric-card.bad {
+  border-color: #efc4bf;
+  background: linear-gradient(180deg, #fff6f5, #fff);
+}
+
+.metric-icon {
+  position: absolute;
+  right: 14px;
+  top: 14px;
+  color: var(--brand-500);
+  opacity: 0.7;
+}
+
+.metric-label {
+  font-size: 11px;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  font-weight: 600;
+}
+
+.metric-value {
+  font-size: 25px;
+  line-height: 1.2;
+  color: var(--brand-900);
+  letter-spacing: -0.4px;
+}
+
+.metric-hint {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.detail-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+}
+
+.detail-list > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 7px 0;
+  border-bottom: 1px solid #f5f0fc;
+  font-size: 12px;
+}
+
+.detail-list > div:last-child {
+  border-bottom: 0;
+}
+
+.detail-list dt {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.detail-list dd {
+  margin: 0;
+  text-align: right;
+  color: var(--text-primary);
+}
+
+.metric-note {
+  margin-top: 10px;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.mini-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 12px;
+}
+
+.mini-stats > div {
+  background: #faf6ff;
+  border: 1px solid var(--lav-300);
+  border-radius: 12px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.mini-stats span {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.mini-stats strong {
+  font-size: 21px;
+  color: var(--brand-900);
+}
+
+.notes {
+  margin: 14px 0 0;
+  padding-left: 18px;
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+
+/* --- forced password change ------------------------------------------------ */
+.password-gate {
+  width: min(460px, 100%);
+}
+
+@media (max-width: 640px) {
+  .crop-stage {
+    width: 280px;
+    height: 280px;
+  }
+
+  .crop-ring {
+    width: 196px;
+    height: 196px;
+  }
+}
+
+/* Motion is decoration here: keep the layout intact for anyone who has asked
+   the operating system to reduce it. */
+@media (prefers-reduced-motion: reduce) {
+  .app-shell,
+  .sidebar,
+  .sidebar-scrim,
+  .brand-text,
+  .nav-label,
+  .nav-section,
+  .sidebar-user-copy,
+  .profile-caret,
+  .dropdown {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* --- account page --------------------------------------------------------- */
+.account-identity {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
+}
+
+.account-identity-copy {
+  min-width: 0;
+}
+
+.account-identity h2 {
+  margin: 0;
+  font-size: 18px;
+}
+
+.account-identity-copy p {
+  margin-top: 3px;
+  font-size: 12px;
+}
+
+.account-identity-meta {
+  margin-left: auto;
+  display: grid;
+  grid-template-columns: auto auto;
+  gap: 2px 12px;
+  align-items: center;
+}
+
+.account-sections {
+  display: grid;
+  gap: 16px;
+  max-width: 980px;
+}
+
+.account-hint {
+  font-size: 12px;
+  line-height: 1.6;
+  margin: 6px 0 14px;
+}
+
+.account-subhead {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 22px 0 10px;
+}
+
+.official-list {
+  margin-bottom: 16px;
+}
+
+.official-list dt {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.official-hint {
+  font-weight: 400;
+}
+
+.official-list dd {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.pending-pill {
+  background: var(--status-review-bg);
+  color: var(--status-review-fg);
+  font-size: 10px;
+  letter-spacing: 0.1px;
+}
+
+.request-form {
+  border-top: 1px solid var(--lav-300);
+  padding-top: 14px;
+}
+
+.request-list {
+  display: grid;
+  gap: 10px;
+}
+
+.request-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--lav-300);
+  border-radius: 14px;
+  background: var(--surface-soft);
+}
+
+.request-copy,
+.request-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.request-meta {
+  align-items: flex-end;
+  text-align: right;
+}
+
+.request-copy strong {
+  font-size: 13px;
+}
+
+/* Appearance choices */
+.theme-options {
+  display: grid;
+  gap: 10px;
+  max-width: 540px;
+}
+
+.theme-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  text-align: left;
+  border: 1px solid var(--lav-400);
+  background: var(--surface-soft);
+  border-radius: 14px;
+  padding: 12px 14px;
+  color: inherit;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+}
+
+.theme-option:hover {
+  border-color: var(--brand-500);
+}
+
+.theme-option.selected {
+  border-color: var(--brand-600);
+  box-shadow: 0 0 0 3px rgba(95, 56, 156, 0.14);
+}
+
+.theme-option:disabled {
+  cursor: progress;
+  opacity: 0.7;
+}
+
+.theme-option-icon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  flex-shrink: 0;
+  border-radius: 11px;
+  background: var(--lav-100);
+  color: var(--brand-700);
+}
+
+.theme-option-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+
+.theme-option-check {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  border: 1px solid var(--lav-400);
+  color: var(--brand-700);
+}
+
+.theme-option.selected .theme-option-check {
+  background: var(--brand-700);
+  border-color: var(--brand-700);
+  color: #fff;
+}
+
+/* Interface preferences: on/off rows instead of a choice list, because each one
+   is independent and takes effect immediately. */
+.switch-list {
+  display: grid;
+  gap: 10px;
+  max-width: 540px;
+}
+
+.switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid var(--lav-400);
+  background: var(--surface-soft);
+  border-radius: 14px;
+  padding: 12px 14px;
+}
+
+.switch-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.switch-copy strong {
+  font-size: 13px;
+}
+
+.switch {
+  position: relative;
+  flex-shrink: 0;
+  width: 44px;
+  height: 24px;
+  padding: 0;
+  border: 1px solid var(--lav-400);
+  border-radius: 999px;
+  background: var(--lav-300);
+  cursor: pointer;
+  transition: background 0.16s ease, border-color 0.16s ease;
+}
+
+.switch::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(22, 0, 51, 0.3);
+  transition: transform 0.18s ease;
+}
+
+.switch:hover {
+  border-color: var(--brand-500);
+}
+
+.switch[aria-checked='true'] {
+  background: var(--brand-700);
+  border-color: var(--brand-700);
+}
+
+.switch[aria-checked='true']::after {
+  transform: translateX(20px);
+}
+
+.switch:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
+}
+
+/* Interface preference: Reduce motion switches off decorative animation. */
+[data-motion='reduced'] *,
+[data-motion='reduced'] *::before,
+[data-motion='reduced'] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* --- announcements -------------------------------------------------------- */
+.page-head {
+  margin-bottom: 12px;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.page-head .muted {
+  margin: 0;
+  max-width: 620px;
+  line-height: 1.55;
+}
+
+.announcement-list {
+  display: grid;
+  gap: 12px;
+}
+
+.announcement-row {
+  display: grid;
+  gap: 8px;
+}
+
+.announcement-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.announcement-kind {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: var(--lav-100);
+  color: var(--brand-700);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.announcement-kind.maintenance {
+  background: var(--status-review-bg);
+  color: var(--status-review-fg);
+}
+
+.status-draft,
+.status-archived {
+  background: var(--status-closed-bg);
+  color: var(--status-closed-fg);
+  font-size: 10px;
+  margin-left: 6px;
+}
+
+.announcement-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text-primary);
+  text-decoration: none;
+  overflow-wrap: anywhere;
+}
+
+.announcement-title:hover {
+  color: var(--brand-700);
+}
+
+.announcement-preview {
+  font-size: 13px;
+  color: var(--text-secondary);
+  line-height: 1.55;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.announcement-row-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--lav-300);
+  padding-top: 10px;
+}
+
+.announcement-read {
+  max-width: none;
+}
+
+.announcement-read-head {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+
+.announcement-read h2 {
+  font-size: 21px;
+  margin: 4px 0 2px;
+  overflow-wrap: anywhere;
+}
+
+.announcement-byline {
+  margin-bottom: 12px;
+}
+
+.announcement-body {
+  white-space: pre-wrap;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--text-primary);
+  margin: 14px 0;
+  overflow-wrap: anywhere;
+}
+
+.announcement-window {
+  margin: 10px 0 2px;
+}
+
+.announcement-read.maintenance {
+  border-left: 4px solid var(--status-review-fg);
+}
+
+.log-scope-note {
+  margin: -4px 0 12px;
+}
+
+/* --- dark appearance overrides -------------------------------------------
+   Only surfaces that were written with a literal white (or a light gradient)
+   need redirecting; everything else already reads a token. */
+[data-theme='dark'] .topbar {
+  background: rgba(20, 12, 32, 0.9);
+}
+
+[data-theme='dark'] .card,
+[data-theme='dark'] .stat,
+[data-theme='dark'] .table-wrap,
+[data-theme='dark'] .modal,
+[data-theme='dark'] .dropdown,
+[data-theme='dark'] .login-card,
+[data-theme='dark'] .icon-btn,
+[data-theme='dark'] .tab,
+[data-theme='dark'] .attachment,
+[data-theme='dark'] .btn.ghost,
+[data-theme='dark'] .mini-stats > div,
+[data-theme='dark'] .queue-row,
+[data-theme='dark'] .empty {
+  background: var(--surface-card);
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .card,
+[data-theme='dark'] .table-wrap,
+[data-theme='dark'] .icon-btn,
+[data-theme='dark'] .tab,
+[data-theme='dark'] .attachment,
+[data-theme='dark'] .btn.ghost {
+  border-color: var(--lav-300);
+}
+
+[data-theme='dark'] .queue-badge {
+  background: var(--status-submitted-bg);
+  color: var(--status-submitted-fg);
+}
+
+/* The dark surface rule above resets every tab's background, so the selected
+   tab needs its own later rule to keep the brand fill. */
+[data-theme='dark'] .tab.active {
+  background: linear-gradient(135deg, var(--brand-600), var(--brand-500));
+  border-color: var(--brand-500);
+  color: #fff;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.38),
+    inset 0 1px 0 rgba(255, 255, 255, 0.2);
+}
+
+[data-theme='dark'] .stat strong,
+[data-theme='dark'] .metric-value,
+[data-theme='dark'] .login-card h1,
+[data-theme='dark'] .login-mini-brand strong,
+[data-theme='dark'] .announcement-title {
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] th {
+  background: var(--surface-soft);
+  border-bottom-color: var(--lav-300);
+}
+
+[data-theme='dark'] td {
+  border-bottom-color: #271a38;
+}
+
+[data-theme='dark'] tbody tr:hover,
+[data-theme='dark'] .dropdown-item:hover,
+[data-theme='dark'] .bell-item:hover,
+[data-theme='dark'] .attachment:hover {
+  background: #261739;
+}
+
+[data-theme='dark'] .input,
+[data-theme='dark'] .select,
+[data-theme='dark'] .textarea,
+[data-theme='dark'] .login-input input {
+  background: var(--surface-input);
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .login-form {
+  background: radial-gradient(125% 120% at 100% 0%, #241534 0%, #1a0f28 46%, #140a20 100%);
+}
+
+[data-theme='dark'] .bell-item {
+  background: var(--surface-card);
+  border-bottom-color: #271a38;
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .bell-item.unread {
+  background: #2b1a40;
+}
+
+[data-theme='dark'] .dropdown-head {
+  border-bottom-color: #2a1c3c;
+}
+
+[data-theme='dark'] .modal-backdrop {
+  background: rgba(6, 3, 12, 0.7);
+}
+
+[data-theme='dark'] .success-banner {
+  background: #17372f;
+  color: #b7e7d8;
+}
+
+[data-theme='dark'] .error-banner {
+  background: var(--danger-bg);
+  color: #ffc0b9;
+}
+
+[data-theme='dark'] .bell-badge {
+  border-color: var(--surface-card);
+}
+
+[data-theme='dark'] .login-input input::placeholder,
+[data-theme='dark'] .input::placeholder,
+[data-theme='dark'] .textarea::placeholder {
+  color: #8f7aae;
+}
+
+/* A few surfaces were written with literal light fills before the dark tokens
+   existed. Without these, light text inherited from the dark theme would sit on
+   a near-white panel (or dark text on a dark one). */
+[data-theme='dark'] .login-demo,
+[data-theme='dark'] .login-hint,
+[data-theme='dark'] .info-note,
+[data-theme='dark'] .person-chip {
+  background: var(--surface-soft);
+  border-color: var(--lav-400);
+  color: var(--text-secondary);
+}
+
+[data-theme='dark'] .login-demo code,
+[data-theme='dark'] .person-chip strong {
+  color: var(--brand-500);
+}
+
+[data-theme='dark'] .login-hint strong {
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .login-eyebrow {
+  background: var(--status-submitted-bg);
+  color: var(--status-submitted-fg);
+}
+
+[data-theme='dark'] .login-eyebrow::before {
+  background: var(--brand-500);
+}
+
+[data-theme='dark'] .bubble.internal {
+  background: #3a2c14;
+  border-color: #8a6a2a;
+  color: #f2cf95;
+}
+
+[data-theme='dark'] .divider {
+  border-top-color: var(--lav-300);
+}
+
+[data-theme='dark'] .list-item {
+  border-bottom-color: var(--lav-300);
+}
+
+[data-theme='dark'] .skeleton-line {
+  background: linear-gradient(90deg, #241534 25%, #33204d 50%, #241534 75%);
+  background-size: 200% 100%;
+}
+
+/* Scrollable tables and metric cards set their own fills late in the cascade,
+   with enough specificity to beat the generic `th` / `.card` dark rules. */
+[data-theme='dark'] .table-scroll thead th {
+  background: var(--surface-soft);
+  box-shadow: inset 0 -1px 0 var(--lav-300);
+}
+
+[data-theme='dark'] .table-scroll tbody tr:last-child td {
+  border-bottom-color: var(--lav-300);
+}
+
+[data-theme='dark'] .date-row td {
+  background: var(--surface-raised);
+  color: var(--brand-500);
+}
+
+[data-theme='dark'] .metric-card {
+  background: var(--surface-card);
+  border-color: var(--lav-300);
+}
+
+[data-theme='dark'] .metric-card.good {
+  background: linear-gradient(180deg, #14291f, var(--surface-card));
+  border-color: #2f6f5a;
+}
+
+[data-theme='dark'] .metric-card.bad {
+  background: linear-gradient(180deg, #2f1716, var(--surface-card));
+  border-color: #8a4a44;
+}
+
+[data-theme='dark'] .detail-list > div {
+  border-bottom-color: var(--lav-300);
+}
+
+[data-theme='dark'] .log-action code {
+  color: var(--brand-500);
+}
+
+[data-theme='dark'] .mini-stats strong {
+  color: var(--text-primary);
+}
+
+/* Purple text on dark surfaces reads better one step brighter. The darker
+   brand-700 stays on buttons, where white type sits on top. */
+[data-theme='dark'] .mono,
+[data-theme='dark'] .crumbs span,
+[data-theme='dark'] .link-btn,
+[data-theme='dark'] .attachment,
+[data-theme='dark'] .tab:hover,
+[data-theme='dark'] .person-chip strong {
+  color: var(--brand-500);
+}
+
+[data-theme='dark'] .btn:not(.ghost):not(.danger) {
+  background: #7f53bb;
+}
+
+[data-theme='dark'] .btn:not(.ghost):not(.danger):hover {
+  background: #8b62c9;
+}
+
+[data-theme='dark'] .btn.danger {
+  color: #2a0b0a;
+}
+
+[data-theme='dark'] .tab.active {
+  background: linear-gradient(135deg, #7a4fb5, #68409f);
+  border-color: #7a4fb5;
+}
+
+[data-theme='dark'] .stat.accent {
+  background: linear-gradient(135deg, #6d45a6, #5a378c);
+  border-color: #7a4fb5;
+}
+
+/* --- interaction, focus and accessibility --------------------------------
+   Added here so the rules sit after the base table and theme blocks and can
+   correct them without another cascade layer. */
+
+/* Only rows that actually navigate look clickable. Read-only tables (people,
+   audit, metrics) previously showed a pointer cursor they did not honour. */
+tbody tr {
+  cursor: default;
+}
+
+tbody tr.row-link {
+  cursor: pointer;
+}
+
+/* Keyboard focus on the reference link marks the whole row, matching hover. */
+tbody tr.row-link:focus-within {
+  background: #faf7ff;
+}
+
+[data-theme='dark'] tbody tr.row-link:focus-within {
+  background: #261739;
+}
+
+.row-ref {
+  color: inherit;
+  text-decoration: none;
+}
+
+.row-ref:hover,
+.row-ref:focus-visible {
+  color: var(--brand-700);
+  text-decoration: underline;
+}
+
+[data-theme='dark'] .row-ref:hover,
+[data-theme='dark'] .row-ref:focus-visible {
+  color: var(--brand-500);
+}
+
+/* One visible focus ring for every interactive element. Form fields keep
+   their inset ring from the input styles above. */
+a:focus-visible,
+button:focus-visible,
+[role='button']:focus-visible,
+[role='tab']:focus-visible,
+[role='switch']:focus-visible,
+[role='radio']:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 2px;
+}
+
+.sidebar a:focus-visible,
+.sidebar button:focus-visible {
+  outline-color: var(--lav-300);
+}
+
+/* First tab stop on every page: visible only while focused. */
+.skip-link {
+  position: fixed;
+  top: 0.5rem;
+  left: 0.5rem;
+  z-index: 200;
+  transform: translateY(-200%);
+  background: var(--brand-700);
+  color: #fff;
+  padding: 0.625rem 1rem;
+  border-radius: 0.625rem;
+  font-size: var(--text-caption);
+  font-weight: 600;
+  text-decoration: none;
+  transition: transform 0.16s ease;
+}
+
+.skip-link:focus {
+  transform: translateY(0);
+  color: #fff;
+}
+
+/* The skip target is focused programmatically; it must not draw a ring. */
+.content:focus {
+  outline: none;
+}
+
+/* Short page-level description under the topbar. */
+.page-intro {
+  max-width: 62ch;
+  margin-bottom: var(--space-4);
+  line-height: 1.6;
+}
+
+/* The account and people tab rows have up to four labels; without wrapping
+   they forced the whole page wider than a phone viewport. */
+.tabs {
+  flex-wrap: wrap;
+}
+
+/* The skip link sits on the darkest brand surface so its white label keeps
+   AA contrast in both themes (brand-700 is too light on dark). */
+.skip-link {
+  background: var(--brand-900);
+}
+
+/* A link styled as a button is still a button: no underline. */
+.btn {
+  text-decoration: none;
+}
+/* --- page scrolling -------------------------------------------------------
+   A long page shrank the viewport by the scrollbar width, so the sticky topbar
+   changed width whenever a route overflowed. Reserving the gutter keeps every
+   route at one width, and the scrollbar itself is drawn as a quiet pill
+   instead of the default system chrome. */
+html {
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: var(--lav-400) transparent;
+}
+
+html::-webkit-scrollbar {
+  width: 10px;
+}
+
+html::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+html::-webkit-scrollbar-thumb {
+  background-color: var(--lav-400);
+  border: 3px solid transparent;
+  border-radius: 999px;
+  background-clip: content-box;
+}
+
+html::-webkit-scrollbar-thumb:hover {
+  background-color: var(--brand-600);
+}
+
+:root[data-theme='dark'] {
+  scrollbar-color: var(--brand-700) transparent;
+}
+
+:root[data-theme='dark']::-webkit-scrollbar-thumb {
+  background-color: var(--brand-700);
+}
+
+/* Settings is a set of short groups, not a long form. The two four-field cards
+   share a row so neither leaves a half-empty column, the reminder setting is a
+   single strip, and Save keeps its own line at the end. */
+.settings-form {
+  display: grid;
+  gap: 16px;
+  max-width: none;
+}
+
+.settings-banners {
+  display: grid;
+  gap: 12px;
+}
+
+/* Both banners are optional, so the wrapper must not leave a gap when empty. */
+.settings-banners:empty {
+  display: none;
+}
+
+.settings-banners > * {
+  margin-bottom: 0;
+}
+
+.settings-pair {
+  display: grid;
+  gap: 16px;
+  align-items: stretch;
+}
+
+/* Two fields per row inside each paired card, whatever the column width. */
+.settings-pair .form-grid {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 900px) {
+  .settings-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.settings-reminders {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px 24px;
+}
+
+.settings-reminder-copy {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.settings-reminder-copy h2 {
+  margin-bottom: 6px;
+}
+
+.settings-reminder-copy p {
+  margin: 0;
+  line-height: 1.6;
+}
+
+/* One value does not need a full-width control to look deliberate. */
+.settings-reminders .field {
+  flex: 0 1 300px;
+  min-width: 200px;
+}
+
+.settings-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }

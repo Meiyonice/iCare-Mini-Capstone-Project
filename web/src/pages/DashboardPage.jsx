@@ -1,7 +1,8 @@
 import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
+import DataTable from '../components/DataTable';
 import { EmptyState, ErrorBanner, StatusPill, TypePill, formatDate } from '../components/ui';
 
 export default function DashboardPage() {
@@ -37,6 +38,10 @@ export default function DashboardPage() {
         <div className="stat">
           <span>Assigned to me</span>
           <strong>{stats.assigned_to_me}</strong>
+        </div>
+        <div className="stat">
+          <span>Awaiting reply</span>
+          <strong>{stats.awaiting_reply}</strong>
         </div>
         <div className="stat">
           <span>Open</span>
@@ -103,38 +108,51 @@ export default function DashboardPage() {
         {stats.recent.length === 0 ? (
           <EmptyState>No reports have been submitted yet.</EmptyState>
         ) : (
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>Reference</th>
-                  <th>Title</th>
-                  <th>Category</th>
-                  <th>Type</th>
-                  <th>Reporter</th>
-                  <th>Status</th>
-                  <th>Received</th>
-                </tr>
-              </thead>
-              <tbody>
-                {stats.recent.map((report) => (
-                  <tr key={report.id} onClick={() => navigate(`/reports/${report.id}`)}>
-                    <td className="mono">{report.reference}</td>
-                    <td>{report.title}</td>
-                    <td className="muted">{report.category?.name}</td>
-                    <td>
-                      <TypePill type={report.report_type} />
-                    </td>
-                    <td className="muted">{report.reporter?.label}</td>
-                    <td>
-                      <StatusPill status={report.status} label={report.status_label} />
-                    </td>
-                    <td className="muted">{formatDate(report.created_at)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
+          <DataTable
+            minWidth={820}
+            maxHeight="46vh"
+            columns={[
+              { key: 'reference', label: 'Reference' },
+              { key: 'title', label: 'Title' },
+              { key: 'category', label: 'Category' },
+              { key: 'type', label: 'Type' },
+              { key: 'reporter', label: 'Reporter' },
+              { key: 'status', label: 'Status' },
+              { key: 'received', label: 'Received' },
+            ]}
+            rows={stats.recent}
+            groupByDate
+            dateKey="created_at"
+            renderRow={(report) => (
+              <tr
+                key={report.id}
+                className="row-link"
+                onClick={() => navigate(`/reports/${report.id}`)}
+              >
+                {/* A real link gives keyboard and screen-reader users the same
+                    destination as the row click. */}
+                <td className="mono">
+                  <Link
+                    className="row-ref"
+                    to={`/reports/${report.id}`}
+                    onClick={(event) => event.stopPropagation()}
+                  >
+                    {report.reference}
+                  </Link>
+                </td>
+                <td>{report.title}</td>
+                <td className="muted">{report.category?.name}</td>
+                <td>
+                  <TypePill type={report.report_type} />
+                </td>
+                <td className="muted">{report.reporter?.label}</td>
+                <td>
+                  <StatusPill status={report.status} label={report.status_label} />
+                </td>
+                <td className="muted">{formatDate(report.created_at)}</td>
+              </tr>
+            )}
+          />
         )}
       </section>
     </>

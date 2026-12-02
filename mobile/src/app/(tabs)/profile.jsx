@@ -43,7 +43,7 @@ export default function ProfileScreen() {
   const onAccountSettings = () => {
     Alert.alert(
       'Account settings',
-      'Your iCare account was created from your school record. Contact your school personnel to change your name, student ID, or password.',
+      'Your iCare account was created from your school record. Contact your school staff to change your name, student ID, or password.',
     );
   };
 
@@ -61,7 +61,7 @@ export default function ProfileScreen() {
   const onAbout = () => {
     Alert.alert(
       'About iCare',
-      'You Share, I Care.\n\nA confidential channel for students to report concerns to authorized school personnel.\n\nMini-capstone build 1.0',
+      'You Share, I Care.\n\nA confidential channel for students to report concerns to authorized school staff.\n\nMini-capstone build 1.0',
     );
   };
 

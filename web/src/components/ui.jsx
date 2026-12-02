@@ -1,4 +1,5 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 
 export const STATUS_TONES = {
   submitted: { bg: 'var(--status-submitted-bg)', fg: 'var(--status-submitted-fg)' },
@@ -24,8 +25,8 @@ export function TypePill({ type }) {
     <span
       className="pill"
       style={{
-        background: anonymous ? 'var(--lav-100)' : '#E7F0FB',
-        color: anonymous ? 'var(--brand-700)' : 'var(--status-info-fg)',
+        background: anonymous ? 'var(--status-submitted-bg)' : 'var(--status-info-bg)',
+        color: anonymous ? 'var(--status-submitted-fg)' : 'var(--status-info-fg)',
       }}
     >
       {anonymous ? 'Anonymous' : 'Confidential'}
@@ -33,9 +34,30 @@ export function TypePill({ type }) {
   );
 }
 
+export function PriorityPill({ priority, label }) {
+  const tones = {
+    critical: { bg: 'var(--danger-bg)', fg: 'var(--danger)' },
+    high: { bg: 'var(--status-review-bg)', fg: 'var(--status-review-fg)' },
+    normal: { bg: 'var(--lav-100)', fg: 'var(--brand-700)' },
+    low: { bg: 'var(--status-closed-bg)', fg: 'var(--status-closed-fg)' },
+  };
+  const tone = tones[priority] || tones.normal;
+  return (
+    <span className="pill" style={{ background: tone.bg, color: tone.fg }}>
+      {label || priority}
+    </span>
+  );
+}
+
 export function ErrorBanner({ message }) {
   if (!message) return null;
-  return <div className="error-banner">{message}</div>;
+  // role="alert" makes validation and request failures announced instead of
+  // silently appearing above the form.
+  return (
+    <div className="error-banner" role="alert">
+      {message}
+    </div>
+  );
 }
 
 export function EmptyState({ children }) {
@@ -43,19 +65,86 @@ export function EmptyState({ children }) {
 }
 
 export function Modal({ title, children, onClose }) {
+  const dialogRef = useRef(null);
+  const titleId = useRef(`modal-title-${Math.random().toString(36).slice(2, 8)}`);
+
+  // Escape closes the dialog and Tab stays inside it. Without the second part
+  // a keyboard user could tab into the page behind the backdrop and lose the
+  // dialog entirely.
   useEffect(() => {
-    const onKey = (event) => event.key === 'Escape' && onClose();
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        onClose();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const node = dialogRef.current;
+      if (!node) return;
+      const focusable = [
+        ...node.querySelectorAll(
+          'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])',
+        ),
+      ].filter((element) => element.offsetParent !== null);
+      if (focusable.length === 0) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      const active = document.activeElement;
+      if (!node.contains(active)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && active === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && active === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  return (
+  // Focus enters the dialog on open and returns to whatever opened it on
+  // close, so the trigger is not lost behind the backdrop.
+  useEffect(() => {
+    const previous = document.activeElement;
+    const node = dialogRef.current;
+    const first = node?.querySelector(
+      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]',
+    );
+    (first || node)?.focus();
+    return () => {
+      if (previous && typeof previous.focus === 'function') previous.focus();
+    };
+  }, []);
+
+  // Modals are rendered straight into <body>. Dialogs opened from the topbar
+  // would otherwise be trapped inside the header's backdrop-filter containing
+  // block and get clipped to the top of the screen.
+  useEffect(() => {
+    const previous = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = previous;
+    };
+  }, []);
+
+  return createPortal(
     <div className="modal-backdrop" onClick={onClose} role="presentation">
-      <div className="modal" onClick={(event) => event.stopPropagation()} role="dialog">
-        <h3>{title}</h3>
+      <div
+        className="modal"
+        onClick={(event) => event.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId.current}
+        tabIndex={-1}
+        ref={dialogRef}
+      >
+        <h3 id={titleId.current}>{title}</h3>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   );
 }
 

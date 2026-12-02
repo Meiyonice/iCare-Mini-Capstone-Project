@@ -24,6 +24,8 @@
   --surface-raised: #f2e2fc; /* tab bar, floating bars */
   --surface-input: #eddffd; /* text fields */
   --surface-page: #ffffff; /* dashboard canvas (web) */
+  --surface-card: #ffffff; /* cards, tables, menus */
+  --surface-soft: #faf6ff; /* subtle row fills, table headers */
 
   /* Wave accents baked into the background PNGs — for CSS gradients only */
   --wave-light: #cfb0ee;
@@ -40,13 +42,13 @@
   --status-submitted-bg: #e6d9fb;
   --status-submitted-fg: #5c3598;
   --status-review-bg: #fbe0c0;
-  --status-review-fg: #a9691f;
+  --status-review-fg: #8a5514;
   --status-progress-bg: #fbe0c0;
-  --status-progress-fg: #a9691f;
+  --status-progress-fg: #8a5514;
   --status-info-bg: #d8e6fb; /* awaiting additional information */
   --status-info-fg: #2d5590;
   --status-resolved-bg: #bee4db;
-  --status-resolved-fg: #2f6f5a;
+  --status-resolved-fg: #2a6350;
   --status-closed-bg: #ded7e6;
   --status-closed-fg: #4a4354;
 
@@ -62,25 +64,92 @@
   --radius-pill: 999px;
   --radius-sm: 12px;
 
-  /* Spacing scale used by the mobile screens (20px gutters, 18px card padding) */
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 20px;
-  --space-6: 24px;
-  --space-8: 32px;
-  --space-10: 40px;
+  /*
+   * Spacing scale (4px rhythm). rem so the whole interface grows with the
+   * reader's root font size instead of staying pinned to pixels.
+   */
+  --space-1: 0.25rem; /* 4px  — icon gaps, tight pairs */
+  --space-2: 0.5rem; /* 8px  — inline groups */
+  --space-3: 0.75rem; /* 12px — label to input */
+  --space-4: 1rem; /* 16px — card gaps, form rows */
+  --space-5: 1.25rem; /* 20px — card padding */
+  --space-6: 1.5rem; /* 24px — content padding */
+  --space-8: 2rem; /* 32px — section separation */
+  --space-10: 2.5rem; /* 40px — page breathing room */
 
-  /* Type */
+  /*
+   * Type scale. One step per role, so a card title can never compete with a
+   * page title. rem keeps browser zoom and larger default text working; the
+   * pixel size at the 16px default root is noted beside each token.
+   */
   --font-sans: 'Poppins', 'Segoe UI', system-ui, -apple-system, sans-serif;
-  --text-display: 56px;
-  --text-title: 26px;
-  --text-section: 19px;
-  --text-body: 15px;
-  --text-caption: 13px;
+  --text-display: 3.5rem; /* 56px — wordmark only */
+  --text-title: 1.625rem; /* 26px — screen title */
+  --text-page-title: 1.3125rem; /* 21px — topbar page title */
+  --text-section: 1.1875rem; /* 19px — section heading */
+  --text-card-title: 0.9375rem; /* 15px — card heading */
+  --text-body: 0.9375rem; /* 15px — body copy */
+  --text-control: 0.875rem; /* 14px — buttons, inputs */
+  --text-caption: 0.8125rem; /* 13px — table cells, previews */
+  --text-label: 0.75rem; /* 12px — form labels, helper text */
+  --text-meta: 0.6875rem; /* 11px — table heads, counts, badges */
 
   /* Elevation — soft, low-contrast, as in the mockups */
   --shadow-card: 0 6px 18px rgba(81, 45, 139, 0.08);
   --shadow-raised: 0 10px 30px rgba(81, 45, 139, 0.14);
+}
+
+/*
+ * Dark appearance. These are the same design tokens with dark values, so every
+ * component that reads a token follows automatically; app.css only needs to
+ * redirect the handful of surfaces that were written with a literal white.
+ * Colours keep the iCare purple identity instead of inverting the palette.
+ */
+:root[data-theme='dark'] {
+  --brand-900: #170c26; /* sidebar, splash */
+  --brand-800: #1d1130;
+  --brand-700: #8b62c9; /* primary buttons stay readable on dark */
+  --brand-600: #9a72d6;
+  --brand-500: #a988dd;
+
+  --lav-400: #4a3168; /* borders */
+  --lav-300: #3b2656;
+  --lav-200: #2b1a3f;
+  --lav-100: #2a1a3f; /* subtle fill */
+
+  --surface: #241534;
+  --surface-raised: #1d1129;
+  --surface-input: #211332;
+  --surface-page: #120a20;
+  --surface-card: #1a0f28;
+  --surface-soft: #211432;
+
+  --wave-light: #3a2554;
+  --wave-mid: #34204c;
+  --wave-deep: #26163a;
+
+  --text-primary: #f4edff;
+  --text-secondary: #cbb7e8;
+  --text-muted: #a08cc0;
+  --text-on-brand: #ffffff;
+
+  --status-submitted-bg: #33204d;
+  --status-submitted-fg: #dcc8fa;
+  --status-review-bg: #43331a;
+  --status-review-fg: #f2cf95;
+  --status-progress-bg: #43331a;
+  --status-progress-fg: #f2cf95;
+  --status-info-bg: #1e2e47;
+  --status-info-fg: #a9c8f3;
+  --status-resolved-bg: #17372f;
+  --status-resolved-fg: #93d8c2;
+  --status-closed-bg: #2a2434;
+  --status-closed-fg: #cfc4dd;
+
+  --danger: #ff8f86;
+  --danger-bg: #43201f;
+  --success: #93d8c2;
+
+  --shadow-card: 0 6px 18px rgba(0, 0, 0, 0.45);
+  --shadow-raised: 0 10px 30px rgba(0, 0, 0, 0.55);
 }
