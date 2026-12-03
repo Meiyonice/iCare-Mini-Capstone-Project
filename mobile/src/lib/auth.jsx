@@ -6,6 +6,14 @@ import { clearStoredSession, readSession, writeSession } from './storage';
 
 const AuthContext = createContext(null);
 
+// How long the splash waits for /api/auth/me/ before continuing. A phone that
+// cannot reach the Django server (off the Wi-Fi, server not started, firewall)
+// must still get to a screen; the request keeps running and is applied if it
+// lands later.
+const RESTORE_BUDGET_MS = 4000;
+
+const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -32,22 +40,34 @@ export function AuthProvider({ children }) {
   }, [clear]);
 
   useEffect(() => {
+    let active = true;
     (async () => {
       try {
         const stored = await readSession();
         if (stored) {
           const parsed = JSON.parse(stored);
           setSession(parsed);
-          const me = await api('/api/auth/me/');
-          if (me.ok) setUser(me.data);
-          else await clear();
+
+          const request = api('/api/auth/me/');
+          // Apply the answer whenever it arrives; only a 401 signs out, so a
+          // slow or unreachable server never costs the user their session.
+          request.then(async (result) => {
+            if (!active) return;
+            if (result.ok) setUser(result.data);
+            else if (result.status === 401) await clear();
+          });
+
+          await Promise.race([request, delay(RESTORE_BUDGET_MS)]);
         }
       } catch {
-        await clear();
+        if (active) await clear();
       } finally {
-        setLoading(false);
+        if (active) setLoading(false);
       }
     })();
+    return () => {
+      active = false;
+    };
   }, [clear]);
 
   const signIn = useCallback(

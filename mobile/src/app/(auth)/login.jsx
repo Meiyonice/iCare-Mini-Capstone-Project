@@ -2,7 +2,7 @@ import { Link, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { BrandMark, ErrorBanner, Field, PrimaryButton, ScreenBackground } from '../../components/ui';
+import { BrandMark, ErrorBanner, Field, PrimaryButton, Reveal, ScreenBackground } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { colors, fonts, spacing } from '../../theme/tokens';
 
@@ -38,46 +38,58 @@ export default function LoginScreen() {
         keyboardShouldPersistTaps="handled"
         showsVerticalScrollIndicator={false}
       >
-        <View style={styles.brand}>
-          <BrandMark size={76} />
-          <Text style={styles.wordmark}>iCare</Text>
-          <Text style={styles.tagline}>You Share, I Care</Text>
-        </View>
+        {/* Staggered entrance: the screen assembles top to bottom instead of
+            popping in on one frame, which is what a cold start looked like. */}
+        <Reveal offset={18}>
+          <View style={styles.brand}>
+            <BrandMark size={76} />
+            <Text style={styles.wordmark}>iCare</Text>
+            <Text style={styles.tagline}>You Share, I Care</Text>
+          </View>
+        </Reveal>
 
-        <View style={styles.heading}>
-          <Text style={styles.title}>Welcome Back!</Text>
-          <Text style={styles.subtitle}>Log in to continue.</Text>
-        </View>
+        <Reveal delay={90}>
+          <View style={styles.heading}>
+            <Text style={styles.title}>Welcome Back!</Text>
+            <Text style={styles.subtitle}>Log in to continue.</Text>
+          </View>
+        </Reveal>
 
-        <ErrorBanner message={error} />
+        <Reveal delay={150}>
+          <ErrorBanner message={error} />
 
-        <View style={styles.form}>
-          <Field
-            icon="person-outline"
-            placeholder="Account ID"
-            value={username}
-            onChangeText={setUsername}
-            testID="login-username"
-          />
-          <Field
-            icon="lock-closed-outline"
-            placeholder="Password"
-            value={password}
-            onChangeText={setPassword}
-            secure={!showPassword}
-            onToggleSecure={() => setShowPassword((v) => !v)}
-            testID="login-password"
-          />
-        </View>
+          <View style={styles.form}>
+            <Field
+              icon="person-outline"
+              placeholder="Account ID"
+              value={username}
+              onChangeText={setUsername}
+              testID="login-username"
+            />
+            <Field
+              icon="lock-closed-outline"
+              placeholder="Password"
+              value={password}
+              onChangeText={setPassword}
+              secure={!showPassword}
+              onToggleSecure={() => setShowPassword((v) => !v)}
+              testID="login-password"
+            />
+          </View>
+        </Reveal>
 
-        <PrimaryButton label="Log In" onPress={onSubmit} loading={busy} />
+        <Reveal delay={210}>
+          <PrimaryButton label="Log In" onPress={onSubmit} loading={busy} />
+        </Reveal>
 
-        <View style={styles.footer}>
-          <Text style={styles.footerText}>Don&apos;t have an account? </Text>
-          <Link href="/(auth)/verify" style={styles.footerLink}>
-            Register
-          </Link>
-        </View>
+        <Reveal delay={270}>
+          <View style={styles.footer}>
+            <Text style={styles.footerText}>Don&apos;t have an account? </Text>
+            <Link href="/(auth)/verify" style={styles.footerLink}>
+              Register
+            </Link>
+          </View>
+        </Reveal>
 
       </ScrollView>
     </ScreenBackground>

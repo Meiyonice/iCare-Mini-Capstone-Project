@@ -7,16 +7,26 @@ import {
 } from '@expo-google-fonts/poppins';
 import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 
+import { SplashArt } from '../components/ui';
 import { AuthProvider, useAuth } from '../lib/auth';
 import { colors } from '../theme/tokens';
 
+// Fonts are an asset download on a device. If it stalls or fails, the app must
+// still start (Poppins falls back to the system font) rather than stay blank.
+const BOOT_TIMEOUT_MS = 2500;
+
 /**
- * Keeps the app blank until the stored session has been read, then keeps
- * signed-out users out of protected screens.
+ * Keeps the branded splash on screen until the stored session has been read,
+ * then keeps signed-out users out of protected screens.
  *
- * Without the first part, a deep link or a page reload (a new screen mounted
+ * The gate used to return null, which on a device shows nothing but the window
+ * colour from app.json — an empty purple screen with no way forward. It now
+ * renders the splash artwork instead, so a slow session read looks like the app
+ * starting up.
+ *
+ * Without the gate itself, a deep link or a page reload (a new screen mounted
  * straight away) fired its API calls before the token was restored and every
  * request came back 401.
  */
@@ -34,19 +44,29 @@ function AuthGate({ children }) {
     if (!user && !inAuthFlow) router.replace('/(auth)/login');
   }, [loading, router, segments, user]);
 
-  if (loading) return null;
+  if (loading) return <SplashArt />;
   return children;
 }
 
 export default function RootLayout() {
-  const [fontsLoaded] = useFonts({
+  const [fontsLoaded, fontError] = useFonts({
     Poppins_400Regular,
     Poppins_500Medium,
     Poppins_600SemiBold,
     Poppins_700Bold,
   });
+  const [booted, setBooted] = useState(false);
 
-  if (!fontsLoaded) return null;
+  useEffect(() => {
+    if (fontsLoaded || fontError) {
+      setBooted(true);
+      return undefined;
+    }
+    const timer = setTimeout(() => setBooted(true), BOOT_TIMEOUT_MS);
+    return () => clearTimeout(timer);
+  }, [fontsLoaded, fontError]);
+
+  if (!booted) return <SplashArt />;
 
   return (
     <AuthProvider>
@@ -56,7 +76,11 @@ export default function RootLayout() {
           screenOptions={{
             headerShown: false,
             contentStyle: { backgroundColor: colors.lav200 },
-            animation: 'slide_from_right',
+            // Splash to login, login to home: a cross-fade reads as the brand
+            // screen dissolving into the app, where a slide would look like a
+            // step backwards. Routes inside a group set their own animation.
+            animation: 'fade',
+            animationDuration: 260,
           }}
         />
       </AuthGate>

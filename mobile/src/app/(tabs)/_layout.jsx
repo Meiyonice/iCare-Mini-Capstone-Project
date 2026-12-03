@@ -31,7 +31,19 @@ function TabBar({ state, descriptors, navigation }) {
     // The bar floats on top of the screen artwork, so the artwork itself fills
     // its rounded top notches — the same as the Figma frames.
     <View style={styles.barShell} pointerEvents="box-none">
-      <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 10) }]}>
+      {/* Clamped for the same reason as elsewhere: a bogus native inset would
+          otherwise make the floating bar cover half the screen. */}
+      <View
+        style={[
+          styles.bar,
+          {
+            paddingBottom: Math.min(
+              Math.max(Number.isFinite(insets.bottom) ? insets.bottom : 0, 10),
+              48,
+            ),
+          },
+        ]}
+      >
         {state.routes.map((route, index) => {
           const focused = state.index === index;
           const label = descriptors[route.key]?.options?.title ?? route.name;
@@ -76,7 +88,13 @@ export default function TabsLayout() {
   return (
     <Tabs
       tabBar={(props) => <TabBar {...props} />}
-      screenOptions={{ headerShown: false, sceneStyle: { backgroundColor: colors.lav200 } }}
+      screenOptions={{
+        headerShown: false,
+        sceneStyle: { backgroundColor: colors.lav200 },
+        // Tab screens cross-fade instead of cutting; the tab bar itself stays
+        // put, so only the content changes.
+        animation: 'fade',
+      }}
     >
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="my-reports" options={{ title: 'My Reports' }} />

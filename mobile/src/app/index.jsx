@@ -1,57 +1,32 @@
-import { useRouter } from 'expo-router';
-import { StatusBar } from 'expo-status-bar';
-import { useEffect } from 'react';
-import { Image, StyleSheet, Text, View } from 'react-native';
+import { Redirect } from 'expo-router';
+import { useEffect, useState } from 'react';
 
-import splashBg from '../../assets/brand/bg-splash.png';
-import logoPale from '../../assets/brand/logo-pale.png';
+import { SplashArt } from '../components/ui';
 import { useAuth } from '../lib/auth';
-import { colors, fonts, spacing } from '../theme/tokens';
 
+// Long enough to read the brand screen, short enough not to feel like a stall.
+const SPLASH_MS = 1200;
+
+/**
+ * Launch screen.
+ *
+ * The hand-off is a declarative <Redirect> rather than router.replace() inside a
+ * timer: on Android the imperative call could run before the router had a route
+ * to replace, and the timer had nothing to recover with, which left the splash
+ * on screen with no way forward. Rendering <Redirect> also means the navigation
+ * is retried automatically by the router if it is not ready yet.
+ */
 export default function SplashScreen() {
-  const router = useRouter();
   const { user, loading } = useAuth();
+  const [elapsed, setElapsed] = useState(false);
 
   useEffect(() => {
+    // Wait for the stored session first: that decides between Home and Login.
     if (loading) return undefined;
-    const timer = setTimeout(() => {
-      router.replace(user ? '/(tabs)/home' : '/(auth)/login');
-    }, 1400);
+    const timer = setTimeout(() => setElapsed(true), SPLASH_MS);
     return () => clearTimeout(timer);
-  }, [loading, user, router]);
+  }, [loading, user]);
 
-  return (
-    <View style={styles.bg}>
-      <StatusBar style="light" />
-      {/* Plain absolute Image: ImageBackground kept the artwork at its natural
-          size on web and left bare strips on the right and bottom. */}
-      <Image source={splashBg} style={styles.art} resizeMode="cover" />
-      <View style={styles.content}>
-        <Image source={logoPale} style={styles.logo} resizeMode="contain" />
-        <Text style={styles.wordmark}>iCare</Text>
-        <Text style={styles.tagline}>You Share, I Care</Text>
-      </View>
-    </View>
-  );
+  if (elapsed) return <Redirect href={user ? '/(tabs)/home' : '/(auth)/login'} />;
+  return <SplashArt />;
 }
-
-const styles = StyleSheet.create({
-  bg: { flex: 1, backgroundColor: colors.brand900 },
-  art: { ...StyleSheet.absoluteFillObject, width: '100%', height: '100%' },
-  content: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  logo: { width: 132, height: 132, marginBottom: spacing.md },
-  wordmark: {
-    fontSize: 54,
-    fontFamily: fonts.bold,
-    color: colors.white,
-    letterSpacing: 1,
-  },
-  tagline: {
-    marginTop: spacing.xs,
-    fontSize: 17,
-    fontStyle: 'italic',
-    fontFamily: fonts.regular,
-    color: colors.white,
-    opacity: 0.92,
-  },
-});

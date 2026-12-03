@@ -4,10 +4,17 @@ import { writeSession } from './storage';
 
 let refreshInFlight = null;
 
+// A phone on the wrong Wi-Fi can wait minutes on a TCP connect before fetch
+// gives up, which left screens spinning forever. Fail the request instead.
+const REQUEST_TIMEOUT_MS = 15000;
+
 async function rawRequest(path, { method = 'GET', body, token } = {}) {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
 
   let response;
+  let text = '';
+  const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
   try {
     response = await fetch(`${API_URL}${path}`, {
       method,
@@ -16,7 +23,11 @@ async function rawRequest(path, { method = 'GET', body, token } = {}) {
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
       body: isForm ? body : body ? JSON.stringify(body) : undefined,
+      signal: controller?.signal,
     });
+    // Read the body inside the same guard: an abort during the download must
+    // come back as a failed request, never as a thrown error.
+    text = await response.text();
   } catch {
     return {
       ok: false,
@@ -25,9 +36,10 @@ async function rawRequest(path, { method = 'GET', body, token } = {}) {
         detail: `Cannot reach the iCare server at ${API_URL}. Check that Django is running and that the phone is on the same Wi-Fi.`,
       },
     };
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 
-  const text = await response.text();
   let data = null;
   try {
     data = text ? JSON.parse(text) : null;
