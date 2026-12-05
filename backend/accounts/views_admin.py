@@ -21,6 +21,7 @@ from accounts.models import (
     Notification,
     ProfileChangeRequest,
     Role,
+    RolePermission,
     STAFF_ROLES,
     SystemSettings,
     User,
@@ -271,6 +272,17 @@ class ManagedUserResetPasswordView(APIView):
         user.set_password(temp)
         user.must_change_password = True
         user.save(update_fields=["password", "must_change_password", "updated_at"])
+
+        # A reset must end every existing session, not only gate new API calls:
+        # otherwise a refresh token stolen before the reset keeps working.
+        from rest_framework_simplejwt.token_blacklist.models import (
+            BlacklistedToken,
+            OutstandingToken,
+        )
+
+        for token in OutstandingToken.objects.filter(user=user):
+            BlacklistedToken.objects.get_or_create(token=token)
+
         record("user.password_reset", actor=request.user, target=user, request=request)
         return Response(
             {
@@ -641,3 +653,146 @@ class SystemMetricsView(APIView):
                 ],
             }
         )
+
+
+# --- Role permissions -------------------------------------------------------
+ROLE_LABELS = dict(Role.choices)
+CONFIGURABLE_ROLES = [Role.PERSONNEL, Role.COORDINATOR, Role.ADMIN]
+
+
+def _permission_payload():
+    """The whole matrix, in the shape the admin screen renders."""
+    from accounts import permissions as registry
+
+    catalogue = registry.matrix()["categories"]
+    roles = []
+    matrix = {}
+    for role in CONFIGURABLE_ROLES:
+        effective = registry.role_codenames(role)
+        stored = {
+            row.codename: row.enabled
+            for row in RolePermission.objects.filter(role=role)
+        }
+        matrix[role] = {code: code in effective for code in registry.PERMISSION_CODES}
+        roles.append(
+            {
+                "role": role,
+                "label": ROLE_LABELS.get(role, role),
+                "permissions": sorted(effective),
+                "overrides": stored,
+            }
+        )
+    return {
+        "categories": catalogue,
+        "roles": roles,
+        "matrix": matrix,
+        "can_manage": registry.admin_lockout_safe(),
+    }
+
+
+class RolePermissionView(APIView):
+    """Read and change what each staff role may do.
+
+    The matrix is data, so the backend enforces whatever it holds. A change
+    never reaches a report the changed role was excluded from: exclusions are a
+    separate system and win over every entry here.
+    """
+
+    permission_classes = [IsAdministrator]
+
+    def get(self, request):
+        from accounts.permissions import has_permission
+
+        if not has_permission(request.user, "system.manage_permissions"):
+            return Response(
+                {"detail": "Your account cannot manage role permissions."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        return Response(_permission_payload())
+
+    @transaction.atomic
+    def post(self, request):
+        from accounts import permissions as registry
+        from accounts.permissions import has_permission
+
+        if not has_permission(request.user, "system.manage_permissions"):
+            return Response(
+                {"detail": "Your account cannot manage role permissions."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        changes = request.data.get("changes")
+        if not isinstance(changes, list) or not changes:
+            return Response(
+                {"changes": "Send a non-empty list of permission changes."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        applied = []
+        for change in changes:
+            if not isinstance(change, dict):
+                return Response(
+                    {"changes": "Each change must be an object."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            role = change.get("role")
+            codename = change.get("codename")
+            enabled = change.get("enabled")
+
+            if role not in CONFIGURABLE_ROLES:
+                return Response(
+                    {"role": f"'{role}' is not a configurable staff role."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if codename not in registry.PERMISSIONS:
+                return Response(
+                    {"codename": f"'{codename}' is not a known permission."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if not isinstance(enabled, bool):
+                return Response(
+                    {"enabled": "Use true or false."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                previous, _row = registry.set_role_permission(
+                    role, codename, enabled, actor=request.user
+                )
+            except Exception as exc:  # PermissionLockout and ValidationError
+                detail = getattr(exc, "message_dict", None) or getattr(
+                    exc, "messages", [str(exc)]
+                )
+                return Response(detail, status=status.HTTP_400_BAD_REQUEST)
+
+            if previous != enabled:
+                record(
+                    "role.permission_changed",
+                    actor=request.user,
+                    request=request,
+                    role=role,
+                    codename=codename,
+                    previous=previous,
+                    new=enabled,
+                )
+                applied.append(
+                    {
+                        "role": role,
+                        "codename": codename,
+                        "previous": previous,
+                        "new": enabled,
+                    }
+                )
+
+        if not registry.admin_lockout_safe():
+            # Belt and braces: the per-change guard above should already have
+            # refused this, but never commit a state nobody can undo.
+            transaction.set_rollback(True)
+            return Response(
+                {"detail": "That change would lock every administrator out."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payload = _permission_payload()
+        payload["applied"] = applied
+        return Response(payload)

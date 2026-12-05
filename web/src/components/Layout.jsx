@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import logoPale from '../assets/brand/logo-pale.png';
@@ -17,7 +17,11 @@ const NAV = [
     items: [
       { to: '/', label: 'Dashboard', icon: 'dashboard', end: true, roles: ['admin', 'personnel', 'coordinator'] },
       { to: '/triage', label: 'Triage', icon: 'filter', roles: ['admin', 'coordinator'] },
+      { to: '/pool', label: 'Report pool', icon: 'activity', roles: ['admin', 'personnel', 'coordinator'] },
+      // The list people return to all day sits above the occasional actions.
       { to: '/reports', label: 'Reports', icon: 'reports', roles: ['admin', 'personnel', 'coordinator'] },
+      { to: '/transfers', label: 'Transfers', icon: 'restore', roles: ['admin', 'personnel', 'coordinator'] },
+      { to: '/messages', label: 'Messages', icon: 'message', roles: ['admin', 'personnel', 'coordinator'] },
       // Staff and coordinators receive administrator announcements but have no
       // management page; this is their read-only inbox for them.
       { to: '/notices', label: 'Announcements', icon: 'megaphone', roles: ['personnel', 'coordinator'] },
@@ -39,6 +43,7 @@ const NAV = [
     items: [
       { to: '/announcements', label: 'Announcements', icon: 'megaphone', roles: ['admin'] },
       { to: '/people', label: 'People & access', icon: 'accounts', roles: ['admin'] },
+      { to: '/permissions', label: 'Role permissions', icon: 'key', roles: ['admin'] },
       { to: '/categories', label: 'Categories', icon: 'categories', roles: ['admin'] },
       { to: '/settings', label: 'Settings', icon: 'settings', roles: ['admin'] },
     ],
@@ -48,17 +53,24 @@ const NAV = [
 const TITLES = {
   '/': ['Dashboard', 'An overview of reports in your scope'],
   '/triage': ['Triage', 'Unassigned work, acknowledgement, overdue cases and workload'],
+  '/pool': ['Report pool', 'Unassigned reports — first come, first served'],
+  '/transfers': ['Transfers', 'Requests to hand a report to another handler'],
+  '/permissions': ['Role permissions', 'What each role may do across iCare'],
   '/disclosure': ['Identity disclosure', 'Two-person approval for anonymous reporter identity'],
   '/reports': ['Reports', 'Search, filter and manage submitted reports'],
-  '/notices': ['Announcements', 'Notices sent to staff and coordinators'],
+  '/messages': ['Messages', 'Conversations with students about their reports'],
+  '/notices': ['Announcements', 'Notices sent to your account'],
   '/account': ['Account', 'Your profile, appearance and security'],
   '/people': ['People & access', 'Staff accounts, student access and account lifecycle'],
   '/categories': ['Categories', 'Report categories shown to students'],
-  '/announcements': ['Announcements', 'Notices sent to all users, students, staff or coordinators'],
-  '/audit': ['Audit log', 'Every view and change, grouped by day'],
+  '/announcements': [
+    'Announcements',
+    'Compose, publish and revoke notices for an audience',
+  ],
+  '/audit': ['Audit log', 'Every recorded action, grouped by day'],
   '/security': ['Security log', 'Sign-ins, failed attempts and security-sensitive actions'],
   '/system': ['System metrics', 'Measured service health, storage and activity'],
-  '/settings': ['Settings', 'Grace periods and notification timing'],
+  '/settings': ['Settings', 'Grace periods, handling targets and reminders'],
 };
 
 export default function Layout() {
@@ -67,6 +79,32 @@ export default function Layout() {
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => sidebarState() === 'collapsed');
   const [mobileOpen, setMobileOpen] = useState(false);
+  const navRef = useRef(null);
+  // The rail hides its scrollbar, so these two fades are the only cue that
+  // more destinations continue above or below the visible rows.
+  const [navEdges, setNavEdges] = useState({ above: false, below: false });
+
+  const syncNavOverflow = useCallback(() => {
+    const node = navRef.current;
+    if (!node) return;
+    const above = node.scrollTop > 8;
+    const below = node.scrollHeight - node.scrollTop - node.clientHeight > 8;
+    setNavEdges((current) =>
+      current.above === above && current.below === below ? current : { above, below },
+    );
+  }, []);
+
+  useEffect(() => {
+    syncNavOverflow();
+    const node = navRef.current;
+    if (!node) return undefined;
+    node.addEventListener('scroll', syncNavOverflow, { passive: true });
+    window.addEventListener('resize', syncNavOverflow);
+    return () => {
+      node.removeEventListener('scroll', syncNavOverflow);
+      window.removeEventListener('resize', syncNavOverflow);
+    };
+  }, [syncNavOverflow, collapsed, mobileOpen, user?.role]);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -99,7 +137,7 @@ export default function Layout() {
       ? '/announcements'
       : location.pathname;
   const [title, subtitle] = isReportDetail
-    ? ['Report details', 'Review the concern, conversation and case history']
+    ? ['Report details', 'Review the concern and manage the case']
     : isAnnouncementDetail
       ? ['Announcement', 'Read the full notice sent to your account']
       : TITLES[base] || ['iCare', ''];
@@ -156,7 +194,22 @@ export default function Layout() {
           <span className="nav-label">Collapse</span>
         </button>
 
-        <nav className="nav">
+        <div className="nav-wrap">
+          {/* Says a destination is hidden above the visible rows. */}
+          <span
+            className={`nav-edge-hint top${navEdges.above ? ' visible' : ''}`}
+            aria-hidden="true"
+          >
+            <Icon name="chevron-up" size={14} />
+          </span>
+          {/* Says a destination is hidden below the visible rows. */}
+          <span
+            className={`nav-edge-hint bottom${navEdges.below ? ' visible' : ''}`}
+            aria-hidden="true"
+          >
+            <Icon name="chevron-down" size={14} />
+          </span>
+          <nav className="nav" ref={navRef}>
           {NAV.map((group) => {
             const items = group.items.filter(
               (item) => item.roles.includes(role) && (!item.approver || isApprover),
@@ -170,6 +223,9 @@ export default function Layout() {
                     key={item.to}
                     to={item.to}
                     end={item.end}
+                    // The rail hides the visible label, so the link keeps an
+                    // explicit accessible name; the title is the hover tooltip.
+                    aria-label={item.label}
                     title={collapsed ? item.label : undefined}
                     className={({ isActive }) => `nav-item${isActive ? ' active' : ''}`}
                   >
@@ -182,13 +238,15 @@ export default function Layout() {
               </div>
             );
           })}
-        </nav>
+          </nav>
+        </div>
 
         <div className="sidebar-foot">
           {/* The footer used to carry the avatar, name and role. The Account
               tab covers all three, so the footer links straight to it. */}
           <NavLink
             to="/account"
+            aria-label="Account"
             title={collapsed ? 'Account' : undefined}
             className={({ isActive }) => `nav-item sidebar-account${isActive ? ' active' : ''}`}
           >

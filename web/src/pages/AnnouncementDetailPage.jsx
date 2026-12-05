@@ -250,7 +250,11 @@ export default function AnnouncementDetailPage() {
       </article>
 
       {editOpen ? (
-        <Modal title="Edit announcement" onClose={() => setEditOpen(false)}>
+        <Modal
+          title="Edit announcement"
+          onClose={() => setEditOpen(false)}
+          dismissOnBackdrop={false}
+        >
           <form onSubmit={saveEdit} className="form-grid">
             <div className="field full">
               <label htmlFor="edit-title">Title</label>

@@ -58,6 +58,29 @@ class ReportStatus(models.TextChoices):
     CLOSED = "closed", "Closed"
 
 
+# A report in one of these states needs no further staff action, so its
+# conversation is closed. This is the single definition used by the API.
+CLOSED_REPORT_STATUSES = {ReportStatus.RESOLVED, ReportStatus.CLOSED}
+
+
+class AssignmentStatus(models.TextChoices):
+    """Where a report sits in the *assignment* workflow.
+
+    Deliberately separate from ``ReportStatus`` (the investigation workflow):
+    releasing or transferring a report must never reset its investigation
+    progress, and moving a report to "in progress" must never look like a
+    change of handler.
+    """
+
+    UNASSIGNED = "unassigned", "Unassigned"
+    ASSIGNED = "assigned", "Assigned"
+    TRANSFER_PENDING = "transfer_pending", "Transfer pending"
+    REQUIRES_INDEPENDENT = (
+        "requires_independent",
+        "Requires independent assignment",
+    )
+
+
 class Priority(models.TextChoices):
     """Manual assessment only — keywords never set a report's priority."""
 
@@ -112,6 +135,14 @@ class Report(models.Model):
     assigned_at = models.DateTimeField(
         null=True, blank=True, help_text="When the current assignment was made."
     )
+    # Assignment workflow state. Kept in step with ``assigned_to`` by
+    # reports.services so a report can never read as both assigned and poolable.
+    assignment_status = models.CharField(
+        max_length=24,
+        choices=AssignmentStatus.choices,
+        default=AssignmentStatus.UNASSIGNED,
+        db_index=True,
+    )
     acknowledged_at = models.DateTimeField(
         null=True, blank=True, help_text="When the assignee confirmed receipt."
     )
@@ -123,8 +154,10 @@ class Report(models.Model):
         related_name="reports_acknowledged",
     )
 
-    # Conflict of interest: any staff member named here must never see the
-    # report, even if they are an administrator or it is still unassigned.
+    # Report-specific exclusion list. Anyone named here must never see this
+    # report, even as an administrator, and cannot claim, receive or be
+    # notified about it. Set by the student at submission and never cleared by
+    # inactivity, role changes, release, transfer or oversight actions.
     involved_staff = models.ManyToManyField(
         "accounts.User",
         blank=True,
@@ -180,8 +213,24 @@ class Report(models.Model):
         self.save(update_fields=["last_activity_at", "updated_at"])
 
 
+class AssignmentAction(models.TextChoices):
+    """Why an assignment-history row exists."""
+
+    ASSIGN = "assign", "Assigned by oversight"
+    REASSIGN = "reassign", "Reassigned by oversight"
+    CLAIM = "claim", "Claimed from the pool"
+    RELEASE = "release", "Released to the pool"
+    TRANSFER_ACCEPT = "transfer_accept", "Transfer accepted"
+
+
 class ReportAssignment(models.Model):
-    """Append-only assignment history. Reassignment never overwrites a row."""
+    """Append-only assignment history. Reassignment never overwrites a row.
+
+    The row whose ``ended_at`` is null is the report's active assignment. A
+    partial unique constraint allows exactly one of those per report, so two
+    simultaneously claimed assignments cannot both be stored even if two
+    requests race the report row update.
+    """
 
     report = models.ForeignKey(
         Report, on_delete=models.CASCADE, related_name="assignment_history"
@@ -208,17 +257,113 @@ class ReportAssignment(models.Model):
         related_name="assignments_made",
     )
     assigned_by_name = models.CharField(max_length=150, blank=True)
+    action = models.CharField(
+        max_length=24, choices=AssignmentAction.choices, default=AssignmentAction.ASSIGN
+    )
     reason = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
+    # The assignment stays on the report's history after it ends; only the
+    # current one has no end timestamp.
+    ended_at = models.DateTimeField(null=True, blank=True)
+    ended_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="assignments_ended",
+    )
+    end_reason = models.CharField(max_length=255, blank=True)
 
     class Meta:
         ordering = ["-created_at"]
         verbose_name = "Report assignment"
         verbose_name_plural = "Report assignment history"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["report"],
+                condition=models.Q(ended_at__isnull=True),
+                name="unique_active_assignment_per_report",
+            )
+        ]
 
     def __str__(self):
         target = self.to_user.display_name if self.to_user else "unassigned"
         return f"#{self.report.report_number} → {target}"
+
+
+class TransferStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    ACCEPTED = "accepted", "Accepted"
+    DECLINED = "declined", "Declined"
+    CANCELLED = "cancelled", "Cancelled"
+
+
+class ReportTransfer(models.Model):
+    """A request to move a report to another handler.
+
+    The current handler keeps the report while the request is pending; ownership
+    only changes when the recipient accepts. The partial unique constraint keeps
+    at most one pending request per report, so two transfers cannot race each
+    other into existence.
+    """
+
+    report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name="transfers")
+    from_user = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="transfers_sent",
+    )
+    to_user = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="transfers_received",
+    )
+    requested_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="transfers_requested",
+    )
+    reason = models.CharField(max_length=255)
+    status = models.CharField(
+        max_length=12, choices=TransferStatus.choices,
+        default=TransferStatus.PENDING, db_index=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+    decided_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="transfer_decisions",
+    )
+    decision_note = models.CharField(max_length=255, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        verbose_name = "Report transfer"
+        verbose_name_plural = "Report transfers"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["report"],
+                condition=models.Q(status="pending"),
+                name="unique_pending_transfer_per_report",
+            )
+        ]
+        indexes = [models.Index(fields=["status", "-created_at"])]
+
+    def __str__(self):
+        return f"#{self.report.report_number} transfer ({self.status})"
+
+    @property
+    def is_pending(self):
+        return self.status == TransferStatus.PENDING
 
 
 class ReportPriorityChange(models.Model):

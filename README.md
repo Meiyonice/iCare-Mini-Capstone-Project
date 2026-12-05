@@ -556,6 +556,16 @@ New to the codebase? Read these in order: `backend/config/settings.py`,
 
 - Development uses SQLite. Set `POSTGRES_DB` and install `psycopg[binary]` to switch
   to PostgreSQL.
+- **Concurrent report claiming.** Claiming is decided by one conditional `UPDATE`
+  (`WHERE assigned_to IS NULL`) plus a partial unique index that allows a single
+  active `ReportAssignment` per report, so two claimants can never both succeed.
+  On SQLite that statement runs under the database write lock and a competing
+  writer may be refused with `database is locked`; the service retries briefly and
+  then answers `409 Conflict`, exactly like any other losing claimant.
+  SQLite tests prove the *logic* (one winner, one 409, one active assignment row).
+  They do **not** prove PostgreSQL behaviour, so run the simultaneous-claim test
+  against PostgreSQL on staging before relying on it in production.
+  `reports.tests_workflow.SimultaneousClaimTests` is that test.
 - Student self-service password reset and email delivery are not implemented; an
   administrator resets staff passwords from **People & access**.
 - Profile pictures are supported for staff and administrators; students keep an
@@ -565,5 +575,8 @@ New to the codebase? Read these in order: `backend/config/settings.py`,
 - The audit log is append-only and account deletion is a soft delete, so reports,
   messages, assignments and history survive staff turnover.
 - `.env`, `db.sqlite3`, `media/`, `node_modules/` and build output are git-ignored.
-- Run the backend tests (`python manage.py test`) after changing the API. The current
-  suite has 50 tests and passes; the web build passes with `npm run build`.
+- Assignment permissions (claim, release, transfer, oversight) and report-specific
+  exclusions are separate systems: an exclusion always wins, including for
+  administrators. Both are enforced in the API, never in the interface alone.
+- Run the backend tests (`python manage.py test`) after changing the API; the web
+  build passes with `npm run build`.

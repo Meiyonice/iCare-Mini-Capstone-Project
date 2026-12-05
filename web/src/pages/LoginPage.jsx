@@ -47,7 +47,7 @@ const HIGHLIGHTS = [
   },
   {
     title: 'Accountable by design',
-    body: 'Views and changes are recorded in the audit log.',
+    body: 'Decisions and changes are recorded in the audit log.',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <path d="M12 3.8 4.8 6.9v5c0 4.4 3 7.8 7.2 9.1 4.2-1.3 7.2-4.7 7.2-9.1v-5Z" strokeLinejoin="round" />

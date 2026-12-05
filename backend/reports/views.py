@@ -14,7 +14,7 @@ from pathlib import Path
 
 from django.contrib.auth.hashers import check_password, make_password
 from django.db import transaction
-from django.db.models import Count, Q
+from django.db.models import Count, Exists, F, OuterRef, Q, Subquery
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,9 +26,11 @@ from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Notification, Role, User
+from accounts.models import Notification, Role, STAFF_ROLES, User
 from audit.services import record
 from reports.models import (
+    CLOSED_REPORT_STATUSES,
+    AssignmentStatus,
     Category,
     Priority,
     Report,
@@ -37,20 +39,37 @@ from reports.models import (
     ReportMessage,
     ReportPriorityChange,
     ReportStatus,
+    ReportTransfer,
     ReportType,
     SenderRole,
+    TransferStatus,
     generate_secret_code,
+)
+from reports.notifications import (
+    notify,
+    notify_admins,
+    notify_claimants,
+    notify_coordinators,
+    notify_oversight,
 )
 from reports.permissions import (
     IsCoordinatorOrAdmin,
     IsStaffMember,
     IsStudent,
+    can_claim_report,
     can_manage_report,
     can_view_report,
     has_conflict,
+    is_excluded,
+    require_permission,
     scoped_reports,
 )
-from reports.recommendations import recommend_assignees
+from reports import services
+from reports.recommendations import (
+    recommend_assignees,
+    recommend_reports_for,
+    transfer_suggestions,
+)
 from reports.serializers import (
     AssignSerializer,
     AttachmentSerializer,
@@ -58,18 +77,23 @@ from reports.serializers import (
     InvolvedStaffUpdateSerializer,
     MessageCreateSerializer,
     PriorityUpdateSerializer,
+    ReleaseSerializer,
     ReportCreateSerializer,
+    ReportTransferSerializer,
+    StaffConversationSerializer,
     StaffMessageSerializer,
     StaffReportDetailSerializer,
     StaffReportListSerializer,
     StatusUpdateSerializer,
     StudentMessageSerializer,
     StudentReportSerializer,
+    TransferCreateSerializer,
+    TransferDecisionSerializer,
     create_status_entry,
     kind_for_filename,
 )
 from reports.throttles import ReportLookupThrottle
-from reports.validators import validate_attachments
+from reports.validators import sanitise_attachments, validate_attachments
 
 
 PRIORITY_RANK = {
@@ -132,40 +156,6 @@ def filtered_reports(queryset, request):
     if ordering.lstrip("-") in allowed:
         queryset = queryset.order_by(ordering)
     return queryset
-
-
-def notify(user, kind, title, body="", report=None, dedupe_key=None):
-    if user is None:
-        return None
-    return Notification.objects.create(
-        user=user,
-        kind=kind,
-        title=title,
-        body=body,
-        report=report,
-        dedupe_key=dedupe_key,
-    )
-
-
-def notify_admins(kind, title, body="", report=None):
-    for admin in User.objects.filter(
-        role=Role.ADMIN, is_active=True, deleted_at__isnull=True
-    ):
-        notify(admin, kind, title, body, report)
-
-
-def notify_coordinators(kind, title, body="", report=None, dedupe_key=None):
-    for coordinator in User.objects.filter(
-        role=Role.COORDINATOR, is_active=True, deleted_at__isnull=True
-    ):
-        notify(
-            coordinator,
-            kind,
-            title,
-            body,
-            report,
-            dedupe_key=f"{dedupe_key}:{coordinator.pk}" if dedupe_key else None,
-        )
 
 
 # --- shared -----------------------------------------------------------------
@@ -254,6 +244,46 @@ class AnonymousLookupView(APIView):
 
 
 # --- student ----------------------------------------------------------------
+class PersonnelDirectoryView(APIView):
+    """Active personnel a student can name as involved in a report.
+
+    Students only, active accounts only, staff roles only. Every other kind of
+    account — including other students — is unreachable here by construction.
+    """
+
+    permission_classes = [IsStudent]
+
+    def get(self, request):
+        queryset = User.objects.filter(
+            role__in=STAFF_ROLES, is_active=True, deleted_at__isnull=True
+        )
+        term = (request.query_params.get("search") or "").strip()
+        if term:
+            queryset = queryset.filter(
+                Q(full_name__icontains=term)
+                | Q(username__icontains=term)
+                | Q(department__icontains=term)
+                | Q(position__icontains=term)
+            )
+        department = (request.query_params.get("department") or "").strip()
+        if department:
+            queryset = queryset.filter(department__iexact=department)
+        queryset = queryset.order_by("full_name", "username")[:200]
+        return Response(
+            [
+                {
+                    "id": person.pk,
+                    "full_name": person.display_name,
+                    "role": person.role,
+                    "role_label": person.get_role_display(),
+                    "department": person.department,
+                    "position": person.position,
+                }
+                for person in queryset
+            ]
+        )
+
+
 class StudentReportListCreateView(APIView):
     permission_classes = [IsStudent]
 
@@ -276,10 +306,15 @@ class StudentReportListCreateView(APIView):
 
         files = request.FILES.getlist("attachments")
         validate_attachments(files)
+        # Images are re-encoded before storage so EXIF/GPS metadata cannot
+        # identify an anonymous reporter, and a file that claims to be an image
+        # but does not decode is rejected rather than stored.
+        safe_files = sanitise_attachments(files)
 
         data = serializer.validated_data
         plain_secret = generate_secret_code()
         saved_paths = []
+        involved = list(data.get("involved_staff") or [])
 
         try:
             with transaction.atomic():
@@ -290,15 +325,23 @@ class StudentReportListCreateView(APIView):
                     description=data["description"].strip(),
                     submitted_by=request.user,
                     secret_hash=make_password(plain_secret),
+                    assignment_status=AssignmentStatus.UNASSIGNED,
                 )
-                for upload in files:
+                # Saved in the same transaction as the report: a report and its
+                # exclusion list are never allowed to disagree.
+                if involved:
+                    report.involved_staff.set(involved)
+                for upload, sanitised in zip(files, safe_files):
                     attachment = ReportAttachment.objects.create(
                         report=report,
                         kind=kind_for_filename(upload.name),
-                        file=upload,
+                        file=sanitised or upload,
                         original_name=upload.name[:255],
                         mime_type=getattr(upload, "content_type", "")[:120],
-                        size_bytes=getattr(upload, "size", 0),
+                        size_bytes=(
+                            sanitised.size if sanitised
+                            else getattr(upload, "size", 0)
+                        ),
                         uploaded_by=request.user,
                     )
                     if attachment.file:
@@ -330,6 +373,15 @@ class StudentReportListCreateView(APIView):
             report.title,
             report,
         )
+        # Tell the people who can actually claim it. Anyone the student named is
+        # skipped by notify(), so an excluded person is never told it exists.
+        notify_claimants(
+            Notification.Kind.POOL_REPORT_AVAILABLE,
+            f"New report {report.report_number} is available to claim",
+            report.title,
+            report,
+        )
+        services.mark_independent_if_needed(report, request=request)
 
         report._plain_secret = plain_secret
         return Response(
@@ -440,13 +492,368 @@ class StaffReportListView(APIView):
     def get(self, request):
         queryset = Report.objects.select_related(
             "category", "submitted_by__student_record", "assigned_to"
-        )
+        ).prefetch_related("transfers")
 
         # Personnel see assigned work plus the unassigned queue; admins see all.
         # Both lose any report that names them as a subject.
         queryset = scoped_reports(request.user, queryset)
 
         return paginated(request, filtered_reports(queryset, request), StaffReportListSerializer)
+
+
+class StaffCapabilitiesView(APIView):
+    """What this account may do right now, resolved by the backend.
+
+    The frontend uses it to hide actions it cannot perform; the API enforces the
+    same checks on every call, so this endpoint is a convenience, never the gate.
+    """
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request):
+        from accounts.permissions import codenames_for
+
+        permissions = codenames_for(request.user)
+        pool = (
+            Report.objects.filter(assigned_to__isnull=True)
+            .exclude(status__in=CLOSED_REPORT_STATUSES)
+            .exclude(involved_staff=request.user)
+            .count()
+        )
+        return Response(
+            {
+                "role": request.user.role,
+                "permissions": sorted(permissions),
+                "can_claim": "reports.claim" in permissions,
+                "can_view_pool": "reports.view_unassigned" in permissions,
+                "can_release": "reports.release" in permissions,
+                "can_transfer": "reports.request_transfer" in permissions,
+                "can_reassign": "oversight.reassign" in permissions,
+                "can_monitor": "oversight.monitor_assignments" in permissions,
+                "pool_count": pool,
+                "my_open_count": Report.objects.filter(
+                    assigned_to=request.user
+                ).exclude(status__in=CLOSED_REPORT_STATUSES).count(),
+                "transfers_awaiting_me": ReportTransfer.objects.filter(
+                    to_user=request.user, status=TransferStatus.PENDING
+                ).count(),
+            }
+        )
+
+
+class StaffPoolView(APIView):
+    """The shared pool of unassigned reports, first-come first-served."""
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request):
+        require_permission(
+            request.user,
+            "reports.view_unassigned",
+            "Your role cannot see the unassigned pool.",
+        )
+        queryset = (
+            Report.objects.filter(assigned_to__isnull=True)
+            .exclude(status__in=CLOSED_REPORT_STATUSES)
+            .select_related("category", "assigned_to")
+            .prefetch_related("transfers")
+            .exclude(involved_staff=request.user)
+        )
+        queryset = filtered_reports(queryset, request)
+
+        paginator = PageNumberPagination()
+        page = paginator.paginate_queryset(queryset, request)
+        data = StaffReportListSerializer(
+            page, many=True, context={"request": request}
+        ).data
+
+        # Attach this person's own fit to each report. Never a decision: the
+        # report is still claimed by whoever gets there first.
+        if request.query_params.get("recommended") in {"1", "true"}:
+            scores = {item["report"]: item for item in recommend_reports_for(request.user, limit=200)}
+            for row in data:
+                suggestion = scores.get(row["id"])
+                row["recommendation"] = (
+                    {"score": suggestion["score"], "reasons": suggestion["reasons"]}
+                    if suggestion
+                    else None
+                )
+
+        from accounts.permissions import has_permission
+
+        response = paginator.get_paginated_response(data)
+        response.data["capabilities"] = {
+            "can_claim": has_permission(request.user, "reports.claim"),
+            "pool_count": paginator.page.paginator.count,
+        }
+        return response
+
+
+class StaffRecommendedReportsView(APIView):
+    """Pool reports this person is best placed to handle. Suggest, never claim."""
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request):
+        require_permission(
+            request.user,
+            "reports.view_unassigned",
+            "Your role cannot see the unassigned pool.",
+        )
+        return Response(
+            {
+                "recommendations": recommend_reports_for(request.user),
+                "note": "Suggestions only. Claiming is still first come, first served.",
+            }
+        )
+
+
+class StaffClaimView(APIView):
+    """Claim an unassigned report. Losing a race returns 409, not a silent no-op."""
+
+    permission_classes = [IsStaffMember]
+
+    def post(self, request, pk):
+        report = get_object_or_404(Report, pk=pk)
+        report, claimed = services.claim_report(request.user, report, request=request)
+        return Response(
+            {
+                "detail": (
+                    "You are now handling this report."
+                    if claimed
+                    else "You already handle this report."
+                ),
+                "claimed": claimed,
+                "report": StaffReportDetailSerializer(
+                    report, context={"request": request}
+                ).data,
+            },
+            status=http_status.HTTP_200_OK if not claimed else http_status.HTTP_201_CREATED,
+        )
+
+
+class StaffReleaseView(APIView):
+    permission_classes = [IsStaffMember]
+
+    def post(self, request, pk):
+        report = get_object_or_404(Report, pk=pk)
+        serializer = ReleaseSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        report = services.release_report(
+            request.user, report, serializer.validated_data["reason"], request=request
+        )
+        return Response(
+            {
+                "detail": "This report is back in the unassigned pool.",
+                "report": StaffReportDetailSerializer(
+                    report, context={"request": request}
+                ).data,
+            }
+        )
+
+
+class StaffTransferRecipientsView(APIView):
+    """Eligible recipients for a transfer: active, permitted, never excluded."""
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request, pk):
+        report = get_object_or_404(Report, pk=pk)
+        if not can_view_report(request.user, report):
+            raise NotFound("Report not found.")
+        people = services.transfer_recipients(report, exclude_user=request.user)
+        suggestions = {
+            item["id"]: item for item in transfer_suggestions(report, limit=50)
+        }
+        return Response(
+            [
+                {
+                    "id": person.pk,
+                    "full_name": person.display_name,
+                    "role": person.role,
+                    "role_label": person.get_role_display(),
+                    "department": person.department,
+                    "position": person.position,
+                    "open_cases": suggestions.get(person.pk, {}).get("open_cases"),
+                    "score": suggestions.get(person.pk, {}).get("score"),
+                    "reasons": suggestions.get(person.pk, {}).get("reasons", []),
+                }
+                for person in people
+            ]
+        )
+
+
+class StaffTransferListCreateView(APIView):
+    """Incoming and outgoing transfer requests, and creating a new request."""
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request):
+        direction = request.query_params.get("direction", "incoming")
+        queryset = (
+            ReportTransfer.objects.select_related(
+                "report", "report__category", "from_user", "to_user", "requested_by"
+            )
+            .exclude(report__involved_staff=request.user)
+        )
+        if direction == "incoming":
+            queryset = queryset.filter(to_user=request.user)
+        elif direction == "outgoing":
+            queryset = queryset.filter(from_user=request.user)
+        elif direction == "all":
+            # Oversight sees every pending request; everyone else sees their own.
+            if not require_oversight_transfers(request):
+                queryset = queryset.filter(
+                    Q(to_user=request.user) | Q(from_user=request.user)
+                )
+        else:
+            queryset = queryset.filter(to_user=request.user)
+
+        state = request.query_params.get("status")
+        if state in TransferStatus.values:
+            queryset = queryset.filter(status=state)
+        elif direction in {"incoming", "outgoing", "mine"}:
+            queryset = queryset.filter(status=TransferStatus.PENDING)
+
+        return Response(
+            {
+                "results": ReportTransferSerializer(
+                    queryset[:100], many=True, context={"request": request}
+                ).data
+            }
+        )
+
+
+class StaffTransferCreateView(APIView):
+    """Ask another eligible person to take the report. Ownership does not move."""
+
+    permission_classes = [IsStaffMember]
+
+    def post(self, request, pk):
+        report = get_object_or_404(Report, pk=pk)
+        serializer = TransferCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        transfer = services.request_transfer(
+            request.user,
+            report,
+            serializer.validated_data["to_user"],
+            serializer.validated_data["reason"],
+            request=request,
+        )
+        return Response(
+            {
+                "detail": "Transfer request sent. You stay assigned until it is accepted.",
+                "transfer": ReportTransferSerializer(
+                    transfer, context={"request": request}
+                ).data,
+            },
+            status=http_status.HTTP_201_CREATED,
+        )
+
+
+class StaffTransferDecisionView(APIView):
+    """Accept, decline or cancel a transfer request."""
+
+    permission_classes = [IsStaffMember]
+
+    def post(self, request, pk, action):
+        transfer = get_object_or_404(
+            ReportTransfer.objects.select_related("report", "from_user", "to_user"),
+            pk=pk,
+        )
+        serializer = TransferDecisionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        note = serializer.validated_data.get("note", "")
+
+        if action == "accept":
+            # Notifications must fire after the transaction commits, so the
+            # service decides the row first and this view reports the outcome.
+            transfer = services.accept_transfer(
+                request.user, transfer, request=request, note=note
+            )
+            detail = "Transfer accepted. You now handle this report."
+        elif action == "decline":
+            transfer = services.decline_transfer(
+                request.user, transfer, request=request, note=note
+            )
+            detail = "Transfer declined. The current handler keeps the report."
+        elif action == "cancel":
+            transfer = services.cancel_transfer(
+                request.user, transfer, request=request, note=note
+            )
+            detail = "Transfer request cancelled."
+        else:
+            raise NotFound("Unknown transfer action.")
+
+        return Response(
+            {
+                "detail": detail,
+                "transfer": ReportTransferSerializer(
+                    transfer, context={"request": request}
+                ).data,
+            }
+        )
+
+
+def require_oversight_transfers(request):
+    """True when the caller may see every pending transfer."""
+    from accounts.permissions import has_permission
+
+    return has_permission(request.user, "oversight.view_pending_transfers")
+
+
+class StaffRequestUpdateView(APIView):
+    """Oversight asks a handler for a progress update on a case."""
+
+    permission_classes = [IsStaffMember]
+
+    def post(self, request, pk):
+        require_permission(request.user, "oversight.request_updates")
+        report = get_object_or_404(Report, pk=pk)
+        if is_excluded(request.user, report):
+            # 404 rather than 403: do not confirm the report to someone named
+            # in it, even if they are a coordinator.
+            raise NotFound("Report not found.")
+        if not report.assigned_to_id:
+            return Response(
+                {"detail": "This report has no handler to ask."},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+        note = (request.data.get("note") or "").strip()[:255]
+        record(
+            "report.update_requested",
+            actor=request.user,
+            target=report,
+            request=request,
+            to_user=report.assigned_to_id,
+            note=note,
+        )
+        notify(
+            report.assigned_to,
+            Notification.Kind.STAFF_UPDATE_REQUESTED,
+            f"Update requested on report {report.report_number}",
+            note or "Oversight asked for a progress update.",
+            report,
+        )
+        return Response({"detail": "Update request sent."})
+
+
+class StaffAssignmentHistoryView(APIView):
+    """Full assignment trail for one report."""
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request, pk):
+        require_permission(request.user, "reports.view_assignment_history")
+        report = get_object_or_404(Report, pk=pk)
+        if not can_view_report(request.user, report):
+            raise NotFound("Report not found.")
+        from reports.serializers import ReportAssignmentSerializer
+
+        rows = report.assignment_history.select_related(
+            "from_user", "to_user", "assigned_by", "ended_by"
+        )
+        return Response(ReportAssignmentSerializer(rows, many=True).data)
 
 
 class StaffReportDetailView(APIView):
@@ -459,12 +866,12 @@ class StaffReportDetailView(APIView):
             ).prefetch_related(
                 "attachments", "status_history__changed_by", "involved_staff",
                 "assignment_history__from_user", "assignment_history__to_user",
-                "priority_history",
+                "priority_history", "transfers",
             ),
             pk=pk,
         )
         if not can_view_report(request.user, report):
-            raise PermissionDenied("That report is not assigned to you.")
+            raise PermissionDenied("That report is not available to you.")
 
         record("report.viewed", actor=request.user, target=report, request=request,
                report_type=report.report_type)
@@ -474,7 +881,15 @@ class StaffReportDetailView(APIView):
 class StaffReportStatusView(APIView):
     permission_classes = [IsStaffMember]
 
+    # State, history and audit are one unit: a crash must not leave the report
+    # changed without its history row.
+    @transaction.atomic
     def post(self, request, pk):
+        require_permission(
+            request.user,
+            "investigation.update_status",
+            "Your role cannot change investigation status.",
+        )
         report = get_object_or_404(Report, pk=pk)
         if not can_manage_report(request.user, report):
             raise PermissionDenied("Assign this report to yourself before changing its status.")
@@ -504,6 +919,16 @@ class StaffReportStatusView(APIView):
         record("report.status_changed", actor=request.user, target=report, request=request,
                from_status=old_status, to_status=new_status)
 
+        if new_status in CLOSED_REPORT_STATUSES:
+            # Closing the case ends the assignment workflow: an offer to take it
+            # must not survive the report it is about.
+            services.cancel_pending_transfers(
+                report,
+                request.user,
+                "The report was resolved or closed.",
+                request=request,
+            )
+
         notify(
             report.submitted_by,
             Notification.Kind.REPORT_UPDATE,
@@ -516,87 +941,38 @@ class StaffReportStatusView(APIView):
 
 
 class StaffReportAssignView(APIView):
-    """Coordinator-approved assignment. Administrators may also act here."""
+    """Oversight reassignment — an intervention, not the normal workflow.
+
+    Ordinary reports are claimed from the pool. This endpoint exists so a
+    coordinator can resolve an assignment problem, and it always keeps a reason
+    and an audit entry.
+    """
 
     permission_classes = [IsCoordinatorOrAdmin]
 
     def post(self, request, pk):
+        require_permission(
+            request.user,
+            "oversight.reassign",
+            "Your role cannot reassign reports.",
+        )
         report = get_object_or_404(Report, pk=pk)
-        if has_conflict(request.user, report):
-            raise PermissionDenied("You are named in this report and cannot manage it.")
         serializer = AssignSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
         assignee = serializer.validated_data.get("assigned_to")
-        if assignee and has_conflict(assignee, report):
-            raise ValidationError(
-                {"assigned_to": "That staff member is named in the report and cannot be assigned."}
-            )
-        previous = report.assigned_to
-        if previous and assignee and previous.pk == assignee.pk:
-            return Response(
-                StaffReportDetailSerializer(report, context={"request": request}).data
-            )
-
         reason = (
             serializer.validated_data.get("reason")
             or serializer.validated_data.get("note")
             or ""
         ).strip()
-        if previous and previous.pk != (assignee.pk if assignee else None) and not reason:
-            raise ValidationError(
-                {"reason": "Give a reason for reassigning this report."}
-            )
 
-        report.assigned_to = assignee
-        report.assigned_at = timezone.now() if assignee else None
-        # A new handler starts the acknowledgement clock again.
-        report.acknowledged_at = None
-        report.acknowledged_by = None
-        report.last_activity_at = timezone.now()
-        report.save(
-            update_fields=[
-                "assigned_to", "assigned_at", "acknowledged_at",
-                "acknowledged_by", "last_activity_at", "updated_at",
-            ]
+        report, _ = services.assign_report(
+            request.user, report, assignee, reason, request=request
         )
-
-        ReportAssignment.objects.create(
-            report=report,
-            from_user=previous,
-            to_user=assignee,
-            assigned_by=request.user,
-            assigned_by_name=request.user.display_name,
-            reason=reason,
+        return Response(
+            StaffReportDetailSerializer(report, context={"request": request}).data
         )
-        record(
-            "report.assigned",
-            actor=request.user,
-            target=report,
-            request=request,
-            from_user=previous.pk if previous else None,
-            to_user=assignee.pk if assignee else None,
-            reason=reason,
-        )
-
-        if assignee and assignee.pk != request.user.pk:
-            notify(
-                assignee,
-                Notification.Kind.REPORT_ASSIGNED,
-                f"Report {report.report_number} assigned to you",
-                report.title,
-                report,
-            )
-        if previous and previous.pk != (assignee.pk if assignee else None):
-            notify(
-                previous,
-                Notification.Kind.REASSIGNMENT,
-                f"Report {report.report_number} was reassigned",
-                reason or "A coordinator moved this report to another handler.",
-                report,
-            )
-
-        return Response(StaffReportDetailSerializer(report, context={"request": request}).data)
 
 
 class StaffReportAcknowledgeView(APIView):
@@ -625,7 +1001,13 @@ class StaffReportPriorityView(APIView):
 
     permission_classes = [IsCoordinatorOrAdmin]
 
+    @transaction.atomic
     def post(self, request, pk):
+        require_permission(
+            request.user,
+            "investigation.escalate",
+            "Your role cannot change report priority.",
+        )
         report = get_object_or_404(Report, pk=pk)
         if has_conflict(request.user, report):
             raise PermissionDenied("You are named in this report and cannot manage it.")
@@ -709,16 +1091,107 @@ class StaffReportInvolvedView(APIView):
 
     permission_classes = [IsCoordinatorOrAdmin]
 
+    @transaction.atomic
     def post(self, request, pk):
         report = get_object_or_404(Report, pk=pk)
+        if has_conflict(request.user, report):
+            raise PermissionDenied("You are named in this report and cannot manage it.")
         serializer = InvolvedStaffUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         staff = serializer.validated_data.get("involved_staff", [])
+        # Naming the current handler would strip their access and strand the
+        # case, so the coordinator has to reassign first.
+        if report.assigned_to_id and any(
+            person.pk == report.assigned_to_id for person in staff
+        ):
+            raise ValidationError(
+                {
+                    "involved_staff": (
+                        "Reassign this report before naming its current handler "
+                        "as involved."
+                    )
+                }
+            )
         report.involved_staff.set(staff)
         record("report.involved_updated", actor=request.user, target=report, request=request,
                staff_ids=[person.pk for person in staff])
         return Response(
             StaffReportDetailSerializer(report, context={"request": request}).data
+        )
+
+
+class StaffConversationListView(APIView):
+    """Conversations (one per report thread) the viewer is allowed to see.
+
+    Scoping is the report scope itself, so a conversation is never visible to
+    someone who could not open its report. Reports with no messages have no
+    conversation and are left out; they can still be opened directly by id so
+    the first reply can be started from a report.
+    """
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request):
+        latest = ReportMessage.objects.filter(report=OuterRef("pk")).order_by(
+            "-created_at"
+        )
+        has_messages = ReportMessage.objects.filter(report=OuterRef("pk"))
+
+        queryset = (
+            scoped_reports(request.user)
+            .select_related("category", "assigned_to")
+            .filter(Exists(has_messages))
+            .annotate(
+                thread_message_count=Count("messages", distinct=True),
+                thread_unread_count=Count(
+                    "messages",
+                    filter=Q(
+                        messages__sender_role=SenderRole.STUDENT,
+                        messages__read_by_staff_at__isnull=True,
+                    ),
+                    distinct=True,
+                ),
+                last_message_body=Subquery(latest.values("body")[:1]),
+                last_message_at=Subquery(latest.values("created_at")[:1]),
+                last_message_role=Subquery(latest.values("sender_role")[:1]),
+                last_message_internal=Subquery(latest.values("is_internal")[:1]),
+                last_message_sender=Subquery(latest.values("sender_name_snapshot")[:1]),
+            )
+            .order_by(F("last_message_at").desc(nulls_last=True), "-id")
+        )
+
+        state = (request.query_params.get("state") or "").strip().lower()
+        if state == "active":
+            queryset = queryset.exclude(status__in=CLOSED_REPORT_STATUSES)
+        elif state == "closed":
+            queryset = queryset.filter(status__in=CLOSED_REPORT_STATUSES)
+
+        # Searching never touches the reporter: names are not in this index, so
+        # an anonymous student cannot be found by typing their name.
+        search = (request.query_params.get("search") or "").strip()
+        if search:
+            condition = Q(title__icontains=search) | Q(category__name__icontains=search)
+            digits = search.lstrip("#")
+            if digits.isdigit():
+                condition |= Q(report_number=int(digits))
+            queryset = queryset.filter(condition)
+
+        return paginated(request, queryset, StaffConversationSerializer)
+
+
+class StaffConversationDetailView(APIView):
+    """One conversation, addressable directly so a report can link to it."""
+
+    permission_classes = [IsStaffMember]
+
+    def get(self, request, pk):
+        report = get_object_or_404(
+            Report.objects.select_related("category", "assigned_to"), pk=pk
+        )
+        if not can_view_report(request.user, report):
+            raise PermissionDenied("That report is not available to you.")
+        return Response(
+            StaffConversationSerializer(report, context={"request": request}).data
         )
 
 
@@ -728,7 +1201,7 @@ class StaffMessageView(APIView):
     def get(self, request, pk):
         report = get_object_or_404(Report, pk=pk)
         if not can_view_report(request.user, report):
-            raise PermissionDenied("That report is not assigned to you.")
+            raise PermissionDenied("That report is not available to you.")
         messages = report.messages.select_related("sender")
         report.messages.filter(
             sender_role=SenderRole.STUDENT, read_by_staff_at__isnull=True
@@ -739,6 +1212,21 @@ class StaffMessageView(APIView):
         report = get_object_or_404(Report, pk=pk)
         if not can_manage_report(request.user, report):
             raise PermissionDenied("Assign this report to yourself before replying.")
+        # Internal notes and student-visible replies are separate capabilities.
+        require_permission(
+            request.user,
+            "investigation.add_notes"
+            if bool(request.data.get("is_internal"))
+            else "investigation.send_messages",
+            "Your role cannot post this kind of message.",
+        )
+        if report.status in CLOSED_REPORT_STATUSES:
+            # Closure follows the report lifecycle: the thread is kept, but a
+            # resolved or closed report must be reopened before it continues.
+            return Response(
+                {"detail": "This conversation is closed. Reopen the report to reply."},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
 
         serializer = MessageCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
@@ -774,5 +1262,5 @@ class StaffReportHistoryView(APIView):
     def get(self, request, pk):
         report = get_object_or_404(Report, pk=pk)
         if not can_view_report(request.user, report):
-            raise PermissionDenied("That report is not assigned to you.")
+            raise PermissionDenied("That report is not available to you.")
         return Response(StaffReportDetailSerializer(report, context={"request": request}).data["status_history"])

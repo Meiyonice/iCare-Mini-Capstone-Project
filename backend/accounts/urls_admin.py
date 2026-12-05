@@ -18,6 +18,7 @@ urlpatterns = [
         name="change-request-decision",
     ),
     path("manage/settings/", views_admin.SystemSettingsView.as_view(), name="settings"),
+    path("role-permissions/", views_admin.RolePermissionView.as_view(), name="role-permissions"),
     path("system/metrics/", views_admin.SystemMetricsView.as_view(), name="system-metrics"),
     path("notifications/", views_admin.NotificationListView.as_view(), name="notifications"),
     path("notifications/unread-count/", views_admin.NotificationUnreadCountView.as_view(), name="notifications-unread-count"),

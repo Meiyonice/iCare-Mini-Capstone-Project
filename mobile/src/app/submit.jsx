@@ -47,6 +47,13 @@ export default function SubmitConcernScreen() {
   const [attachments, setAttachments] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  // Personnel the student names as involved in the concern. These accounts are
+  // excluded from the report by the backend, even if they are administrators.
+  const [personnel, setPersonnel] = useState([]);
+  const [personnelOpen, setPersonnelOpen] = useState(false);
+  const [personnelSearch, setPersonnelSearch] = useState('');
+  const [personnelLoading, setPersonnelLoading] = useState(false);
+  const [selectedPeople, setSelectedPeople] = useState([]);
 
   useEffect(() => {
     (async () => {
@@ -54,6 +61,29 @@ export default function SubmitConcernScreen() {
       if (result.ok) setCategories(result.data);
     })();
   }, []);
+
+  // Loaded once when the picker is first opened. The server only ever returns
+  // active personnel, so a disabled account cannot be picked.
+  const loadPersonnel = async (term = '') => {
+    setPersonnelLoading(true);
+    const query = term.trim() ? `?search=${encodeURIComponent(term.trim())}` : '';
+    const result = await api(`/api/reports/personnel/${query}`);
+    setPersonnelLoading(false);
+    if (result.ok) setPersonnel(result.data);
+  };
+
+  const openPersonnel = () => {
+    setPersonnelOpen(true);
+    loadPersonnel('');
+  };
+
+  const togglePerson = (person) => {
+    setSelectedPeople((current) =>
+      current.some((entry) => entry.id === person.id)
+        ? current.filter((entry) => entry.id !== person.id)
+        : [...current, person],
+    );
+  };
 
   const pick = async (kind) => {
     if (kind === 'audio') {
@@ -112,6 +142,9 @@ export default function SubmitConcernScreen() {
     form.append('category', String(category.id));
     form.append('title', title.trim());
     form.append('description', description.trim());
+    selectedPeople.forEach((person) => {
+      form.append('involved_staff', String(person.id));
+    });
     attachments.forEach((asset) => {
       form.append('attachments', { uri: asset.uri, name: asset.name, type: asset.type });
     });
@@ -256,11 +289,112 @@ export default function SubmitConcernScreen() {
               </View>
             ) : null}
 
+            <Text style={styles.sectionLabel}>People Involved in This Concern</Text>
+            <View style={styles.noticeCard}>
+              <Ionicons name="lock-closed-outline" size={16} color={colors.brand700} />
+              <Text style={styles.noticeText}>
+                Personnel selected in this section will not be notified about this report
+                and will not be allowed to view or access it. This restriction applies even
+                if they have administrative or supervisory permissions.
+              </Text>
+            </View>
+            <Text style={styles.noticeHelper}>
+              Optional. Add anyone connected to this concern — a staff member, coordinator
+              or administrator.
+            </Text>
+
+            {selectedPeople.length > 0 ? (
+              <View style={styles.attachedList}>
+                {selectedPeople.map((person) => (
+                  <View key={person.id} style={styles.attachedRow}>
+                    <Ionicons name="person-outline" size={16} color={colors.brand700} />
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.attachedName} numberOfLines={1}>
+                        {person.full_name}
+                      </Text>
+                      <Text style={styles.selectedMeta} numberOfLines={1}>
+                        {[person.role_label, person.department].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={() =>
+                        setSelectedPeople((current) =>
+                          current.filter((entry) => entry.id !== person.id),
+                        )
+                      }
+                      accessibilityLabel={`Remove ${person.full_name}`}
+                    >
+                      <Ionicons name="close-circle-outline" size={18} color={colors.danger} />
+                    </Pressable>
+                  </View>
+                ))}
+              </View>
+            ) : null}
+
+            <Pressable style={styles.addPerson} onPress={openPersonnel}>
+              <Ionicons name="add-circle-outline" size={18} color={colors.brand700} />
+              <Text style={styles.addPersonLabel}>
+                {selectedPeople.length ? 'Add another person' : 'Select people'}
+              </Text>
+            </Pressable>
+
             <View style={styles.spacer} />
             <PrimaryButton label="Submit Report" onPress={submit} loading={busy} />
           </>
         )}
       </ScrollView>
+
+      <Modal visible={personnelOpen} transparent animationType="fade">
+        <Pressable style={styles.modalBackdrop} onPress={() => setPersonnelOpen(false)}>
+          <View style={styles.modalCard}>
+            <Text style={styles.modalTitle}>People involved</Text>
+            <TextInput
+              style={styles.searchInput}
+              placeholder="Search by name or department"
+              placeholderTextColor={colors.textMuted}
+              value={personnelSearch}
+              onChangeText={(value) => {
+                setPersonnelSearch(value);
+                loadPersonnel(value);
+              }}
+              autoCorrect={false}
+            />
+            {personnelLoading ? (
+              <ActivityIndicator color={colors.brand700} />
+            ) : personnel.length === 0 ? (
+              <Text style={styles.modalEmpty}>No matching personnel found.</Text>
+            ) : (
+              <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
+                {personnel.map((person) => {
+                  const selected = selectedPeople.some((entry) => entry.id === person.id);
+                  return (
+                    <Pressable
+                      key={person.id}
+                      style={styles.modalItem}
+                      onPress={() => togglePerson(person)}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.modalItemText}>{person.full_name}</Text>
+                        <Text style={styles.selectedMeta}>
+                          {[person.role_label, person.department, person.position]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </Text>
+                      </View>
+                      <Ionicons
+                        name={selected ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={20}
+                        color={colors.brand700}
+                      />
+                    </Pressable>
+                  );
+                })}
+              </ScrollView>
+            )}
+            <PrimaryButton label="Done" onPress={() => setPersonnelOpen(false)} />
+          </View>
+        </Pressable>
+      </Modal>
 
       <Modal visible={pickerOpen} transparent animationType="fade">
         <Pressable style={styles.modalBackdrop} onPress={() => setPickerOpen(false)}>
@@ -425,4 +559,60 @@ const styles = StyleSheet.create({
     borderBottomColor: colors.lav400,
   },
   modalItemText: { fontSize: 14, fontFamily: fonts.regular, color: colors.textPrimary },
+  modalEmpty: {
+    fontSize: 13,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+    paddingVertical: spacing.md,
+  },
+  searchInput: {
+    backgroundColor: colors.surfaceInput,
+    borderRadius: radii.input,
+    height: 46,
+    paddingHorizontal: spacing.lg,
+    fontSize: 14,
+    fontFamily: fonts.regular,
+    color: colors.textPrimary,
+  },
+  noticeCard: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderRadius: radii.sm,
+    padding: spacing.lg,
+    borderLeftWidth: 3,
+    borderLeftColor: colors.brand700,
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+    lineHeight: 18,
+  },
+  noticeHelper: {
+    marginTop: spacing.sm,
+    fontSize: 12,
+    fontFamily: fonts.regular,
+    color: colors.textMuted,
+    lineHeight: 17,
+  },
+  selectedMeta: {
+    fontSize: 11,
+    fontFamily: fonts.regular,
+    color: colors.textMuted,
+    marginTop: 1,
+  },
+  addPerson: {
+    marginTop: spacing.md,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.sm,
+    height: 50,
+    borderRadius: radii.button,
+    borderWidth: 1.5,
+    borderColor: colors.brand700,
+  },
+  addPersonLabel: { fontSize: 14, fontFamily: fonts.semi, color: colors.brand700 },
 });

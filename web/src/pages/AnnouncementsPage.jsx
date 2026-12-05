@@ -494,7 +494,11 @@ export default function AnnouncementsPage() {
       )}
 
       {modal === 'create' ? (
-        <Modal title="New announcement" onClose={() => setModal(null)}>
+        <Modal
+          title="New announcement"
+          onClose={() => setModal(null)}
+          dismissOnBackdrop={false}
+        >
           <form onSubmit={(event) => create(event, true)} className="form-grid">
             {renderFields(form, setForm)}
             {error ? <div className="full error-banner">{error}</div> : null}
@@ -521,7 +525,11 @@ export default function AnnouncementsPage() {
       ) : null}
 
       {modal && modal !== 'create' ? (
-        <Modal title="Edit announcement" onClose={() => setModal(null)}>
+        <Modal
+          title="Edit announcement"
+          onClose={() => setModal(null)}
+          dismissOnBackdrop={false}
+        >
           <form onSubmit={saveEdit} className="form-grid">
             {renderFields(editForm, setEditForm)}
             <p className="muted tiny full">

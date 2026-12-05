@@ -147,8 +147,16 @@ export default function CropModal({ file, onCancel, onComplete, busy = false }) 
             value={zoom}
             onChange={(event) => {
               const next = Number(event.target.value);
+              // Scale the pan with the zoom so the point under the crop ring
+              // stays put; otherwise zooming slides the framed face away.
+              setOffset((current) => {
+                const ratio = next / zoom;
+                return clampAt(
+                  { x: current.x * ratio, y: current.y * ratio },
+                  next,
+                );
+              });
               setZoom(next);
-              setOffset((current) => clampAt(current, next));
             }}
             aria-label="Zoom"
           />

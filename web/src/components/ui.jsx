@@ -1,5 +1,8 @@
 import { useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { Link } from 'react-router-dom';
+
+import Icon from './Icon';
 
 export const STATUS_TONES = {
   submitted: { bg: 'var(--status-submitted-bg)', fg: 'var(--status-submitted-fg)' },
@@ -49,6 +52,31 @@ export function PriorityPill({ priority, label }) {
   );
 }
 
+/**
+ * One summary card for every dashboard figure.
+ *
+ * `quiet` is the default so a page does not turn every number into a headline;
+ * `attention` is kept for figures that ask for action today. When `to` is set,
+ * the whole card is a link to the list filtered to exactly that number, so a
+ * metric nobody can inspect is never shown.
+ */
+export function StatCard({ label, value, hint, tone = 'quiet', to }) {
+  const body = (
+    <>
+      <span className="stat-label">{label}</span>
+      <strong className="stat-value">{value}</strong>
+      {hint ? <span className="stat-hint">{hint}</span> : null}
+    </>
+  );
+  const className = `stat-card${tone === 'attention' ? ' attention' : ''}`;
+  if (!to) return <div className={className}>{body}</div>;
+  return (
+    <Link className={className} to={to}>
+      {body}
+    </Link>
+  );
+}
+
 export function ErrorBanner({ message }) {
   if (!message) return null;
   // role="alert" makes validation and request failures announced instead of
@@ -60,11 +88,11 @@ export function ErrorBanner({ message }) {
   );
 }
 
-export function EmptyState({ children }) {
-  return <div className="empty">{children}</div>;
+export function EmptyState({ children, compact = false }) {
+  return <div className={compact ? 'empty compact' : 'empty'}>{children}</div>;
 }
 
-export function Modal({ title, children, onClose }) {
+export function Modal({ title, children, onClose, dismissOnBackdrop = true }) {
   const dialogRef = useRef(null);
   const titleId = useRef(`modal-title-${Math.random().toString(36).slice(2, 8)}`);
 
@@ -109,10 +137,16 @@ export function Modal({ title, children, onClose }) {
   useEffect(() => {
     const previous = document.activeElement;
     const node = dialogRef.current;
-    const first = node?.querySelector(
-      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]',
-    );
-    (first || node)?.focus();
+    // The close control is the first focusable element in the dialog, so leave
+    // it out when choosing the field the dialog opens on.
+    const fields = node
+      ? [
+          ...node.querySelectorAll(
+            'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href]',
+          ),
+        ].filter((element) => !element.hasAttribute('data-modal-close'))
+      : [];
+    (fields[0] || node)?.focus();
     return () => {
       if (previous && typeof previous.focus === 'function') previous.focus();
     };
@@ -130,7 +164,11 @@ export function Modal({ title, children, onClose }) {
   }, []);
 
   return createPortal(
-    <div className="modal-backdrop" onClick={onClose} role="presentation">
+    <div
+      className="modal-backdrop"
+      onClick={dismissOnBackdrop ? onClose : undefined}
+      role="presentation"
+    >
       <div
         className="modal"
         onClick={(event) => event.stopPropagation()}
@@ -140,7 +178,18 @@ export function Modal({ title, children, onClose }) {
         tabIndex={-1}
         ref={dialogRef}
       >
-        <h3 id={titleId.current}>{title}</h3>
+        <div className="modal-head">
+          <h3 id={titleId.current}>{title}</h3>
+          <button
+            type="button"
+            className="modal-close"
+            onClick={onClose}
+            aria-label="Close dialog"
+            data-modal-close=""
+          >
+            <Icon name="close" size={16} />
+          </button>
+        </div>
         {children}
       </div>
     </div>,

@@ -33,6 +33,79 @@ def validate_attachment(file):
         )
 
 
+# Image formats that Pillow must be able to decode. A file that claims to be
+# an image but cannot be opened is rejected instead of stored (no renamed
+# executables, no broken evidence).
+IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp", ".gif"}
+# Re-encoded here: these formats can carry EXIF/GPS, which can identify an
+# anonymous reporter. GIF is verified but passed through so animation survives.
+REENCODED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+
+
+def sanitise_attachment(upload):
+    """
+    Strip metadata from an uploaded image and return the safe replacement.
+
+    Returns a new ContentFile, or None when the upload should be stored as-is
+    (video, audio, PDF, GIF). Raises Django's ValidationError when a file
+    declaring an image extension cannot actually be decoded.
+    """
+    from io import BytesIO
+
+    from django.core.files.base import ContentFile
+    from PIL import Image, ImageOps, UnidentifiedImageError
+
+    suffix = Path(upload.name).suffix.lower()
+    if suffix not in IMAGE_EXTENSIONS:
+        return None
+
+    try:
+        upload.seek(0)
+        image = Image.open(upload)
+        image.load()
+    except (UnidentifiedImageError, OSError, ValueError, Image.DecompressionBombError):
+        raise ValidationError(
+            f"'{getattr(upload, 'name', 'That file')}' could not be read as an "
+            "image. Choose a valid image file."
+        )
+
+    if suffix not in REENCODED_IMAGE_EXTENSIONS:
+        upload.seek(0)
+        return None
+
+    image = ImageOps.exif_transpose(image)
+    if suffix in {".jpg", ".jpeg"}:
+        image = image.convert("RGB")
+        save_kwargs = {"quality": 90, "optimize": True}
+        image_format = "JPEG"
+    else:
+        if image.mode not in {"RGB", "RGBA", "L"}:
+            image = image.convert("RGBA" if suffix == ".png" else "RGB")
+        save_kwargs = {}
+        image_format = "PNG" if suffix == ".png" else "WEBP"
+
+    buffer = BytesIO()
+    # No exif=/icc_profile=/pnginfo= argument, so no metadata is carried over.
+    image.save(buffer, format=image_format, **save_kwargs)
+    return ContentFile(buffer.getvalue(), name=upload.name)
+
+
+def sanitise_attachments(files):
+    """Apply sanitise_attachment to every upload, reporting failures as a 400."""
+    from rest_framework.exceptions import ValidationError as DRFValidationError
+
+    results = []
+    errors = []
+    for upload in files:
+        try:
+            results.append(sanitise_attachment(upload))
+        except ValidationError as exc:
+            errors.extend(exc.messages)
+    if errors:
+        raise DRFValidationError({"attachments": errors})
+    return results
+
+
 def validate_attachments(files):
     """
     Validate a list of uploads for a report, raising a DRF ValidationError so the

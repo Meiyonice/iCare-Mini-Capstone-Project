@@ -200,25 +200,63 @@ class SystemSettingsSerializer(serializers.ModelSerializer):
             "grace_days_graduated", "grace_days_dropped", "grace_days_expelled",
             "grace_days_other_termination", "notify_days_before",
             "acknowledge_within_hours", "followup_within_hours",
-            "disclosure_access_hours", "recommendation_count", "updated_at",
+            "disclosure_access_hours", "recommendation_count",
+            "recommendation_weights", "updated_at",
         )
         read_only_fields = ("updated_at",)
 
     def validate_notify_days_before(self, value):
         return sorted(set(value), reverse=True)
 
+    def validate_recommendation_weights(self, value):
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("Provide an object of four weights.")
+        allowed = {"expertise", "workload", "department", "availability"}
+        unknown = set(value) - allowed
+        if unknown:
+            raise serializers.ValidationError(
+                f"Unknown weight(s): {', '.join(sorted(unknown))}."
+            )
+        cleaned = {}
+        for key in allowed:
+            try:
+                number = int(value.get(key, 0))
+            except (TypeError, ValueError):
+                raise serializers.ValidationError(f"{key} must be a whole number.")
+            if number < 0 or number > 100:
+                raise serializers.ValidationError(f"{key} must be between 0 and 100.")
+            cleaned[key] = number
+        if sum(cleaned.values()) <= 0:
+            raise serializers.ValidationError("At least one weight must be above zero.")
+        return cleaned
+
 
 class NotificationSerializer(serializers.ModelSerializer):
     kind_label = serializers.CharField(source="get_kind_display", read_only=True)
     report_number = serializers.SerializerMethodField()
     is_read = serializers.BooleanField(read_only=True)
+    # Not every notification still points at something the reader may open: a
+    # report can be reassigned, released or closed before the bell is read. The
+    # list uses this so an informational notice never becomes a dead link.
+    can_open = serializers.SerializerMethodField()
 
     class Meta:
         model = Notification
         fields = (
             "id", "kind", "kind_label", "title", "body", "report", "report_number",
-            "announcement_id", "created_at", "read_at", "is_read",
+            "announcement_id", "created_at", "read_at", "is_read", "can_open",
         )
 
     def get_report_number(self, obj):
         return obj.report.report_number if obj.report else None
+
+    def get_can_open(self, obj):
+        if obj.report is None:
+            return bool(obj.announcement_id)
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if user is None or not user.is_authenticated:
+            return False
+        from reports.permissions import can_view_report
+
+        return can_view_report(user, obj.report)

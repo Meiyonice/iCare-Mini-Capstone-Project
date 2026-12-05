@@ -1,7 +1,9 @@
 import { Navigate, Route, Routes } from 'react-router-dom';
 
 import { AuthProvider, useAuth } from './auth/AuthContext';
+import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
+import AssignmentPoolPage from './pages/AssignmentPoolPage';
 import AuditPage from './pages/AuditPage';
 import AccountPage from './pages/AccountPage';
 import AnnouncementDetailPage from './pages/AnnouncementDetailPage';
@@ -11,10 +13,13 @@ import CoordinatorDashboardPage from './pages/CoordinatorDashboardPage';
 import DashboardPage from './pages/DashboardPage';
 import DisclosurePage from './pages/DisclosurePage';
 import LoginPage from './pages/LoginPage';
+import MessagesPage from './pages/MessagesPage';
 import NoticesPage from './pages/NoticesPage';
 import PeoplePage from './pages/PeoplePage';
 import ReportDetailPage from './pages/ReportDetailPage';
 import ReportsPage from './pages/ReportsPage';
+import RolePermissionsPage from './pages/RolePermissionsPage';
+import TransfersPage from './pages/TransfersPage';
 import SecurityPage from './pages/SecurityPage';
 import SettingsPage from './pages/SettingsPage';
 import SystemPage from './pages/SystemPage';
@@ -35,7 +40,8 @@ function Protected({ adminOnly = false, approverOnly = false, roles = null, chil
 export default function App() {
   return (
     <AuthProvider>
-      <Routes>
+      <ErrorBoundary>
+        <Routes>
         <Route path="/login" element={<LoginPage />} />
 
         <Route
@@ -49,6 +55,38 @@ export default function App() {
           <Route index element={<DashboardPage />} />
           <Route path="reports" element={<ReportsPage />} />
           <Route path="reports/:id" element={<ReportDetailPage />} />
+          <Route
+            path="pool"
+            element={
+              <Protected roles={['admin', 'personnel', 'coordinator']}>
+                <AssignmentPoolPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="transfers"
+            element={
+              <Protected roles={['admin', 'personnel', 'coordinator']}>
+                <TransfersPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="permissions"
+            element={
+              <Protected adminOnly>
+                <RolePermissionsPage />
+              </Protected>
+            }
+          />
+          <Route
+            path="messages"
+            element={
+              <Protected roles={['admin', 'personnel', 'coordinator']}>
+                <MessagesPage />
+              </Protected>
+            }
+          />
           <Route
             path="triage"
             element={
@@ -148,7 +186,8 @@ export default function App() {
         </Route>
 
         <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+        </Routes>
+      </ErrorBoundary>
     </AuthProvider>
   );
 }

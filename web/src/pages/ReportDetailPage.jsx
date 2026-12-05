@@ -32,7 +32,6 @@ export default function ReportDetailPage() {
   const canTriage = isAdmin || isCoordinator;
 
   const [report, setReport] = useState(null);
-  const [messages, setMessages] = useState([]);
   const [personnel, setPersonnel] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -45,18 +44,22 @@ export default function ReportDetailPage() {
   const [priorityReason, setPriorityReason] = useState('');
   const [recommendations, setRecommendations] = useState([]);
   const [involved, setInvolved] = useState([]);
-  const [body, setBody] = useState('');
-  const [internal, setInternal] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [recipients, setRecipients] = useState([]);
+  const [transferTo, setTransferTo] = useState('');
+  const [transferReason, setTransferReason] = useState('');
+  const [releaseReason, setReleaseReason] = useState('');
+  const [releaseOpen, setReleaseOpen] = useState(false);
+  const [assignmentHistory, setAssignmentHistory] = useState([]);
   const [disclosure, setDisclosure] = useState(null);
   const [disclosureReason, setDisclosureReason] = useState('');
   const [disclosureNote, setDisclosureNote] = useState('');
   const [identity, setIdentity] = useState(null);
 
   const load = useCallback(async () => {
-    const [detail, thread] = await Promise.all([
+    const [detail, history] = await Promise.all([
       api(`/api/reports/staff/${id}/`),
-      api(`/api/reports/staff/${id}/messages/`),
+      api(`/api/reports/staff/${id}/assignment-history/`),
     ]);
     if (detail.ok) {
       setReport(detail.data);
@@ -68,9 +71,111 @@ export default function ReportDetailPage() {
     } else {
       setError(errorMessage(detail.data, 'Could not open this report.'));
     }
-    if (thread.ok) setMessages(thread.data);
+    setAssignmentHistory(history.ok ? history.data : []);
     setLoading(false);
   }, [id]);
+
+  useEffect(() => {
+    if (!report?.permissions?.can_request_transfer) return;
+    (async () => {
+      const result = await api(`/api/reports/staff/${id}/transfer-recipients/`);
+      if (result.ok) setRecipients(result.data);
+    })();
+  }, [report?.permissions?.can_request_transfer, id]);
+
+  const claimReport = async () => {
+    setBusy(true);
+    setError('');
+    const result = await api(`/api/reports/staff/${id}/claim/`, { method: 'POST' });
+    setBusy(false);
+    if (result.ok) {
+      setReport(result.data.report);
+      setNotice(result.data.detail);
+      await load();
+    } else if (result.status === 409) {
+      setError(result.data?.detail || 'Another person has already claimed this report.');
+      await load();
+    } else {
+      setError(errorMessage(result.data, 'Could not claim this report.'));
+    }
+  };
+
+  const releaseReport = async () => {
+    if (!releaseReason.trim()) {
+      setError('Give a reason for releasing this report.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const result = await api(`/api/reports/staff/${id}/release/`, {
+      method: 'POST',
+      body: { reason: releaseReason.trim() },
+    });
+    setBusy(false);
+    if (result.ok) {
+      setReport(result.data.report);
+      setReleaseOpen(false);
+      setReleaseReason('');
+      setNotice(result.data.detail);
+      await load();
+    } else {
+      setError(errorMessage(result.data, 'Could not release this report.'));
+    }
+  };
+
+  const requestTransfer = async () => {
+    if (!transferTo) {
+      setError('Choose who should take this report.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    const result = await api(`/api/reports/staff/${id}/transfer/`, {
+      method: 'POST',
+      body: { to_user: Number(transferTo), reason: transferReason.trim() },
+    });
+    setBusy(false);
+    if (result.ok) {
+      setTransferTo('');
+      setTransferReason('');
+      setNotice(result.data.detail);
+      await load();
+    } else {
+      setError(errorMessage(result.data, 'Could not send the transfer request.'));
+    }
+  };
+
+  const decideTransfer = async (transferId, action) => {
+    setBusy(true);
+    setError('');
+    const result = await api(`/api/reports/staff/transfers/${transferId}/${action}/`, {
+      method: 'POST',
+      body: {},
+    });
+    setBusy(false);
+    if (result.ok) {
+      setNotice(result.data.detail);
+    } else {
+      setError(errorMessage(result.data, `Could not ${action} the transfer.`));
+    }
+    await load();
+  };
+
+  const cancelTransfer = async (transferId) => {
+    setBusy(true);
+    setError('');
+    const result = await api(`/api/reports/staff/transfers/${transferId}/cancel/`, {
+      method: 'POST',
+      body: {},
+    });
+    setBusy(false);
+    if (result.ok) {
+      setNotice(result.data.detail);
+      await load();
+    } else {
+      setError(errorMessage(result.data, 'Could not cancel the transfer.'));
+    }
+  };
 
   useEffect(() => {
     load();
@@ -265,25 +370,6 @@ export default function ReportDetailPage() {
     }
   };
 
-  const sendMessage = async () => {
-    if (!body.trim()) return;
-    setBusy(true);
-    setError('');
-    const result = await api(`/api/reports/staff/${id}/messages/`, {
-      method: 'POST',
-      body: { body: body.trim(), is_internal: internal },
-    });
-    setBusy(false);
-    if (result.ok) {
-      setMessages((current) => [...current, result.data]);
-      setBody('');
-      setInternal(false);
-      load();
-    } else {
-      setError(errorMessage(result.data, 'Could not send the message.'));
-    }
-  };
-
   if (loading) return <EmptyState>Loading report…</EmptyState>;
   if (!report) return <ErrorBanner message={error || 'Report not found.'} />;
 
@@ -303,7 +389,14 @@ export default function ReportDetailPage() {
         <button className="btn ghost small" type="button" onClick={() => navigate('/reports')}>
           <Icon name="chevron-left" size={14} /> Back to reports
         </button>
-        <div className="row">
+        <div className="row" style={{ gap: 8, flexWrap: 'wrap' }}>
+          <button
+            className="btn small"
+            type="button"
+            onClick={() => navigate(`/messages?report=${id}`)}
+          >
+            <Icon name="message" size={14} /> Open conversation
+          </button>
           <TypePill type={report.report_type} />
           <PriorityPill priority={report.priority} label={report.priority_label} />
           <StatusPill status={report.status} label={report.status_label} />
@@ -384,67 +477,6 @@ export default function ReportDetailPage() {
                   'The student\u2019s name is revealed once the report is assigned to a case handler.'}
               </p>
             ) : null}
-          </section>
-
-          <section className="card">
-            <h2>Conversation</h2>
-            <div className="thread">
-              {messages.length === 0 ? (
-                <EmptyState>No messages yet.</EmptyState>
-              ) : (
-                messages.map((message) => (
-                  <div
-                    key={message.id}
-                    className={`bubble ${
-                      message.is_internal
-                        ? 'internal'
-                        : message.sender_role === 'student'
-                          ? 'student'
-                          : 'staff'
-                    }`}
-                  >
-                    <div style={{ fontSize: 11, opacity: 0.8 }}>
-                      {message.is_internal ? 'Internal note' : message.sender_name}
-                    </div>
-                    {message.body}
-                    <div className="meta">{formatDateTime(message.created_at)}</div>
-                  </div>
-                ))
-              )}
-            </div>
-
-            {canManage ? (
-              <>
-                <div className="field" style={{ marginTop: 12 }}>
-                  <textarea
-                    className="textarea"
-                    placeholder={
-                      internal ? 'Internal note (never shown to the student)' : 'Reply to the student'
-                    }
-                    value={body}
-                    onChange={(event) => setBody(event.target.value)}
-                  />
-                </div>
-
-                <div className="row between" style={{ marginTop: 10 }}>
-                  <label className="row" style={{ fontSize: 12, cursor: 'pointer' }}>
-                    <input
-                      type="checkbox"
-                      checked={internal}
-                      onChange={(event) => setInternal(event.target.checked)}
-                    />
-                    Internal note
-                  </label>
-                  <button className="btn" type="button" onClick={sendMessage} disabled={busy || !body.trim()}>
-                    {internal ? 'Save note' : 'Send reply'}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <p className="muted" style={{ fontSize: 12, marginTop: 12 }}>
-                Read-only until this report is assigned to you.
-              </p>
-            )}
           </section>
 
           {report.report_type === 'anonymous' && isApprover ? (
@@ -616,6 +648,43 @@ export default function ReportDetailPage() {
           ) : null}
 
           <section className="card">
+            <h2>Assignment history</h2>
+            {assignmentHistory.length === 0 ? (
+              <EmptyState>
+                This report has never been assigned. It entered the shared pool when it was
+                submitted.
+              </EmptyState>
+            ) : (
+              <div className="timeline">
+                {assignmentHistory.map((entry) => (
+                  <div className="timeline-item" key={entry.id}>
+                    <span className="dot" />
+                    <div>
+                      <strong>
+                        {entry.action_label} · {entry.from_user_name || 'Unassigned'} →{' '}
+                        {entry.to_user_name || 'Unassigned'}
+                      </strong>
+                      <span className="muted">
+                        {' '}· {entry.assigned_by_name || 'system'} ·{' '}
+                        {formatDateTime(entry.created_at)}
+                        {entry.is_current ? ' · current' : ''}
+                      </span>
+                      {entry.reason ? (
+                        <div className="muted" style={{ fontSize: 12 }}>
+                          {entry.reason}
+                        </div>
+                      ) : null}
+                      {entry.end_reason ? (
+                        <div className="muted tiny">Ended: {entry.end_reason}</div>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="card">
             <h2>Status history</h2>
             {report.status_history?.length ? (
               <div className="timeline">
@@ -645,6 +714,194 @@ export default function ReportDetailPage() {
         </div>
 
         <div style={{ display: 'grid', gap: 16 }}>
+          <section className="card">
+            <h2>Assignment</h2>
+            <div className="row between" style={{ marginBottom: 8 }}>
+              <span className="muted tiny">Current handler</span>
+              <strong>{report.assigned_to_name || 'Nobody yet'}</strong>
+            </div>
+            <div className="row between" style={{ marginBottom: 10 }}>
+              <span className="muted tiny">Assignment state</span>
+              <span className="pill" style={{ background: 'var(--lav-100)', color: 'var(--brand-700)' }}>
+                {report.assignment_status_label}
+              </span>
+            </div>
+
+            {report.pending_transfer ? (
+              <div className="card" style={{ background: 'var(--status-review-bg)', border: 0 }}>
+                <strong>
+                  {report.pending_transfer.can_accept || report.pending_transfer.can_decline
+                    ? 'Report offered to you'
+                    : 'Transfer awaiting an answer'}
+                </strong>
+                <p className="muted tiny" style={{ marginTop: 4 }}>
+                  {report.pending_transfer.from_user_name} → {report.pending_transfer.to_user_name}
+                </p>
+                <p className="muted tiny">{report.pending_transfer.reason}</p>
+                <p className="muted tiny">
+                  {report.pending_transfer.can_accept || report.pending_transfer.can_decline
+                    ? 'Nothing moves until you answer. Accepting re-checks that you may still take this report.'
+                    : 'You stay assigned until it is accepted or declined.'}
+                </p>
+                <div className="row" style={{ gap: 6, marginTop: 8 }}>
+                  {report.pending_transfer.can_accept ? (
+                    <button
+                      className="btn small"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => decideTransfer(report.pending_transfer.id, 'accept')}
+                    >
+                      Accept transfer
+                    </button>
+                  ) : null}
+                  {report.pending_transfer.can_decline ? (
+                    <button
+                      className="btn ghost small"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => decideTransfer(report.pending_transfer.id, 'decline')}
+                    >
+                      Decline
+                    </button>
+                  ) : null}
+                  {report.pending_transfer.can_cancel ? (
+                    <button
+                      className="btn ghost small"
+                      type="button"
+                      disabled={busy}
+                      onClick={() => cancelTransfer(report.pending_transfer.id)}
+                    >
+                      Cancel request
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            ) : null}
+
+            {report.can_claim ? (
+              <>
+                <p className="muted tiny" style={{ marginBottom: 8 }}>
+                  This report is unassigned. Claiming is first come, first served; if somebody
+                  else gets there first you will be told so.
+                </p>
+                <button className="btn" type="button" onClick={claimReport} disabled={busy}>
+                  Claim this report
+                </button>
+              </>
+            ) : null}
+
+            {report.permissions?.can_release ? (
+              <div style={{ marginTop: 12 }}>
+                {releaseOpen ? (
+                  <>
+                    <div className="field">
+                      <label htmlFor="release-reason">Why are you releasing this report?</label>
+                      <input
+                        id="release-reason"
+                        className="input"
+                        value={releaseReason}
+                        onChange={(event) => setReleaseReason(event.target.value)}
+                        placeholder="Required. The reason is kept in the history."
+                      />
+                    </div>
+                    <div className="row" style={{ gap: 8, marginTop: 8 }}>
+                      <button className="btn small" type="button" onClick={releaseReport} disabled={busy}>
+                        Release to the pool
+                      </button>
+                      <button
+                        className="btn ghost small"
+                        type="button"
+                        onClick={() => {
+                          setReleaseOpen(false);
+                          setReleaseReason('');
+                        }}
+                        disabled={busy}
+                      >
+                        Keep it
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <button
+                    className="btn ghost small"
+                    type="button"
+                    onClick={() => setReleaseOpen(true)}
+                    disabled={busy || report.pending_transfer}
+                  >
+                    Release report
+                  </button>
+                )}
+              </div>
+            ) : null}
+
+            {report.permissions?.can_request_transfer && !report.pending_transfer ? (
+              <div style={{ marginTop: 14, borderTop: '1px solid var(--lav-300)', paddingTop: 12 }}>
+                <h3 style={{ fontSize: 14, marginBottom: 6 }}>Transfer to another handler</h3>
+                <p className="muted tiny" style={{ marginBottom: 8 }}>
+                  They must accept before ownership changes. Only eligible people are listed:
+                  excluded, inactive and non-claiming accounts never appear.
+                </p>
+                <div className="field">
+                  <label htmlFor="transfer-to">Proposed recipient</label>
+                  <select
+                    id="transfer-to"
+                    className="select"
+                    value={transferTo}
+                    onChange={(event) => setTransferTo(event.target.value)}
+                  >
+                    <option value="">Choose a person</option>
+                    {recipients.map((person) => (
+                      <option key={person.id} value={person.id}>
+                        {person.full_name} · {person.role_label}
+                        {person.open_cases !== null ? ` · ${person.open_cases} open` : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="field" style={{ marginTop: 8 }}>
+                  <label htmlFor="transfer-reason">Reason for the transfer</label>
+                  <input
+                    id="transfer-reason"
+                    className="input"
+                    value={transferReason}
+                    onChange={(event) => setTransferReason(event.target.value)}
+                    placeholder="e.g. Needs a specialist from the Guidance Office"
+                  />
+                </div>
+                <button
+                  className="btn small"
+                  type="button"
+                  onClick={requestTransfer}
+                  disabled={busy || !transferTo || !transferReason.trim()}
+                  style={{ marginTop: 8 }}
+                >
+                  Send transfer request
+                </button>
+              </div>
+            ) : null}
+
+            {report.permissions?.can_request_update && report.assigned_to ? (
+              <button
+                className="btn ghost small"
+                type="button"
+                disabled={busy}
+                style={{ marginTop: 12 }}
+                onClick={async () => {
+                  setBusy(true);
+                  const result = await api(`/api/reports/staff/${id}/request-update/`, {
+                    method: 'POST',
+                    body: { note: 'Please post a progress update.' },
+                  });
+                  setBusy(false);
+                  if (result.ok) setNotice(result.data.detail);
+                  else setError(errorMessage(result.data, 'Could not request an update.'));
+                }}
+              >
+                Request a progress update
+              </button>
+            ) : null}
+          </section>
+
           <section className="card case-card">
             <h2>Case management</h2>
 
@@ -822,8 +1079,8 @@ export default function ReportDetailPage() {
                       <Icon name="lock" size={16} />
                       <span>
                         {report.assigned_to_name
-                          ? `Assigned to ${report.assigned_to_name}. Only the assigned case handler or an administrator can change or reply.`
-                          : 'This report is in the unassigned queue. A coordinator assigns reports before staff can change them.'}
+                          ? `Assigned to ${report.assigned_to_name}. Only the current handler or an administrator can change it or reply.`
+                          : 'Unassigned. Anyone whose role may claim reports can take it from the pool; until then it can only be read.'}
                       </span>
                     </div>
                   </div>
@@ -874,8 +1131,8 @@ export default function ReportDetailPage() {
                 <Icon name="lock" size={16} />
                 <span>
                   {report.assigned_to_name
-                    ? `Assigned to ${report.assigned_to_name}. Only the assigned case handler or an administrator can change or reply.`
-                    : 'This report is in the unassigned queue. A coordinator assigns reports before staff can change them.'}
+                    ? `Assigned to ${report.assigned_to_name}. Only the current handler or an administrator can change it or reply.`
+                    : 'Unassigned. Anyone whose role may claim reports can take it from the pool; until then it can only be read.'}
                 </span>
               </div>
             )}

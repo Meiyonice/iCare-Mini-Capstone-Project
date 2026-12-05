@@ -223,6 +223,11 @@ def default_notify_offsets():
     return [30, 7]
 
 
+def default_recommendation_weights():
+    """Assignment recommendation weights, in percent. They always total 100."""
+    return {"expertise": 35, "workload": 30, "department": 20, "availability": 15}
+
+
 class SystemSettings(models.Model):
     """Single row of administrator-tunable settings."""
 
@@ -244,6 +249,11 @@ class SystemSettings(models.Model):
     disclosure_access_hours = models.PositiveSmallIntegerField(default=72)
     # How many recommended assignees the coordinator sees.
     recommendation_count = models.PositiveSmallIntegerField(default=5)
+    # Tunable weighting for recommendations. Never changes eligibility.
+    recommendation_weights = models.JSONField(
+        default=default_recommendation_weights,
+        help_text="Percent weights for expertise, workload, department, availability.",
+    )
 
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -288,6 +298,19 @@ class Notification(models.Model):
         DISCLOSURE_DECISION = "disclosure_decision", "Identity disclosure decision"
         DISCLOSURE_ACCESS = "disclosure_access", "Identity disclosure access"
         DISCLOSURE_REVOKED = "disclosure_revoked", "Identity disclosure revoked"
+        # Assignment workflow (claiming pool, release, transfers, oversight).
+        POOL_REPORT_AVAILABLE = "pool_report_available", "New report in the pool"
+        REPORT_CLAIMED = "report_claimed", "Report claimed"
+        REPORT_RELEASED = "report_released", "Report released"
+        TRANSFER_REQUESTED = "transfer_requested", "Transfer requested"
+        TRANSFER_ACCEPTED = "transfer_accepted", "Transfer accepted"
+        TRANSFER_DECLINED = "transfer_declined", "Transfer declined"
+        TRANSFER_CANCELLED = "transfer_cancelled", "Transfer cancelled"
+        REPORT_NEEDS_INDEPENDENT = (
+            "report_needs_independent",
+            "Report needs independent assignment",
+        )
+        STAFF_UPDATE_REQUESTED = "staff_update_requested", "Update requested"
 
     user = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="notifications"
@@ -326,6 +349,46 @@ class Notification(models.Model):
     @property
     def is_read(self):
         return self.read_at is not None
+
+
+class RolePermission(models.Model):
+    """One administrator switch over what a role may do.
+
+    A missing row means "use the registry default" (accounts.permissions), so a
+    newly added permission reaches the right roles without a data migration.
+    Only staff roles are stored: students have no staff capability at all.
+    """
+
+    ROLE_LABELS = Role.choices
+
+    role = models.CharField(max_length=20, choices=Role.choices, db_index=True)
+    codename = models.CharField(max_length=64, db_index=True)
+    enabled = models.BooleanField(default=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="role_permission_changes",
+    )
+
+    class Meta:
+        ordering = ["role", "codename"]
+        verbose_name = "Role permission"
+        verbose_name_plural = "Role permissions"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["role", "codename"], name="unique_role_permission"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.role}: {self.codename} = {self.enabled}"
+
+    # No cache to invalidate here: the effective set is read from this table on
+    # every request (see accounts.permissions), so a saved change is enforced by
+    # the next request and never survives a rolled back transaction.
 
 
 class ProfileChangeRequest(models.Model):

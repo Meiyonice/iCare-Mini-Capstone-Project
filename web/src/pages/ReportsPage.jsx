@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
@@ -11,9 +11,9 @@ import { readFilters, writeFilters } from '../preferences';
 const STATUSES = [
   ['', 'All statuses'],
   ['submitted', 'Submitted'],
-  ['under_review', 'In Review'],
-  ['in_progress', 'In Progress'],
-  ['awaiting_info', 'Awaiting Information'],
+  ['under_review', 'Under review'],
+  ['in_progress', 'In progress'],
+  ['awaiting_info', 'Awaiting information'],
   ['resolved', 'Resolved'],
   ['closed', 'Closed'],
 ];
@@ -30,6 +30,10 @@ const BLANK = {
   search: '',
 };
 
+// The filters most reports are narrowed with stay on the first row; these six
+// are opened on request so the bar is not nine controls wide on every visit.
+const ADVANCED = ['priority', 'report_type', 'assigned_to', 'department', 'date_from', 'date_to'];
+
 function formatTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -39,13 +43,27 @@ function formatTime(value) {
 
 export default function ReportsPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
   const { isAdmin, isCoordinator } = useAuth();
   const canTriage = isAdmin || isCoordinator;
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
-  // Restored only when the person turned on "Remember report filters".
-  const [filters, setFilters] = useState(() => ({ ...BLANK, ...(readFilters('reports') || {}) }));
-  const [searchInput, setSearchInput] = useState(() => readFilters('reports')?.search || '');
+  // A dashboard card opens this page with one exact filter set (for example
+  // ?assigned_to=unassigned), so the list matches the number that was clicked.
+  // The URL wins over a remembered filter and unknown keys are ignored.
+  const [initialFilters] = useState(() => {
+    const restored = { ...BLANK, ...(readFilters('reports') || {}) };
+    Object.keys(BLANK).forEach((key) => {
+      const value = searchParams.get(key);
+      if (value) restored[key] = value;
+    });
+    return restored;
+  });
+  const [filters, setFilters] = useState(initialFilters);
+  const [searchInput, setSearchInput] = useState(initialFilters.search || '');
+  const [showAdvanced, setShowAdvanced] = useState(() =>
+    ADVANCED.some((key) => Boolean(initialFilters[key])),
+  );
   const [page, setPage] = useState(1);
   const [data, setData] = useState(null);
   const [showLoading, setShowLoading] = useState(true);
@@ -121,6 +139,7 @@ export default function ReportsPage() {
 
   const pages = useMemo(() => Math.max(Math.ceil((data?.count || 0) / 20), 1), [data?.count]);
   const activeFilters = Object.entries(filters).filter(([, value]) => value).length;
+  const advancedCount = ADVANCED.filter((key) => filters[key]).length;
 
   const update = (key, value) => {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -158,17 +177,6 @@ export default function ReportsPage() {
         </select>
         <select
           className="select"
-          value={filters.priority}
-          onChange={(event) => update('priority', event.target.value)}
-        >
-          <option value="">All priorities</option>
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="normal">Normal</option>
-          <option value="low">Low</option>
-        </select>
-        <select
-          className="select"
           value={filters.category}
           onChange={(event) => update('category', event.target.value)}
         >
@@ -179,62 +187,94 @@ export default function ReportsPage() {
             </option>
           ))}
         </select>
-        <select
-          className="select"
-          value={filters.report_type}
-          onChange={(event) => update('report_type', event.target.value)}
+        <button
+          type="button"
+          className="btn ghost small"
+          aria-expanded={showAdvanced}
+          aria-controls="reports-advanced-filters"
+          onClick={() => setShowAdvanced((value) => !value)}
         >
-          <option value="">Both types</option>
-          <option value="anonymous">Anonymous</option>
-          <option value="confidential">Confidential</option>
-        </select>
-        <select
-          className="select"
-          value={filters.assigned_to}
-          onChange={(event) => update('assigned_to', event.target.value)}
-        >
-          <option value="">Any assignment</option>
-          <option value="me">Assigned to me</option>
-          <option value="unassigned">Unassigned queue</option>
-        </select>
-        {canTriage ? (
-          <select
-            className="select"
-            value={filters.department}
-            onChange={(event) => update('department', event.target.value)}
-          >
-            <option value="">All departments</option>
-            {departments.map((department) => (
-              <option key={department} value={department}>
-                {department}
-              </option>
-            ))}
-          </select>
-        ) : null}
-        <label className="date-filter">
-          <span>From</span>
-          <input
-            type="date"
-            className="input"
-            value={filters.date_from}
-            onChange={(event) => update('date_from', event.target.value)}
-          />
-        </label>
-        <label className="date-filter">
-          <span>To</span>
-          <input
-            type="date"
-            className="input"
-            value={filters.date_to}
-            onChange={(event) => update('date_to', event.target.value)}
-          />
-        </label>
+          <Icon name="filter" size={14} />
+          {showAdvanced ? 'Hide filters' : 'More filters'}
+          {advancedCount ? ` · ${advancedCount}` : ''}
+        </button>
         {activeFilters ? (
           <button type="button" className="btn ghost small" onClick={reset}>
             Clear {activeFilters} filter{activeFilters === 1 ? '' : 's'}
           </button>
         ) : null}
       </div>
+
+      {showAdvanced ? (
+        <div className="filter-bar advanced" id="reports-advanced-filters">
+          <select
+            className="select"
+            aria-label="Priority"
+            value={filters.priority}
+            onChange={(event) => update('priority', event.target.value)}
+          >
+            <option value="">All priorities</option>
+            <option value="critical,high">Critical and high</option>
+            <option value="critical">Critical</option>
+            <option value="high">High</option>
+            <option value="normal">Normal</option>
+            <option value="low">Low</option>
+          </select>
+          <select
+            className="select"
+            aria-label="Report type"
+            value={filters.report_type}
+            onChange={(event) => update('report_type', event.target.value)}
+          >
+            <option value="">Both types</option>
+            <option value="anonymous">Anonymous</option>
+            <option value="confidential">Confidential</option>
+          </select>
+          <select
+            className="select"
+            aria-label="Assignment"
+            value={filters.assigned_to}
+            onChange={(event) => update('assigned_to', event.target.value)}
+          >
+            <option value="">Any assignment</option>
+            <option value="me">Assigned to me</option>
+            <option value="unassigned">Unassigned queue</option>
+          </select>
+          {canTriage ? (
+            <select
+              className="select"
+              aria-label="Department"
+              value={filters.department}
+              onChange={(event) => update('department', event.target.value)}
+            >
+              <option value="">All departments</option>
+              {departments.map((department) => (
+                <option key={department} value={department}>
+                  {department}
+                </option>
+              ))}
+            </select>
+          ) : null}
+          <label className="date-filter">
+            <span>From</span>
+            <input
+              type="date"
+              className="input"
+              value={filters.date_from}
+              onChange={(event) => update('date_from', event.target.value)}
+            />
+          </label>
+          <label className="date-filter">
+            <span>To</span>
+            <input
+              type="date"
+              className="input"
+              value={filters.date_to}
+              onChange={(event) => update('date_to', event.target.value)}
+            />
+          </label>
+        </div>
+      ) : null}
 
       <ErrorBanner message={error} />
 

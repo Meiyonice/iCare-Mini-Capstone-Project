@@ -1,9 +1,8 @@
 from django.conf import settings
-from django.conf.urls.static import static
 from django.contrib import admin
-from django.urls import include, path
+from django.urls import include, path, re_path
 
-from config.views import health
+from config.views import health, serve_media
 
 urlpatterns = [
     path("admin/", admin.site.urls),
@@ -18,5 +17,8 @@ urlpatterns = [
 ]
 
 if settings.DEBUG:
-    # Development only: Django serves uploaded evidence files.
-    urlpatterns += static(settings.MEDIA_URL, document_root=settings.MEDIA_ROOT)
+    # Development only, and deliberately narrow: avatars are served, evidence is
+    # not. Django's static() helper would expose every upload without a token.
+    urlpatterns += [
+        re_path(r"^media/(?P<path>.*)$", serve_media, name="media"),
+    ]

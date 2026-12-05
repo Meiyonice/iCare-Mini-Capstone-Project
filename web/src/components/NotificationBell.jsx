@@ -74,7 +74,7 @@ export default function NotificationBell() {
     }
     setOpen(false);
     if (item.announcement_id) navigate(`/announcements/${item.announcement_id}`);
-    else if (item.report) navigate(`/reports/${item.report}`);
+    else if (item.report && item.can_open !== false) navigate(`/reports/${item.report}`);
   };
 
   const markAll = async () => {
@@ -127,6 +127,9 @@ export default function NotificationBell() {
                     <strong>{item.title}</strong>
                     {item.body ? <span>{item.body}</span> : null}
                     <span className="muted bell-time">{formatDateTime(item.created_at)}</span>
+                    {item.report && item.can_open === false ? (
+                      <span className="muted bell-time">No longer available to you</span>
+                    ) : null}
                   </span>
                 </button>
               ))}

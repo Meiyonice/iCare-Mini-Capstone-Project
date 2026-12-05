@@ -16,7 +16,10 @@ mistake cannot quietly expose a field: the field simply does not exist.
 from rest_framework import serializers
 
 from accounts.models import Role, STAFF_ROLES, User
+from accounts.permissions import has_permission
 from reports.models import (
+    CLOSED_REPORT_STATUSES,
+    AssignmentStatus,
     AttachmentKind,
     Category,
     Priority,
@@ -27,10 +30,12 @@ from reports.models import (
     ReportPriorityChange,
     ReportStatus,
     ReportStatusHistory,
+    ReportTransfer,
     ReportType,
     SenderRole,
+    TransferStatus,
 )
-from reports.permissions import reporter_payload
+from reports.permissions import can_manage_report, reporter_payload
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -117,6 +122,102 @@ class StudentMessageSerializer(serializers.ModelSerializer):
         return obj.sender_name_snapshot or "iCare Support"
 
 
+class StaffConversationSerializer(serializers.ModelSerializer):
+    """One conversation per report — the staff view of its message thread.
+
+    A conversation has no row of its own and no separate identifier: it is the
+    thread on the report, closed by the report's own lifecycle. That keeps
+    closure from deleting anything and makes a duplicate conversation for the
+    same report impossible.
+    """
+
+    reference = serializers.SerializerMethodField()
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    reporter = serializers.SerializerMethodField()
+    assigned_to_name = serializers.SerializerMethodField()
+    is_closed = serializers.SerializerMethodField()
+    message_count = serializers.SerializerMethodField()
+    unread_count = serializers.SerializerMethodField()
+    can_reply = serializers.SerializerMethodField()
+    last_message = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Report
+        # As in the report list, `submitted_by` is absent rather than hidden:
+        # an anonymous reporter cannot leak through a conversation row.
+        fields = (
+            "id", "report_number", "reference", "title", "report_type",
+            "category_name", "status", "status_label", "priority", "reporter",
+            "assigned_to", "assigned_to_name", "is_closed", "message_count",
+            "unread_count", "can_reply", "last_message", "last_activity_at",
+            "created_at",
+        )
+
+    def get_reference(self, obj):
+        return f"#{obj.report_number}"
+
+    def get_reporter(self, obj):
+        request = self.context.get("request")
+        return reporter_payload(obj, getattr(request, "user", None))
+
+    def get_assigned_to_name(self, obj):
+        return obj.assigned_to.display_name if obj.assigned_to else None
+
+    def get_is_closed(self, obj):
+        return obj.status in CLOSED_REPORT_STATUSES
+
+    def get_message_count(self, obj):
+        annotated = getattr(obj, "thread_message_count", None)
+        return annotated if annotated is not None else obj.messages.count()
+
+    def get_unread_count(self, obj):
+        annotated = getattr(obj, "thread_unread_count", None)
+        if annotated is not None:
+            return annotated
+        return obj.messages.filter(
+            sender_role=SenderRole.STUDENT, read_by_staff_at__isnull=True
+        ).count()
+
+    def get_can_reply(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        if not user or not user.is_authenticated:
+            return False
+        return can_manage_report(user, obj) and obj.status not in CLOSED_REPORT_STATUSES
+
+    def get_last_message(self, obj):
+        # The list view annotates the newest message so a page of conversations
+        # costs one query; the detail view falls back to a single lookup here.
+        if hasattr(obj, "last_message_at"):
+            if not obj.last_message_at:
+                return None
+            role = getattr(obj, "last_message_role", "") or ""
+            return {
+                "body": getattr(obj, "last_message_body", "") or "",
+                "created_at": obj.last_message_at,
+                "sender_role": role,
+                "sender_name": (
+                    "Student"
+                    if role == SenderRole.STUDENT
+                    else (getattr(obj, "last_message_sender", "") or "iCare")
+                ),
+                "is_internal": bool(getattr(obj, "last_message_internal", False)),
+            }
+
+        message = obj.messages.select_related("sender").order_by("-created_at").first()
+        if message is None:
+            return None
+        payload = StaffMessageSerializer(message).data
+        return {
+            "body": payload["body"],
+            "created_at": payload["created_at"],
+            "sender_role": payload["sender_role"],
+            "sender_name": payload["sender_name"],
+            "is_internal": payload["is_internal"],
+        }
+
+
 class MessageCreateSerializer(serializers.Serializer):
     body = serializers.CharField(max_length=5000, trim_whitespace=True)
     is_internal = serializers.BooleanField(default=False, required=False)
@@ -169,6 +270,15 @@ class ReportCreateSerializer(serializers.Serializer):
     )
     title = serializers.CharField(max_length=160, trim_whitespace=True)
     description = serializers.CharField(max_length=5000, trim_whitespace=True)
+    # Personnel involved in the concern. This is the report's exclusion list.
+    # The queryset deliberately does not filter on ``is_active``: an account may
+    # be disabled between the moment the student loaded the list and the moment
+    # they submit, and that must not silently drop a safeguarding exclusion.
+    involved_staff = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(role__in=STAFF_ROLES),
+        many=True,
+        required=False,
+    )
 
     def validate_title(self, value):
         if len(value.strip()) < 5:
@@ -184,9 +294,14 @@ class ReportCreateSerializer(serializers.Serializer):
 
 
 class InvolvedStaffSerializer(serializers.ModelSerializer):
+    role_label = serializers.CharField(source="get_role_display", read_only=True)
+
     class Meta:
         model = User
-        fields = ("id", "username", "full_name", "role", "department", "position")
+        fields = (
+            "id", "username", "full_name", "role", "role_label", "department",
+            "position", "is_active",
+        )
 
 
 class StaffReportListSerializer(serializers.ModelSerializer):
@@ -194,9 +309,15 @@ class StaffReportListSerializer(serializers.ModelSerializer):
     category = CategorySerializer(read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     priority_label = serializers.CharField(source="get_priority_display", read_only=True)
+    assignment_status_label = serializers.CharField(
+        source="get_assignment_status_display", read_only=True
+    )
     reporter = serializers.SerializerMethodField()
     assigned_to_name = serializers.SerializerMethodField()
     assigned_to_account = serializers.SerializerMethodField()
+    can_claim = serializers.SerializerMethodField()
+    can_release = serializers.SerializerMethodField()
+    transfer_pending = serializers.SerializerMethodField()
 
     class Meta:
         model = Report
@@ -206,21 +327,47 @@ class StaffReportListSerializer(serializers.ModelSerializer):
             "id", "report_number", "reference", "report_type", "category", "title",
             "status", "status_label", "priority", "priority_label", "reporter",
             "assigned_to", "assigned_to_name", "assigned_to_account",
-            "assigned_at", "acknowledged_at", "created_at", "last_activity_at",
+            "assigned_at", "acknowledged_at", "assignment_status",
+            "assignment_status_label", "can_claim", "can_release",
+            "transfer_pending", "created_at", "last_activity_at",
         )
+
+    def _user(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return user if getattr(user, "is_authenticated", False) else None
 
     def get_reference(self, obj):
         return f"#{obj.report_number}"
 
     def get_reporter(self, obj):
-        request = self.context.get("request")
-        return reporter_payload(obj, getattr(request, "user", None))
+        return reporter_payload(obj, self._user())
 
     def get_assigned_to_name(self, obj):
         return obj.assigned_to.display_name if obj.assigned_to else None
 
     def get_assigned_to_account(self, obj):
         return obj.assigned_to.username if obj.assigned_to else None
+
+    def get_can_claim(self, obj):
+        from reports.permissions import can_claim_report
+
+        user = self._user()
+        return bool(user and can_claim_report(user, obj))
+
+    def get_can_release(self, obj):
+        user = self._user()
+        return bool(
+            user
+            and obj.assigned_to_id == user.pk
+            and has_permission(user, "reports.release")
+        )
+
+    def get_transfer_pending(self, obj):
+        transfers = getattr(obj, "transfers", None)
+        if transfers is not None:
+            return any(t.status == TransferStatus.PENDING for t in transfers.all())
+        return obj.transfers.filter(status=TransferStatus.PENDING).exists()
 
 
 class StaffReportDetailSerializer(StaffReportListSerializer):
@@ -231,13 +378,46 @@ class StaffReportDetailSerializer(StaffReportListSerializer):
     can_acknowledge = serializers.SerializerMethodField()
     assignment_history = serializers.SerializerMethodField()
     priority_history = serializers.SerializerMethodField()
+    pending_transfer = serializers.SerializerMethodField()
+    permissions = serializers.SerializerMethodField()
 
     class Meta(StaffReportListSerializer.Meta):
         fields = StaffReportListSerializer.Meta.fields + (
             "description", "attachments", "status_history", "involved_staff",
             "can_manage", "can_acknowledge", "assignment_history",
             "priority_history", "updated_at", "resolved_at", "closed_at",
+            "pending_transfer", "permissions",
         )
+
+    def get_pending_transfer(self, obj):
+        transfers = getattr(obj, "transfers", None)
+        if transfers is not None:
+            candidates = transfers.all()
+        else:
+            candidates = obj.transfers.all()
+        pending = [t for t in candidates if t.status == TransferStatus.PENDING]
+        if not pending:
+            return None
+        return ReportTransferSerializer(
+            pending[0], context=self.context
+        ).data
+
+    def get_permissions(self, obj):
+        user = self._user()
+        if not user:
+            return {}
+        from reports.permissions import can_claim_report
+
+        return {
+            "can_claim": can_claim_report(user, obj),
+            "can_release": obj.assigned_to_id == user.pk
+            and has_permission(user, "reports.release"),
+            "can_request_transfer": obj.assigned_to_id == user.pk
+            and has_permission(user, "reports.request_transfer"),
+            "can_reassign": has_permission(user, "oversight.reassign"),
+            "can_escalate": has_permission(user, "investigation.escalate"),
+            "can_request_update": has_permission(user, "oversight.request_updates"),
+        }
 
     def get_can_manage(self, obj):
         request = self.context.get("request")
@@ -308,14 +488,20 @@ class ReportAssignmentSerializer(serializers.ModelSerializer):
     from_user_account = serializers.SerializerMethodField()
     to_user_name = serializers.SerializerMethodField()
     to_user_account = serializers.SerializerMethodField()
+    action_label = serializers.CharField(source="get_action_display", read_only=True)
+    is_current = serializers.SerializerMethodField()
 
     class Meta:
         model = ReportAssignment
         fields = (
             "id", "from_user", "from_user_name", "from_user_account",
             "to_user", "to_user_name", "to_user_account",
-            "assigned_by_name", "reason", "created_at",
+            "assigned_by_name", "action", "action_label", "reason",
+            "created_at", "ended_at", "end_reason", "is_current",
         )
+
+    def get_is_current(self, obj):
+        return obj.ended_at is None
 
     def get_from_user_name(self, obj):
         return obj.from_user.display_name if obj.from_user else None
@@ -370,13 +556,106 @@ class AssignSerializer(serializers.Serializer):
 
 
 class InvolvedStaffUpdateSerializer(serializers.Serializer):
+    # Inactive accounts are accepted on purpose: an existing exclusion must stay
+    # enforceable after an account is disabled, and re-saving the list must not
+    # quietly drop it. Student accounts are never valid exclusions.
     involved_staff = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(
-            role__in=STAFF_ROLES, is_active=True
-        ),
+        queryset=User.objects.filter(role__in=STAFF_ROLES),
         many=True,
         required=False,
     )
+
+
+class ReleaseSerializer(serializers.Serializer):
+    reason = serializers.CharField(max_length=255, allow_blank=False, trim_whitespace=True)
+
+
+class TransferCreateSerializer(serializers.Serializer):
+    to_user = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(role__in=STAFF_ROLES),
+        allow_null=False,
+    )
+    reason = serializers.CharField(max_length=255, allow_blank=False, trim_whitespace=True)
+
+
+class TransferDecisionSerializer(serializers.Serializer):
+    note = serializers.CharField(max_length=255, required=False, allow_blank=True)
+
+
+class ReportTransferSerializer(serializers.ModelSerializer):
+    from_user_name = serializers.SerializerMethodField()
+    to_user_name = serializers.SerializerMethodField()
+    requested_by_name = serializers.SerializerMethodField()
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    report_reference = serializers.SerializerMethodField()
+    report_title = serializers.SerializerMethodField()
+    report_status = serializers.SerializerMethodField()
+    can_accept = serializers.SerializerMethodField()
+    can_decline = serializers.SerializerMethodField()
+    can_cancel = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReportTransfer
+        fields = (
+            "id", "report", "report_reference", "report_title", "report_status",
+            "from_user", "from_user_name", "to_user", "to_user_name",
+            "requested_by", "requested_by_name", "reason", "status",
+            "status_label", "created_at", "decided_at", "decision_note",
+            "can_accept", "can_decline", "can_cancel",
+        )
+
+    def _user(self):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return user if getattr(user, "is_authenticated", False) else None
+
+    def get_from_user_name(self, obj):
+        return obj.from_user.display_name if obj.from_user else None
+
+    def get_to_user_name(self, obj):
+        return obj.to_user.display_name if obj.to_user else None
+
+    def get_requested_by_name(self, obj):
+        return obj.requested_by.display_name if obj.requested_by else None
+
+    def get_report_reference(self, obj):
+        return f"#{obj.report.report_number}"
+
+    def get_report_title(self, obj):
+        return obj.report.title
+
+    def get_report_status(self, obj):
+        return obj.report.status
+
+    def _pending(self, obj):
+        return obj.status == TransferStatus.PENDING
+
+    def get_can_accept(self, obj):
+        user = self._user()
+        return bool(
+            user
+            and self._pending(obj)
+            and obj.to_user_id == user.pk
+            and has_permission(user, "reports.accept_transfer")
+        )
+
+    def get_can_decline(self, obj):
+        user = self._user()
+        return bool(
+            user
+            and self._pending(obj)
+            and obj.to_user_id == user.pk
+            and has_permission(user, "reports.decline_transfer")
+        )
+
+    def get_can_cancel(self, obj):
+        user = self._user()
+        if not user or not self._pending(obj):
+            return False
+        return bool(
+            obj.requested_by_id == user.pk
+            or has_permission(user, "oversight.reassign")
+        )
 
 
 def kind_for_filename(name):

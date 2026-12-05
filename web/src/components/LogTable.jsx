@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../api/client';
 import DataTable from './DataTable';
+import Tooltip from './Tooltip';
 import { EmptyState, ErrorBanner } from './ui';
 
 const ACTIONS = [
@@ -37,11 +38,112 @@ function formatTime(value) {
     : date.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', second: '2-digit' });
 }
 
-function details(metadata) {
-  if (!metadata || Object.keys(metadata).length === 0) return '—';
-  return Object.entries(metadata)
-    .map(([key, value]) => `${key.replace(/_/g, ' ')}: ${Array.isArray(value) ? value.join(', ') : value}`)
-    .join(' · ');
+// Metadata is stored as the codes the API uses ("under_review", "personnel",
+// true). Show the same words the rest of iCare uses, so the trail reads
+// without a decoder.
+const KEY_LABELS = {
+  actor_redacted: 'reporter identity hidden',
+  access_expires_at: 'access expires',
+  student_id: 'student ID',
+  is_escalation: 'escalated',
+  is_active: 'active',
+  is_available: 'available',
+  safeguarding_approver: 'safeguarding approver',
+  from_user: 'from account',
+  to_user: 'to account',
+  pk: 'record ID',
+  disclosure: 'disclosure request',
+};
+
+const STATUS_LABELS = {
+  submitted: 'Submitted',
+  under_review: 'Under review',
+  in_progress: 'In progress',
+  awaiting_info: 'Awaiting additional information',
+  resolved: 'Resolved',
+  closed: 'Closed',
+};
+
+const ROLE_LABELS = {
+  student: 'Student',
+  personnel: 'Staff',
+  coordinator: 'Coordinator',
+  admin: 'Administrator',
+};
+
+const TYPE_LABELS = { anonymous: 'Anonymous', confidential: 'Confidential' };
+const PRIORITY_LABELS = { low: 'Low', normal: 'Normal', high: 'High', critical: 'Critical' };
+
+function labelsFor(key) {
+  if (key.includes('status')) return STATUS_LABELS;
+  if (key === 'role' || key.endsWith('_role')) return ROLE_LABELS;
+  if (key.includes('report_type')) return TYPE_LABELS;
+  if (key.includes('priority')) return PRIORITY_LABELS;
+  return null;
+}
+
+function keyLabel(key) {
+  return KEY_LABELS[key] || key.replace(/_/g, ' ');
+}
+
+function codeLabel(value) {
+  return value.replace(/_/g, ' ');
+}
+
+function valueLabel(key, value) {
+  if (typeof value === 'boolean') return value ? 'yes' : 'no';
+  if (value === null || value === '') return 'none';
+  // Timestamps are stored as ISO strings; show them the way the rest of the
+  // dashboard shows a date instead of the raw machine value.
+  if (typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value)) {
+    const date = new Date(value);
+    if (!Number.isNaN(date.getTime())) {
+      return date.toLocaleString('en-US', {
+        month: 'short',
+        day: 'numeric',
+        year: 'numeric',
+        hour: 'numeric',
+        minute: '2-digit',
+      });
+    }
+  }
+  const labels = labelsFor(key);
+  return labels?.[value] || String(value);
+}
+
+/**
+ * One readable line per metadata field. Nested snapshots ("before"/"after")
+ * used to render as "[object Object]"; they are flattened instead so a change
+ * such as a role edit can actually be read.
+ */
+function detailLines(metadata) {
+  if (!metadata || Object.keys(metadata).length === 0) return [];
+  const lines = [];
+  // `label` is what the line says; `key` stays the leaf field name so nested
+  // values (before/after role) are translated with the right vocabulary.
+  const add = (label, key, value) => {
+    if (Array.isArray(value)) {
+      const items = value.map((item) =>
+        typeof item === 'string' ? codeLabel(item) : String(item),
+      );
+      lines.push(`${label}: ${items.length ? items.join(', ') : 'none'}`);
+      return;
+    }
+    if (value && typeof value === 'object') {
+      const entries = Object.entries(value);
+      if (entries.length === 0) {
+        lines.push(`${label}: none`);
+        return;
+      }
+      entries.forEach(([childKey, childValue]) =>
+        add(`${label} ${keyLabel(childKey)}`, childKey, childValue),
+      );
+      return;
+    }
+    lines.push(`${label}: ${valueLabel(key, value)}`);
+  };
+  Object.entries(metadata).forEach(([key, value]) => add(keyLabel(key), key, value));
+  return lines;
 }
 
 // Coordinators see the operational report trail only; the server enforces the
@@ -50,6 +152,10 @@ const REPORT_ACTIONS = [
   ['', 'All report activity'],
   ['report.', 'Reports'],
 ];
+
+// The details column fits roughly this much before it clips at its normal
+// width; anything longer gets a tooltip so the remainder is still readable.
+const CLIPPED_AT = 30;
 
 export default function LogTable({
   endpoint,
@@ -111,7 +217,7 @@ export default function LogTable({
         <div className="search-box">
           <input
             className="input"
-            placeholder="Search action, person, target or IP…"
+            placeholder="Search action, person, target, IP or details…"
             value={searchInput}
             onChange={(event) => setSearchInput(event.target.value)}
           />
@@ -203,6 +309,8 @@ export default function LogTable({
             rows={logs}
             renderRow={(entry) => {
               const tone = CATEGORY_TONES[entry.category] || CATEGORY_TONES.system;
+              const lines = detailLines(entry.metadata);
+              const summary = lines.join(' · ');
               return (
                 <tr key={entry.id} style={{ cursor: 'default' }}>
                   <td className="muted nowrap">{formatTime(entry.created_at)}</td>
@@ -221,8 +329,14 @@ export default function LogTable({
                     {entry.target_type}
                     {entry.target_id ? ` #${entry.target_id}` : ''}
                   </td>
-                  <td className="muted log-details" title={details(entry.metadata)}>
-                    {details(entry.metadata)}
+                  <td className="muted log-details">
+                    {lines.length === 0 ? (
+                      '—'
+                    ) : summary.length > CLIPPED_AT ? (
+                      <Tooltip label={lines.join('\n')}>{summary}</Tooltip>
+                    ) : (
+                      summary
+                    )}
                   </td>
                   <td className="muted nowrap">{entry.ip_address || '—'}</td>
                 </tr>

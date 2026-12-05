@@ -3,7 +3,18 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import DataTable from '../components/DataTable';
-import { EmptyState, ErrorBanner, StatusPill, TypePill, formatDate } from '../components/ui';
+import {
+  EmptyState,
+  ErrorBanner,
+  StatCard,
+  StatusPill,
+  TypePill,
+  formatDate,
+} from '../components/ui';
+
+// Status keys that mean "still being worked on". The API accepts a comma
+// separated list, so one card can open the exact same set of reports it counts.
+const OPEN_STATUSES = 'submitted,under_review,in_progress,awaiting_info';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
@@ -23,50 +34,61 @@ export default function DashboardPage() {
 
   const maxStatus = Math.max(...stats.by_status.map((item) => item.count), 1);
   const maxCategory = Math.max(...stats.by_category.map((item) => item.count), 1);
+  const maxPriority = Math.max(...(stats.by_priority || []).map((item) => item.count), 1);
 
   return (
     <>
-      <div className="grid-stats">
-        <div className="stat accent">
-          <span>Total in scope</span>
-          <strong>{stats.total}</strong>
-        </div>
-        <div className="stat">
-          <span>Unassigned</span>
-          <strong>{stats.unassigned}</strong>
-        </div>
-        <div className="stat">
-          <span>Assigned to me</span>
-          <strong>{stats.assigned_to_me}</strong>
-        </div>
-        <div className="stat">
-          <span>Awaiting reply</span>
-          <strong>{stats.awaiting_reply}</strong>
-        </div>
-        <div className="stat">
-          <span>Open</span>
-          <strong>{stats.open}</strong>
-        </div>
-        <div className="stat">
-          <span>Resolved</span>
-          <strong>{stats.resolved}</strong>
-        </div>
+      <div className="stat-strip six">
+        <StatCard
+          label="Total in scope"
+          value={stats.total}
+          hint="Reports you may see"
+          to="/reports"
+        />
+        <StatCard
+          label="Unassigned"
+          value={stats.unassigned}
+          hint="Waiting for a handler"
+          to="/reports?assigned_to=unassigned"
+          // The brand fill appears only when there is work to pick up, so it
+          // always means "act here" rather than decorating a zero.
+          tone={stats.unassigned > 0 ? 'attention' : 'quiet'}
+        />
+        <StatCard
+          label="Assigned to me"
+          value={stats.assigned_to_me}
+          hint="Your caseload"
+          to="/reports?assigned_to=me"
+        />
+        <StatCard
+          label="Open"
+          value={stats.open}
+          hint="Not resolved or closed"
+          to={`/reports?status=${OPEN_STATUSES}`}
+        />
+        <StatCard label="Awaiting reply" value={stats.awaiting_reply} hint="Student replied last" />
+        <StatCard
+          label="Resolved"
+          value={stats.resolved}
+          hint="Resolved, not yet closed"
+          to="/reports?status=resolved"
+        />
       </div>
 
       <div className="cols">
         <section className="card">
           <h2>Reports by status</h2>
           {stats.by_status.map((item) => (
-            <div className="bar-row" key={item.status}>
+            <Link className="bar-row link" key={item.status} to={`/reports?status=${item.status}`}>
               <span className="muted">{item.label}</span>
               <div className="bar">
                 <span style={{ width: `${(item.count / maxStatus) * 100}%` }} />
               </div>
               <strong style={{ textAlign: 'right' }}>{item.count}</strong>
-            </div>
+            </Link>
           ))}
 
-          <h2 style={{ marginTop: 24 }}>Reports by type</h2>
+          <h2 style={{ marginTop: 20 }}>Reports by type</h2>
           <div className="row between">
             <span className="muted">Anonymous</span>
             <strong>{stats.by_type.anonymous}</strong>
@@ -83,7 +105,11 @@ export default function DashboardPage() {
             <EmptyState>No reports yet.</EmptyState>
           ) : (
             stats.by_category.map((item) => (
-              <div className="bar-row" key={item.name}>
+              <Link
+                className="bar-row link"
+                key={item.name}
+                to={`/reports?category=${encodeURIComponent(item.slug || item.name)}`}
+              >
                 <span className="muted" title={item.name}>
                   {item.name.length > 18 ? `${item.name.slice(0, 18)}…` : item.name}
                 </span>
@@ -91,9 +117,28 @@ export default function DashboardPage() {
                   <span style={{ width: `${(item.count / maxCategory) * 100}%` }} />
                 </div>
                 <strong style={{ textAlign: 'right' }}>{item.count}</strong>
-              </div>
+              </Link>
             ))
           )}
+
+          {stats.by_priority?.length ? (
+            <>
+              <h2 style={{ marginTop: 20 }}>Reports by priority</h2>
+              {stats.by_priority.map((item) => (
+                <Link
+                  className="bar-row link"
+                  key={item.priority}
+                  to={`/reports?priority=${item.priority}`}
+                >
+                  <span className="muted">{item.label}</span>
+                  <div className="bar">
+                    <span style={{ width: `${(item.count / maxPriority) * 100}%` }} />
+                  </div>
+                  <strong style={{ textAlign: 'right' }}>{item.count}</strong>
+                </Link>
+              ))}
+            </>
+          ) : null}
         </section>
       </div>
 

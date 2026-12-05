@@ -632,3 +632,179 @@ class StaffDetailPerformanceTests(APITestCase):
         self.assertLessEqual(
             len(queries), 14, [q["sql"][:80] for q in queries.captured_queries]
         )
+
+
+class ConversationWorkspaceTests(APITestCase):
+    """Conversations are scoped like reports and closed by the report lifecycle."""
+
+    def setUp(self):
+        self.category = Category.objects.get_or_create(
+            slug="safety-conv", defaults={"name": "Safety", "order": 8}
+        )[0]
+        self.student = make_user("student.conv", Role.STUDENT, "Ana Reyes")
+        self.personnel = make_user("personnel.conv", Role.PERSONNEL, "Personnel One")
+        self.other_personnel = make_user("personnel.other", Role.PERSONNEL, "Personnel Two")
+        self.coordinator = make_user("crd.conv", Role.COORDINATOR, "Coordinator One")
+        self.report = make_report(
+            self.student,
+            self.category,
+            report_type=ReportType.ANONYMOUS,
+            assigned_to=self.personnel,
+            title="Anonymous thread",
+        )
+        self.other_report = make_report(
+            self.student,
+            self.category,
+            assigned_to=self.other_personnel,
+            title="Someone else's thread",
+        )
+        self.add_message(self.report, "student", "I need help.")
+        self.add_message(self.other_report, "student", "A different case.")
+
+    def add_message(self, report, role, body):
+        return ReportMessage.objects.create(
+            report=report,
+            sender=self.student if role == "student" else self.personnel,
+            sender_role=role,
+            sender_name_snapshot="Ana Reyes" if role == "student" else "Personnel One",
+            body=body,
+        )
+
+    def test_personnel_see_only_the_conversations_in_their_scope(self):
+        self.client.force_authenticate(user=self.personnel)
+        response = self.client.get("/api/reports/staff/conversations/")
+        self.assertEqual(response.status_code, 200, response.data)
+        self.assertEqual([row["id"] for row in response.data["results"]], [self.report.pk])
+        row = response.data["results"][0]
+        self.assertEqual(row["reporter"]["label"], "Anonymous student")
+        self.assertEqual(row["last_message"]["sender_name"], "Student")
+        self.assertEqual(row["unread_count"], 1)
+        # The conversation list must not become a way to identify a reporter.
+        self.assertNotIn("Ana Reyes", str(response.data))
+        self.assertNotIn("student.conv", str(response.data))
+
+    def test_coordinator_sees_the_whole_caseload(self):
+        self.client.force_authenticate(user=self.coordinator)
+        response = self.client.get("/api/reports/staff/conversations/")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            {row["id"] for row in response.data["results"]},
+            {self.report.pk, self.other_report.pk},
+        )
+
+    def test_reading_a_thread_clears_its_unread_count(self):
+        self.client.force_authenticate(user=self.personnel)
+        thread = self.client.get(f"/api/reports/staff/{self.report.pk}/messages/")
+        self.assertEqual(thread.status_code, 200)
+        self.assertEqual(len(thread.data), 1)
+        listed = self.client.get("/api/reports/staff/conversations/")
+        self.assertEqual(listed.data["results"][0]["unread_count"], 0)
+
+    def test_resolved_report_closes_the_conversation_but_keeps_history(self):
+        self.report.status = ReportStatus.RESOLVED
+        self.report.save(update_fields=["status"])
+        self.client.force_authenticate(user=self.personnel)
+
+        active = self.client.get("/api/reports/staff/conversations/?state=active")
+        self.assertEqual(active.status_code, 200)
+        self.assertEqual(active.data["results"], [])
+
+        closed = self.client.get("/api/reports/staff/conversations/?state=closed")
+        self.assertEqual([row["id"] for row in closed.data["results"]], [self.report.pk])
+        row = closed.data["results"][0]
+        self.assertTrue(row["is_closed"])
+        self.assertFalse(row["can_reply"])
+        self.assertEqual(row["message_count"], 1)
+
+        # History survives closure, and a closed thread cannot take replies.
+        thread = self.client.get(f"/api/reports/staff/{self.report.pk}/messages/")
+        self.assertEqual(len(thread.data), 1)
+        blocked = self.client.post(
+            f"/api/reports/staff/{self.report.pk}/messages/",
+            {"body": "Should not be sent."},
+            format="json",
+        )
+        self.assertEqual(blocked.status_code, 400)
+        self.assertTrue(Report.objects.filter(pk=self.report.pk).exists())
+        self.assertTrue(ReportMessage.objects.filter(report=self.report).exists())
+
+    def test_conversation_detail_is_refused_outside_the_report_scope(self):
+        self.client.force_authenticate(user=self.other_personnel)
+        response = self.client.get(f"/api/reports/staff/conversations/{self.report.pk}/")
+        self.assertEqual(response.status_code, 403)
+
+    def test_report_without_messages_can_still_be_opened_directly(self):
+        silent = make_report(
+            self.student, self.category, assigned_to=self.personnel, title="No thread yet"
+        )
+        self.client.force_authenticate(user=self.personnel)
+        listed = self.client.get("/api/reports/staff/conversations/")
+        self.assertNotIn(silent.pk, [row["id"] for row in listed.data["results"]])
+
+        detail = self.client.get(f"/api/reports/staff/conversations/{silent.pk}/")
+        self.assertEqual(detail.status_code, 200)
+        self.assertEqual(detail.data["message_count"], 0)
+        self.assertIsNone(detail.data["last_message"])
+
+
+class EvidenceSanitisationTests(APITestCase):
+    """Evidence images must lose their metadata and must really be images."""
+
+    def setUp(self):
+        self.media_root = tempfile.mkdtemp(prefix="icare-test-evidence-")
+        self.override = override_settings(MEDIA_ROOT=self.media_root)
+        self.override.enable()
+        self.category = Category.objects.get_or_create(
+            slug="safety-evidence", defaults={"name": "Safety evidence", "order": 8}
+        )[0]
+        self.student = make_user("student.evidence", Role.STUDENT, "Ana Reyes")
+        self.client.force_authenticate(user=self.student)
+
+    def tearDown(self):
+        self.override.disable()
+        shutil.rmtree(self.media_root, ignore_errors=True)
+
+    def _jpeg_with_metadata(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        buffer = BytesIO()
+        image = Image.new("RGB", (24, 24), (90, 40, 140))
+        exif = image.getexif()
+        exif[0x010F] = "ReporterPhone"  # Make
+        image.save(buffer, format="JPEG", exif=exif)
+        return SimpleUploadedFile(
+            "incident.jpg", buffer.getvalue(), content_type="image/jpeg"
+        )
+
+    def _post_report(self, upload):
+        return self.client.post(
+            "/api/reports/",
+            {
+                "report_type": ReportType.ANONYMOUS,
+                "category": self.category.pk,
+                "title": "Photo evidence",
+                "description": "Attaching a photo taken in the corridor.",
+                "attachments": [upload],
+            },
+            format="multipart",
+        )
+
+    def test_uploaded_image_metadata_is_stripped(self):
+        response = self._post_report(self._jpeg_with_metadata())
+        self.assertEqual(response.status_code, 201, response.data)
+
+        attachment = ReportAttachment.objects.get(report_id=response.data["id"])
+        with attachment.file.open("rb") as handle:
+            stored = handle.read()
+        self.assertNotIn(b"ReporterPhone", stored)
+
+    def test_a_file_that_is_not_really_an_image_is_rejected(self):
+        fake = SimpleUploadedFile(
+            "photo.png", b"not-really-a-png", content_type="image/png"
+        )
+        response = self._post_report(fake)
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("attachments", response.data)
+        self.assertFalse(Report.objects.exists())

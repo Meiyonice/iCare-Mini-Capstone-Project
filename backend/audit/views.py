@@ -1,4 +1,5 @@
-from django.db.models import Q
+from django.db.models import Q, TextField
+from django.db.models.functions import Cast
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.permissions import BasePermission
 from rest_framework.response import Response
@@ -50,15 +51,31 @@ class AuditLogListView(APIView):
             queryset = queryset.filter(created_at__date__lte=request.query_params["date_to"])
         if request.query_params.get("search"):
             term = request.query_params["search"].strip()
+            # Details are stored as JSON, so compare them through their text
+            # form. The same cast keeps IP search working on SQLite and on
+            # PostgreSQL, where inet has no text lookups.
+            queryset = queryset.annotate(
+                search_details=Cast("metadata", output_field=TextField())
+            )
             conditions = (
                 Q(action__icontains=term)
                 | Q(actor_name__icontains=term)
                 | Q(actor__username__icontains=term)
+                | Q(target_type__icontains=term)
                 | Q(target_id__icontains=term)
+                | Q(search_details__icontains=term)
+                # The rendered details replace underscores with spaces, so a
+                # term typed the way it is shown still matches the stored key.
+                | Q(search_details__icontains=term.replace(" ", "_"))
             )
             if not coordinator_view:
-                # Searching by a person's name is an administrator capability.
+                # Searching by a person's name or a network address is an
+                # administrator capability; coordinators never receive IPs.
                 conditions |= Q(actor__full_name__icontains=term)
+                queryset = queryset.annotate(
+                    search_ip=Cast("ip_address", output_field=TextField())
+                )
+                conditions |= Q(search_ip__icontains=term)
             queryset = queryset.filter(conditions)
 
         paginator = PageNumberPagination()
