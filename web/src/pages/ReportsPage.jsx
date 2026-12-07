@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import DataTable from '../components/DataTable';
+import ExportDialog from '../components/ExportDialog';
 import Icon from '../components/Icon';
 import { EmptyState, ErrorBanner, PriorityPill, StatusPill, TypePill, formatDate } from '../components/ui';
 import { readFilters, writeFilters } from '../preferences';
@@ -23,16 +24,16 @@ const BLANK = {
   priority: '',
   category: '',
   report_type: '',
-  assigned_to: '',
+  staff_involved: '',
   department: '',
   date_from: '',
   date_to: '',
   search: '',
 };
 
-// The filters most reports are narrowed with stay on the first row; these six
-// are opened on request so the bar is not nine controls wide on every visit.
-const ADVANCED = ['priority', 'report_type', 'assigned_to', 'department', 'date_from', 'date_to'];
+// The filters most reports are narrowed with stay on the first row; these are
+// opened on request so the bar is not seven controls wide on every visit.
+const ADVANCED = ['priority', 'report_type', 'department', 'date_from', 'date_to'];
 
 function formatTime(value) {
   const date = new Date(value);
@@ -44,8 +45,7 @@ function formatTime(value) {
 export default function ReportsPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
-  const { isAdmin, isCoordinator } = useAuth();
-  const canTriage = isAdmin || isCoordinator;
+  const { isAdmin } = useAuth();
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
   // A dashboard card opens this page with one exact filter set (for example
@@ -68,6 +68,7 @@ export default function ReportsPage() {
   const [data, setData] = useState(null);
   const [showLoading, setShowLoading] = useState(true);
   const [error, setError] = useState('');
+  const [exporting, setExporting] = useState(false);
 
   useEffect(() => {
     (async () => {
@@ -76,17 +77,14 @@ export default function ReportsPage() {
     })();
   }, []);
 
+  // Only an administrator can look across offices; personnel already see one.
   useEffect(() => {
-    if (!canTriage) return;
+    if (!isAdmin) return;
     (async () => {
-      const result = await api('/api/manage/personnel/');
-      if (result.ok) {
-        setDepartments(
-          [...new Set(result.data.map((person) => person.department).filter(Boolean))].sort(),
-        );
-      }
+      const result = await api('/api/reports/departments/');
+      if (result.ok) setDepartments(result.data);
     })();
-  }, [canTriage]);
+  }, [isAdmin]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -180,7 +178,7 @@ export default function ReportsPage() {
           value={filters.category}
           onChange={(event) => update('category', event.target.value)}
         >
-          <option value="">All categories</option>
+          <option value="">All tags</option>
           {categories.map((category) => (
             <option key={category.id} value={category.slug}>
               {category.name}
@@ -203,7 +201,18 @@ export default function ReportsPage() {
             Clear {activeFilters} filter{activeFilters === 1 ? '' : 's'}
           </button>
         ) : null}
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={() => setExporting(true)}
+        >
+          <Icon name="download" size={14} /> Export
+        </button>
       </div>
+
+      {exporting ? (
+        <ExportDialog open defaultKind="reports" onClose={() => setExporting(false)} />
+      ) : null}
 
       {showAdvanced ? (
         <div className="filter-bar advanced" id="reports-advanced-filters">
@@ -230,27 +239,27 @@ export default function ReportsPage() {
             <option value="anonymous">Anonymous</option>
             <option value="confidential">Confidential</option>
           </select>
-          <select
-            className="select"
-            aria-label="Assignment"
-            value={filters.assigned_to}
-            onChange={(event) => update('assigned_to', event.target.value)}
-          >
-            <option value="">Any assignment</option>
-            <option value="me">Assigned to me</option>
-            <option value="unassigned">Unassigned queue</option>
-          </select>
-          {canTriage ? (
+          <label className="check-filter">
+            <input
+              type="checkbox"
+              checked={filters.staff_involved === 'true'}
+              onChange={(event) =>
+                update('staff_involved', event.target.checked ? 'true' : '')
+              }
+            />
+            <span>Staff involved only</span>
+          </label>
+          {isAdmin ? (
             <select
               className="select"
-              aria-label="Department"
+              aria-label="Responsible office"
               value={filters.department}
               onChange={(event) => update('department', event.target.value)}
             >
-              <option value="">All departments</option>
+              <option value="">All offices</option>
               {departments.map((department) => (
-                <option key={department} value={department}>
-                  {department}
+                <option key={department.code} value={department.code}>
+                  {department.name}
                 </option>
               ))}
             </select>
@@ -288,19 +297,19 @@ export default function ReportsPage() {
             columns={[
               { key: 'reference', label: 'Reference' },
               { key: 'title', label: 'Title' },
-              { key: 'category', label: 'Category' },
+              { key: 'tags', label: 'Tags' },
+              { key: 'department', label: 'Responsible office' },
               { key: 'type', label: 'Type' },
               { key: 'priority', label: 'Priority' },
               { key: 'reporter', label: 'Reporter' },
               { key: 'status', label: 'Status' },
-              { key: 'assigned', label: 'Assigned' },
               { key: 'received', label: 'Received' },
             ]}
             rows={data.results}
             groupByDate
             dateKey="created_at"
             maxHeight="64vh"
-            minWidth={1000}
+            minWidth={1040}
             renderRow={(report) => (
               <tr
                 key={report.id}
@@ -319,7 +328,10 @@ export default function ReportsPage() {
                 <td>
                   <span className="cell-title">{report.title}</span>
                 </td>
-                <td className="muted">{report.category?.name}</td>
+                <td className="muted">
+                  {(report.categories || []).map((category) => category.name).join(', ')}
+                </td>
+                <td className="muted">{report.department_name}</td>
                 <td>
                   <TypePill type={report.report_type} />
                 </td>
@@ -330,7 +342,6 @@ export default function ReportsPage() {
                 <td>
                   <StatusPill status={report.status} label={report.status_label} />
                 </td>
-                <td className="muted">{report.assigned_to_name || '—'}</td>
                 <td className="muted" title={formatDate(report.created_at)}>
                   {formatTime(report.created_at)}
                 </td>

@@ -2,16 +2,26 @@ import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import PasswordChecklist from '../../components/PasswordChecklist';
 import { BrandMark, ErrorBanner, Field, PrimaryButton, ScreenBackground, TopBar } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
-import { colors, fonts, spacing } from '../../theme/tokens';
+import { isStrongPassword, missingRules } from '../../lib/passwordPolicy';
+import { colors, fonts, radii, spacing } from '../../theme/tokens';
+
+// Short names for the checklist rule ids, used in the inline error message.
+const RULE_HINT = {
+  length: '12 characters or more',
+  upper: 'an uppercase letter',
+  lower: 'a lowercase letter',
+  digit: 'a number',
+  symbol: 'a symbol',
+};
 
 export default function CreateAccountScreen() {
   const router = useRouter();
   const { signUp } = useAuth();
   const { ticket, studentId, name } = useLocalSearchParams();
 
-  const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -24,14 +34,21 @@ export default function CreateAccountScreen() {
       setError('The two passwords do not match.');
       return;
     }
-    if (password.length < 8) {
-      setError('Use at least 8 characters for your password.');
+    // The backend validates with Django's configured validators; this is the
+    // same rule set shown in the checklist, so the form never sends a password
+    // the server is going to reject.
+    if (!isStrongPassword(password)) {
+      const missing = missingRules(password);
+      setError(
+        missing.length === 1
+          ? `Your password still needs: ${missing.map((id) => RULE_HINT[id]).join('')}.`
+          : 'Choose a password that meets every requirement listed under the field.',
+      );
       return;
     }
     setBusy(true);
     const result = await signUp({
       ticket,
-      username: username.trim(),
       password,
       password_confirm: confirm,
     });
@@ -57,41 +74,43 @@ export default function CreateAccountScreen() {
 
         <Text style={styles.title}>Create Your Account</Text>
         <Text style={styles.subtitle}>
-          You&apos;re all set! Now create your{'\n'}iCare account.
+          You&apos;re verified{name ? `, ${name}` : ''}. Set a password for your{'\n'}iCare account.
         </Text>
         {studentId ? (
-          <Text style={styles.badge}>
-            Verified: {name} · {studentId}
-          </Text>
+          <View style={styles.accountCard}>
+            <Text style={styles.accountCardLabel}>Your Account ID</Text>
+            <Text style={styles.accountCardValue}>{studentId}</Text>
+            <Text style={styles.accountCardHint}>
+              This is your Student ID. Use it with your password to sign in.
+            </Text>
+          </View>
         ) : null}
 
         <ErrorBanner message={error} />
 
         <View style={styles.form}>
           <Field
-            icon="person-outline"
-            placeholder="Choose an Account ID"
-            value={username}
-            onChangeText={setUsername}
-            testID="register-username"
-          />
-          <Field
             icon="lock-closed-outline"
-            placeholder="New Password"
+            label="New password"
+            placeholder="New password"
             value={password}
             onChangeText={setPassword}
             secure={!showPassword}
             onToggleSecure={() => setShowPassword((v) => !v)}
             testID="register-password"
+            compact
           />
+          <PasswordChecklist value={password} />
           <Field
             icon="lock-closed-outline"
-            placeholder="Confirm Password"
+            label="Confirm password"
+            placeholder="Confirm password"
             value={confirm}
             onChangeText={setConfirm}
             secure={!showPassword}
             onToggleSecure={() => setShowPassword((v) => !v)}
             testID="register-confirm"
+            compact
           />
         </View>
 
@@ -124,13 +143,34 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 22,
   },
-  badge: {
-    marginTop: spacing.sm,
-    marginBottom: spacing.md,
-    textAlign: 'center',
-    fontSize: 12,
+  accountCard: {
+    marginTop: spacing.md,
+    marginBottom: spacing.sm,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.sm,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    alignItems: 'center',
+  },
+  accountCardLabel: {
+    fontSize: 11,
     fontFamily: fonts.medium,
+    color: colors.textSecondary,
+    letterSpacing: 0.6,
+    textTransform: 'uppercase',
+  },
+  accountCardValue: {
+    marginTop: 2,
+    fontSize: 20,
+    fontFamily: fonts.bold,
     color: colors.brand700,
+  },
+  accountCardHint: {
+    marginTop: 4,
+    fontSize: 12,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+    textAlign: 'center',
   },
   form: { gap: spacing.md, marginTop: spacing.lg, marginBottom: spacing.xl },
   footer: { alignItems: 'center', marginTop: spacing.lg },

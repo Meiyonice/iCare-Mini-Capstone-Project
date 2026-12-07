@@ -1,41 +1,30 @@
 """Centralized report-access authorization.
 
 Every endpoint that can expose a report — list, detail, attachment, conversation,
-history, search, oversight, notification — resolves access through this module.
-That is deliberate: a new view that forgets to call it will be caught by the
-tests rather than by a leak.
+history, stats, notification link — resolves access through this module, so a
+new view that forgets to ask cannot quietly publish a report.
 
-Two independent systems meet here and they are not interchangeable:
+Two independent ideas meet here:
 
-* **Role permissions** (``accounts.permissions``) say what a *role* may generally
-  do.
-* **Report exclusions** (``Report.involved_staff``) say what a *specific person*
-  may never see, in *this one report*.
+* **Capability** (``accounts.permissions``) — what a *role* may do at all.
+* **Department scope** — which *reports* an account may do it to.
 
-Exclusions are evaluated first and always win, including for administrators and
-coordinators. There is no superuser bypass in the application access flow.
+An anonymous reporter's identity is not part of any of this: staff payloads never
+contain it, and there is no endpoint, role or approval path that reveals it.
 """
 
 from django.db.models import Q
 from rest_framework.exceptions import PermissionDenied
 from rest_framework.permissions import BasePermission
 
-from accounts.models import Role, STAFF_ROLES, User
+from accounts.models import Role, User
 from accounts.permissions import has_permission
 from reports.models import (
+    InvolvementStatus,
+    OPEN_STATUSES,
     Report,
-    ReportStatus,
-    ReportTransfer,
     ReportType,
-    TransferStatus,
 )
-
-OPEN_STATUSES = [
-    ReportStatus.SUBMITTED,
-    ReportStatus.UNDER_REVIEW,
-    ReportStatus.IN_PROGRESS,
-    ReportStatus.AWAITING_INFO,
-]
 
 
 class IsStudent(BasePermission):
@@ -44,18 +33,11 @@ class IsStudent(BasePermission):
 
 
 class IsStaffMember(BasePermission):
-    """Staff, coordinator or administrator."""
-
-    def has_permission(self, request, view):
-        return request.user.is_authenticated and request.user.role in STAFF_ROLES
-
-
-class IsCoordinatorOrAdmin(BasePermission):
-    """Triage and assignment authority."""
+    """Department personnel or an administrator."""
 
     def has_permission(self, request, view):
         return request.user.is_authenticated and request.user.role in {
-            Role.COORDINATOR,
+            Role.PERSONNEL,
             Role.ADMIN,
         }
 
@@ -66,95 +48,51 @@ class IsAdministrator(BasePermission):
 
 
 def require_permission(user, codename, message=None):
-    """Gate one action on a role permission, with a readable refusal."""
+    """Gate one action on a role capability, with a readable refusal."""
     if not has_permission(user, codename):
-        raise PermissionDenied(
-            message or "Your role does not include this action."
-        )
+        raise PermissionDenied(message or "Your role does not include this action.")
 
 
-def is_excluded(user, report):
-    """True when this person is named as part of the concern itself.
+def department_of(user):
+    """The stored department code for an account, or an empty string."""
+    return getattr(user, "department", "") or ""
 
-    This is the hard confidentiality rule. It applies to staff, coordinators and
-    administrators alike, and it is checked before any role permission.
-    """
-    if not getattr(user, "is_authenticated", False):
-        return False
-    if user.role not in STAFF_ROLES:
-        return False
-    # Use the prefetched list when the caller loaded one: a staff detail payload
-    # asks this question several times, and it must not be several queries.
+
+def _active_codes(report):
+    """Active department codes, reusing a prefetched list when there is one."""
     cache = getattr(report, "_prefetched_objects_cache", None) or {}
-    prefetched = cache.get("involved_staff")
+    prefetched = cache.get("involvements")
     if prefetched is not None:
-        return any(person.pk == user.pk for person in prefetched)
-    return report.involved_staff.filter(pk=user.pk).exists()
-
-
-# Kept for the existing call sites and tests: the old name reads as "this person
-# has a conflict of interest", which is the same rule.
-has_conflict = is_excluded
-
-
-def has_pending_transfer(report, user):
-    """True when this report is currently offered to this person.
-
-    An offer is a reason to open a report: a recipient has to read the case
-    before deciding whether to take it. It is *not* a reason to manage it —
-    ownership, status changes and messages still follow ``assigned_to``.
-    """
-    if not getattr(user, "is_authenticated", False):
-        return False
-    # The detail payload prefetches transfers; reuse that instead of a query.
-    cache = getattr(report, "_prefetched_objects_cache", None) or {}
-    prefetched = cache.get("transfers")
-    if prefetched is not None:
-        return any(
-            transfer.status == TransferStatus.PENDING
-            and transfer.to_user_id == user.pk
-            for transfer in prefetched
+        return {
+            row.department
+            for row in prefetched
+            if row.status == InvolvementStatus.ACTIVE
+        }
+    return set(
+        report.involvements.filter(status=InvolvementStatus.ACTIVE).values_list(
+            "department", flat=True
         )
-    return ReportTransfer.objects.filter(
-        report=report, to_user=user, status=TransferStatus.PENDING
-    ).exists()
+    )
 
 
-def excluded_report_ids(user):
-    """Ids of reports this person must never touch, as a subquery-friendly set."""
-    return Report.objects.filter(involved_staff=user).values_list("pk", flat=True)
+def is_owner_department(user, report):
+    """True when this account belongs to the office responsible for the case."""
+    return (
+        user.role in {Role.PERSONNEL, Role.ADMIN}
+        and bool(department_of(user))
+        and department_of(user) == report.owning_department
+    )
 
 
-def eligible_claimers(report, queryset=None):
-    """Active staff who could legitimately take this report.
-
-    Used to detect the case where every otherwise-eligible person is excluded.
-    """
-    from accounts.permissions import role_codenames
-
-    claim_roles = [role for role in STAFF_ROLES if "reports.claim" in role_codenames(role)]
-    base = queryset if queryset is not None else User.objects.all()
-    return base.filter(
-        role__in=claim_roles,
-        is_active=True,
-        deleted_at__isnull=True,
-    ).exclude(reports_involved_in=report)
-
-
-def needs_independent_assignment(report):
-    """Unassigned, open, and nobody eligible is left to claim it."""
-    if report.assigned_to_id or report.status not in OPEN_STATUSES:
-        return False
-    return not eligible_claimers(report).exists()
+def department_involved(user, report):
+    """True when the account's office is actively involved (owner or accepted)."""
+    code = department_of(user)
+    return bool(code) and code in _active_codes(report)
 
 
 def scoped_reports(user, queryset=None):
-    """Reports this staff member may see at all.
-
-    Exclusions are applied first and unconditionally, then the role's own scope.
-    """
+    """Reports this account may see at all."""
     queryset = queryset if queryset is not None else Report.objects.all()
-    queryset = queryset.exclude(involved_staff=user)
 
     if user.role == Role.STUDENT:
         return queryset.filter(submitted_by=user)
@@ -162,107 +100,88 @@ def scoped_reports(user, queryset=None):
     if not has_permission(user, "reports.view_details"):
         return queryset.none()
 
-    if user.role == Role.ADMIN:
+    if user.role == Role.ADMIN and has_permission(user, "reports.view_all"):
         return queryset
 
-    if user.role == Role.COORDINATOR:
-        # Oversight needs the whole caseload; without it a coordinator is scoped
-        # like any other member of staff rather than silently seeing everything.
-        if has_permission(user, "oversight.monitor_assignments"):
-            return queryset
-        condition = Q()
-        if has_permission(user, "reports.view_assigned"):
-            condition |= Q(assigned_to=user)
-        if has_permission(user, "reports.view_unassigned"):
-            condition |= Q(assigned_to__isnull=True)
-        if has_permission(user, "reports.view_assigned"):
-            # A report offered to this person belongs in their lists too, so the
-            # detail page and the list agree about what they can open.
-            condition |= Q(
-                transfers__to_user=user,
-                transfers__status=TransferStatus.PENDING,
-            )
-        return queryset.filter(condition) if condition else queryset.none()
-
-    # Personnel.
-    condition = Q()
-    if has_permission(user, "reports.view_assigned"):
-        condition |= Q(assigned_to=user)
-        condition |= Q(
-            transfers__to_user=user,
-            transfers__status=TransferStatus.PENDING,
-        )
-    if has_permission(user, "reports.view_unassigned"):
-        condition |= Q(assigned_to__isnull=True)
-    return queryset.filter(condition) if condition else queryset.none()
+    code = department_of(user)
+    if not code:
+        # A personnel account without an office has no caseload. It is a
+        # configuration mistake, not a reason to show everything.
+        return queryset.none()
+    return queryset.filter(
+        involvements__department=code,
+        involvements__status=InvolvementStatus.ACTIVE,
+    ).distinct()
 
 
 def can_view_report(user, report):
-    """Can this person open *this* report?
-
-    Student: own reports only.
-    Staff: reports assigned to them, plus the pool if their role may see it.
-    Coordinator: the whole caseload when oversight is enabled.
-    Administrator: everything.
-    Anyone named in the report is excluded from all of the above.
-    """
-    if is_excluded(user, report):
+    """Can this account open *this* report?"""
+    if not getattr(user, "is_authenticated", False):
         return False
 
     if user.role == Role.STUDENT:
         return report.submitted_by_id == user.pk
 
+    if user.role == Role.ADMIN:
+        return has_permission(user, "reports.view_all")
+
     if not has_permission(user, "reports.view_details"):
         return False
+    return department_involved(user, report)
 
+
+def can_update_status(user, report):
+    """Status changes belong to the office responsible for the case."""
+    if not can_view_report(user, report):
+        return False
+    if not has_permission(user, "reports.update_status"):
+        return False
+    return user.role == Role.ADMIN or is_owner_department(user, report)
+
+
+def can_reply(user, report):
+    """The reporter's thread is shared with every office actively on the case."""
+    if not can_view_report(user, report):
+        return False
+    return has_permission(user, "reports.reply")
+
+
+def can_add_internal_note(user, report):
+    if not can_view_report(user, report):
+        return False
+    return has_permission(user, "reports.add_notes")
+
+
+def can_request_coordination(user, report):
+    """Only the lead office (or an administrator) invites another office."""
+    if not can_view_report(user, report):
+        return False
+    if not has_permission(user, "reports.request_coordination"):
+        return False
+    if report.status not in OPEN_STATUSES:
+        return False
+    return user.role == Role.ADMIN or is_owner_department(user, report)
+
+
+def can_decide_coordination(user, involvement):
+    """Only the invited office answers its own invitation."""
+    if involvement.status != InvolvementStatus.PENDING:
+        return False
+    if not has_permission(user, "reports.decide_coordination"):
+        return False
     if user.role == Role.ADMIN:
         return True
-
-    if user.role == Role.COORDINATOR and has_permission(
-        user, "oversight.monitor_assignments"
-    ):
-        return True
-
-    if report.assigned_to_id == user.pk:
-        return has_permission(user, "reports.view_assigned")
-    if has_pending_transfer(report, user):
-        # The report is offered to this person right now. They must be able to
-        # read it to decide; every write still requires ownership.
-        return has_permission(user, "reports.view_assigned")
-    if report.assigned_to_id is None:
-        return has_permission(user, "reports.view_unassigned")
-    return False
-
-
-def can_claim_report(user, report):
-    if is_excluded(user, report):
-        return False
-    if not has_permission(user, "reports.claim"):
-        return False
-    return report.assigned_to_id is None and report.status in OPEN_STATUSES
-
-
-def can_manage_report(user, report):
-    """Changing status / posting a student-visible reply requires assignment."""
-    if is_excluded(user, report):
-        return False
-    if not has_permission(user, "investigation.update_status"):
-        return False
-    if user.role == Role.ADMIN:
-        return True
-    if user.role in {Role.PERSONNEL, Role.COORDINATOR}:
-        return report.assigned_to_id == user.pk
-    return False
+    return department_of(user) == involvement.department
 
 
 def reporter_payload(report, viewer=None):
-    """
-    The only place a staff payload learns anything about who reported.
+    """The only place a staff payload learns anything about who reported.
 
-    Anonymous reports return a label and nothing else. A confidential report
-    reveals the student's name and student ID only to an administrator or to
-    the staff member it is assigned to — the unassigned pool sees enough to
-    triage the concern without learning who wrote it.
+    An anonymous report never reveals an identity — not to the assigned office,
+    not to an administrator, not through any endpoint. A confidential report
+    reveals the student to the office responsible for the case (and to an
+    administrator); a coordinating office sees that a student reported without
+    learning who.
     """
     if report.report_type == ReportType.ANONYMOUS:
         return {"label": "Anonymous student", "name": None, "student_id": None}
@@ -270,17 +189,14 @@ def reporter_payload(report, viewer=None):
     user = report.submitted_by
     can_identify = False
     if viewer is not None and getattr(viewer, "is_authenticated", False):
-        can_identify = viewer.role == Role.ADMIN or (
-            viewer.role in {Role.PERSONNEL, Role.COORDINATOR}
-            and report.assigned_to_id == viewer.pk
-        )
+        can_identify = viewer.role == Role.ADMIN or is_owner_department(viewer, report)
 
     if not can_identify:
         return {
             "label": "Confidential student",
             "name": None,
             "student_id": None,
-            "note": "Identity is revealed to the assigned case handler.",
+            "note": "Identity is shared with the office responsible for this case.",
         }
 
     return {
@@ -288,3 +204,42 @@ def reporter_payload(report, viewer=None):
         "name": user.display_name,
         "student_id": user.student_record.student_id if user.student_record else None,
     }
+
+
+def personnel_of(department_code, queryset=None):
+    """Active personnel of one office."""
+    base = queryset if queryset is not None else User.objects.all()
+    return base.filter(
+        role__in=[Role.PERSONNEL, Role.ADMIN],
+        department=department_code,
+        is_active=True,
+        deleted_at__isnull=True,
+    )
+
+
+def pending_coordination_for(user, queryset=None):
+    """Invitations addressed to this account's office that are still open."""
+    code = department_of(user)
+    if not code:
+        return Report.objects.none()
+    base = queryset if queryset is not None else Report.objects.all()
+    return base.filter(
+        involvements__department=code,
+        involvements__status=InvolvementStatus.PENDING,
+    ).distinct()
+
+
+def header_search(queryset, term):
+    """Search used by both report lists."""
+    term = (term or "").strip()
+    if not term:
+        return queryset
+    condition = (
+        Q(title__icontains=term)
+        | Q(description__icontains=term)
+        | Q(categories__name__icontains=term)
+    )
+    digits = term.lstrip("#")
+    if digits.isdigit():
+        condition |= Q(report_number=int(digits))
+    return queryset.filter(condition).distinct()

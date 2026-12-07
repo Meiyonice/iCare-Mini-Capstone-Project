@@ -1,5 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Redirect, Tabs, useRouter } from 'expo-router';
+import { Fragment } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -9,9 +10,34 @@ import { colors, fonts, radii } from '../../theme/tokens';
 const ICONS = {
   home: 'home',
   'my-reports': 'document-text',
-  messages: 'chatbubble-ellipses',
+  messages: 'notifications',
   profile: 'person',
 };
+
+/**
+ * The raised submit action in the middle of the bar.
+ *
+ * It is not a tab — it opens the report form, which lives outside the tab
+ * navigator — but it sits between the tabs so a concern can be started from any
+ * screen with one tap.
+ */
+function SubmitTab() {
+  const router = useRouter();
+
+  return (
+    <Pressable
+      onPress={() => router.push('/submit')}
+      style={styles.tab}
+      accessibilityRole="button"
+      accessibilityLabel="Submit a concern"
+    >
+      <View style={styles.submitButton}>
+        <Ionicons name="add" size={26} color={colors.white} />
+      </View>
+      <Text style={styles.submitLabel}>Submit</Text>
+    </Pressable>
+  );
+}
 
 function TabBar({ state, descriptors, navigation }) {
   const insets = useSafeAreaInsets();
@@ -50,28 +76,31 @@ function TabBar({ state, descriptors, navigation }) {
           const icon = ICONS[route.name] || 'ellipse';
 
           return (
-            <Pressable
-              key={route.key}
-              onPress={() => goTo(route)}
-              style={styles.tab}
-              accessibilityRole="button"
-              accessibilityState={{ selected: focused }}
-              accessibilityLabel={label}
-            >
-              <View style={[styles.iconWrap, focused && styles.iconWrapActive]}>
-                <Ionicons
-                  name={focused ? icon : `${icon}-outline`}
-                  size={21}
-                  color={focused ? colors.brand700 : colors.textMuted}
-                />
-                {route.name === 'messages' && unread > 0 ? (
-                  <View style={styles.badge}>
-                    <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
-                  </View>
-                ) : null}
-              </View>
-              <Text style={[styles.label, focused && styles.labelActive]}>{label}</Text>
-            </Pressable>
+            // The submit action is placed in the middle slot of the bar.
+            <Fragment key={route.key}>
+              {index === 2 ? <SubmitTab /> : null}
+              <Pressable
+                onPress={() => goTo(route)}
+                style={styles.tab}
+                accessibilityRole="button"
+                accessibilityState={{ selected: focused }}
+                accessibilityLabel={label}
+              >
+                <View style={[styles.iconWrap, focused && styles.iconWrapActive]}>
+                  <Ionicons
+                    name={focused ? icon : `${icon}-outline`}
+                    size={21}
+                    color={focused ? colors.brand700 : colors.textMuted}
+                  />
+                  {route.name === 'messages' && unread > 0 ? (
+                    <View style={styles.badge}>
+                      <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
+                    </View>
+                  ) : null}
+                </View>
+                <Text style={[styles.label, focused && styles.labelActive]}>{label}</Text>
+              </Pressable>
+            </Fragment>
           );
         })}
       </View>
@@ -98,7 +127,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="my-reports" options={{ title: 'My Reports' }} />
-      <Tabs.Screen name="messages" options={{ title: 'Messages' }} />
+      <Tabs.Screen name="messages" options={{ title: 'Notifications' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
     </Tabs>
   );
@@ -123,6 +152,28 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconWrapActive: { backgroundColor: colors.lav300 },
+  // Lifted above the bar so it reads as the primary action rather than a fifth
+  // tab; the label below lines up with the tab labels beside it.
+  submitButton: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    marginTop: -24,
+    backgroundColor: colors.brand700,
+    alignItems: 'center',
+    justifyContent: 'center',
+    shadowColor: colors.brand900,
+    shadowOpacity: 0.3,
+    shadowRadius: 10,
+    shadowOffset: { width: 0, height: 4 },
+    elevation: 6,
+  },
+  submitLabel: {
+    fontSize: 11,
+    fontFamily: fonts.regular,
+    color: colors.textMuted,
+    marginTop: 10,
+  },
   label: { fontSize: 11, fontFamily: fonts.regular, color: colors.textMuted },
   labelActive: { color: colors.brand700, fontFamily: fonts.semi },
   badge: {

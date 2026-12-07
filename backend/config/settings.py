@@ -54,7 +54,6 @@ INSTALLED_APPS = [
     "sis",
     "accounts",
     "reports",
-    "disclosure",
     "audit",
     "announcements",
 ]
@@ -123,13 +122,24 @@ AUTH_USER_MODEL = "accounts.User"
 # SIS later; it only needs authenticate() and get_enrollment().
 SIS_PROVIDER = "sis.providers.SimulatedSISProvider"
 
+# Django's own validators plus one character-class rule. The numbers live in
+# accounts/password_policy.py so the API can publish the exact same policy to
+# the web and mobile forms (see POLICY_VERSION there).
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
     {"NAME": "django.contrib.auth.password_validation.MinimumLengthValidator",
-     "OPTIONS": {"min_length": 8}},
+     "OPTIONS": {"min_length": 12}},
     {"NAME": "django.contrib.auth.password_validation.CommonPasswordValidator"},
     {"NAME": "django.contrib.auth.password_validation.NumericPasswordValidator"},
+    {"NAME": "accounts.password_policy.ComplexityValidator",
+     "OPTIONS": {"min_length": 12}},
 ]
+
+# The demo sign-in cards (web and mobile) are served by the API, so they are
+# switched off by the same flag that decides whether they may appear at all.
+# Development has them on; a deployment with DEBUG off has them off unless it
+# deliberately turns them back on for a demo.
+DEMO_ACCOUNTS = env_bool("ICARE_DEMO_ACCOUNTS", DEBUG)
 
 # --- Django REST Framework --------------------------------------------------
 REST_FRAMEWORK = {
@@ -152,13 +162,12 @@ REST_FRAMEWORK = {
         "rest_framework.throttling.AnonRateThrottle",
         "rest_framework.throttling.UserRateThrottle",
     ),
-    # "auth" covers the public verify / register / login endpoints.
-    # "track" covers reference + secret report lookups.
+    # "auth" covers the public verify / register / login endpoints and the
+    # SIS-verified student password reset.
     "DEFAULT_THROTTLE_RATES": {
         "anon": "60/min",
         "user": "600/min",
         "auth": "10/min",
-        "track": "10/min",
     },
     "DATETIME_FORMAT": "iso-8601",
 }

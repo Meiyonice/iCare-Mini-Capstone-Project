@@ -11,10 +11,8 @@ const FIELDS = [
 ];
 
 const TARGETS = [
-  ['acknowledge_within_hours', 'Acknowledge within (hours)', 'New assignment acknowledgement target'],
+  ['acknowledge_within_hours', 'First response within (hours)', 'A submitted report older than this counts as overdue'],
   ['followup_within_hours', 'Follow up within (hours)', 'No-activity follow-up target'],
-  ['disclosure_access_hours', 'Disclosure access window (hours)', 'How long an approved identity reveal stays open'],
-  ['recommendation_count', 'Recommendations per report', 'Assignees suggested to the coordinator'],
 ];
 
 export default function SettingsPage() {
@@ -107,7 +105,7 @@ export default function SettingsPage() {
         <section className="card">
           <h2>Case handling targets</h2>
           <p className="muted" style={{ fontSize: 12, marginBottom: 16 }}>
-            Used by the coordinator triage dashboard. Targets never change a report&apos;s
+            Used by the dashboard counters. Targets never change a report&apos;s
             priority automatically.
           </p>
           <div className="form-grid">

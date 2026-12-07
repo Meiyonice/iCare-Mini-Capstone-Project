@@ -5,13 +5,13 @@ import { useEffect, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
-  Modal,
-  Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   View,
+  Pressable,
 } from 'react-native';
 
 import { ErrorBanner, PrimaryButton, ScreenBackground, TopBar } from '../components/ui';
@@ -24,36 +24,37 @@ const TYPES = [
     icon: 'lock-closed-outline',
     title: 'Confidential',
     description:
-      'Your identity is visible only to authorized staff, including safeguarding staff.',
+      'Your name is shared with the office that handles your report, so they can reach you.',
   },
   {
     key: 'anonymous',
     icon: 'happy-outline',
     title: 'Anonymous',
     description:
-      'Your identity stays hidden from staff, except in a logged safeguarding review approved by two staff members.',
+      'Nobody can see your name, your Account ID or your Student ID — not the office, not an administrator.',
   },
 ];
 
+/**
+ * Submit a concern.
+ *
+ * Two steps: what the report is (type, tags, whether staff are involved) and
+ * then the details. The tags are the routing: the backend takes the offices
+ * those tags belong to and sends the report there. Nothing here decides which
+ * office sees it, and the student never picks a person.
+ */
 export default function SubmitConcernScreen() {
   const router = useRouter();
   const [step, setStep] = useState(1);
   const [reportType, setReportType] = useState('confidential');
   const [categories, setCategories] = useState([]);
-  const [category, setCategory] = useState(null);
-  const [pickerOpen, setPickerOpen] = useState(false);
+  const [selected, setSelected] = useState([]);
+  const [staffInvolved, setStaffInvolved] = useState(false);
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
   const [attachments, setAttachments] = useState([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  // Personnel the student names as involved in the concern. These accounts are
-  // excluded from the report by the backend, even if they are administrators.
-  const [personnel, setPersonnel] = useState([]);
-  const [personnelOpen, setPersonnelOpen] = useState(false);
-  const [personnelSearch, setPersonnelSearch] = useState('');
-  const [personnelLoading, setPersonnelLoading] = useState(false);
-  const [selectedPeople, setSelectedPeople] = useState([]);
 
   useEffect(() => {
     (async () => {
@@ -62,28 +63,12 @@ export default function SubmitConcernScreen() {
     })();
   }, []);
 
-  // Loaded once when the picker is first opened. The server only ever returns
-  // active personnel, so a disabled account cannot be picked.
-  const loadPersonnel = async (term = '') => {
-    setPersonnelLoading(true);
-    const query = term.trim() ? `?search=${encodeURIComponent(term.trim())}` : '';
-    const result = await api(`/api/reports/personnel/${query}`);
-    setPersonnelLoading(false);
-    if (result.ok) setPersonnel(result.data);
-  };
-
-  const openPersonnel = () => {
-    setPersonnelOpen(true);
-    loadPersonnel('');
-  };
-
-  const togglePerson = (person) => {
-    setSelectedPeople((current) =>
-      current.some((entry) => entry.id === person.id)
-        ? current.filter((entry) => entry.id !== person.id)
-        : [...current, person],
+  const toggleTag = (tag) =>
+    setSelected((current) =>
+      current.some((entry) => entry.id === tag.id)
+        ? current.filter((entry) => entry.id !== tag.id)
+        : [...current, tag],
     );
-  };
 
   const pick = async (kind) => {
     if (kind === 'audio') {
@@ -118,8 +103,8 @@ export default function SubmitConcernScreen() {
 
   const goNext = () => {
     setError('');
-    if (!category) {
-      setError('Choose a category for your report.');
+    if (selected.length === 0) {
+      setError('Choose at least one topic for your report.');
       return;
     }
     setStep(2);
@@ -139,12 +124,10 @@ export default function SubmitConcernScreen() {
     setBusy(true);
     const form = new FormData();
     form.append('report_type', reportType);
-    form.append('category', String(category.id));
+    selected.forEach((tag) => form.append('categories', String(tag.id)));
+    form.append('staff_involved', staffInvolved ? 'true' : 'false');
     form.append('title', title.trim());
     form.append('description', description.trim());
-    selectedPeople.forEach((person) => {
-      form.append('involved_staff', String(person.id));
-    });
     attachments.forEach((asset) => {
       form.append('attachments', { uri: asset.uri, name: asset.name, type: asset.type });
     });
@@ -153,13 +136,10 @@ export default function SubmitConcernScreen() {
     setBusy(false);
 
     if (result.ok) {
-      const secret = result.data.secret_code;
       Alert.alert(
         'Report submitted',
         `Your report ${result.data.reference} was submitted.\n\n` +
-          (secret
-            ? `Reference: ${result.data.reference}\nSecret code: ${secret}\n\nKeep this secret code. It is shown only once and, together with the reference, lets you check this report without signing in.`
-            : 'You can follow its progress in My Reports.'),
+          'You can follow its progress, and reply, in My Reports.',
       );
       router.replace('/(tabs)/my-reports');
       return;
@@ -181,9 +161,7 @@ export default function SubmitConcernScreen() {
       >
         {step === 1 ? (
           <>
-            <Text style={styles.helper}>
-              Choose how you want to submit this report:
-            </Text>
+            <Text style={styles.helper}>Choose how you want to submit this report:</Text>
 
             <ErrorBanner message={error} />
 
@@ -193,6 +171,8 @@ export default function SubmitConcernScreen() {
                 <Pressable
                   key={type.key}
                   onPress={() => setReportType(type.key)}
+                  accessibilityRole="radio"
+                  accessibilityState={{ selected: active }}
                   style={[styles.typeCard, active ? styles.typeCardActive : styles.typeCardIdle]}
                 >
                   <View style={styles.typeIcon}>
@@ -211,13 +191,57 @@ export default function SubmitConcernScreen() {
               );
             })}
 
-            <Text style={styles.sectionLabel}>Category</Text>
-            <Pressable style={styles.select} onPress={() => setPickerOpen(true)}>
-              <Text style={[styles.selectText, !category && styles.selectPlaceholder]}>
-                {category ? category.name : 'Select a category'}
-              </Text>
-              <Ionicons name="chevron-down" size={18} color={colors.brand700} />
-            </Pressable>
+            <Text style={styles.sectionLabel}>What is this about?</Text>
+            <Text style={styles.sectionHelper}>
+              Pick everything that applies. Your report goes to every office that handles
+              those topics.
+            </Text>
+
+            {categories.length === 0 ? (
+              <ActivityIndicator color={colors.brand700} style={{ marginVertical: 16 }} />
+            ) : (
+              <View style={styles.tagWrap}>
+                {categories.map((tag) => {
+                  const active = selected.some((entry) => entry.id === tag.id);
+                  return (
+                    <Pressable
+                      key={tag.id}
+                      onPress={() => toggleTag(tag)}
+                      accessibilityRole="checkbox"
+                      accessibilityState={{ checked: active }}
+                      style={[styles.tag, active ? styles.tagActive : styles.tagIdle]}
+                    >
+                      <Ionicons
+                        name={active ? 'checkmark-circle' : 'ellipse-outline'}
+                        size={16}
+                        color={active ? colors.white : colors.brand700}
+                      />
+                      <Text style={[styles.tagText, active && styles.tagTextActive]}>
+                        {tag.name}
+                      </Text>
+                    </Pressable>
+                  );
+                })}
+              </View>
+            )}
+
+            <View style={styles.staffCard}>
+              <View style={{ flex: 1 }}>
+                <Text style={styles.staffTitle}>Is there staff involved?</Text>
+                <Text style={styles.staffNote}>
+                  Turn this on if a teacher or any school personnel is part of the concern.
+                  The Dean&apos;s Office then handles your report. You do not have to name
+                  anyone.
+                </Text>
+              </View>
+              <Switch
+                value={staffInvolved}
+                onValueChange={setStaffInvolved}
+                trackColor={{ false: colors.lav400, true: colors.brand600 }}
+                thumbColor={colors.white}
+                accessibilityLabel="Is there staff involved?"
+              />
+            </View>
 
             <View style={styles.spacer} />
             <PrimaryButton label="Next" onPress={goNext} />
@@ -228,19 +252,36 @@ export default function SubmitConcernScreen() {
 
             <ErrorBanner message={error} />
 
+            <View style={styles.summaryRow}>
+              {selected.map((tag) => (
+                <View key={tag.id} style={styles.summaryTag}>
+                  <Text style={styles.summaryTagText}>{tag.name}</Text>
+                </View>
+              ))}
+              {staffInvolved ? (
+                <View style={[styles.summaryTag, styles.summaryTagStaff]}>
+                  <Text style={styles.summaryTagText}>Staff involved</Text>
+                </View>
+              ) : null}
+            </View>
+
+            <Text style={styles.fieldLabel}>Report title</Text>
             <TextInput
               style={styles.titleInput}
-              placeholder="Report title"
+              placeholder="e.g. Bullying in my section"
+              accessibilityLabel="Report title"
               placeholderTextColor={colors.textMuted}
               value={title}
               onChangeText={setTitle}
               maxLength={160}
             />
 
+            <Text style={styles.fieldLabel}>Description</Text>
             <View style={styles.textareaWrap}>
               <TextInput
                 style={styles.textarea}
                 placeholder="Be as detailed as you can."
+                accessibilityLabel="Description"
                 placeholderTextColor={colors.textMuted}
                 value={description}
                 onChangeText={setDescription}
@@ -281,6 +322,7 @@ export default function SubmitConcernScreen() {
                       onPress={() =>
                         setAttachments((current) => current.filter((_, i) => i !== index))
                       }
+                      accessibilityLabel={`Remove ${asset.name}`}
                     >
                       <Ionicons name="close-circle-outline" size={18} color={colors.danger} />
                     </Pressable>
@@ -289,141 +331,22 @@ export default function SubmitConcernScreen() {
               </View>
             ) : null}
 
-            <Text style={styles.sectionLabel}>People Involved in This Concern</Text>
-            <View style={styles.noticeCard}>
-              <Ionicons name="lock-closed-outline" size={16} color={colors.brand700} />
-              <Text style={styles.noticeText}>
-                Personnel selected in this section will not be notified about this report
-                and will not be allowed to view or access it. This restriction applies even
-                if they have administrative or supervisory permissions.
-              </Text>
-            </View>
-            <Text style={styles.noticeHelper}>
-              Optional. Add anyone connected to this concern — a staff member, coordinator
-              or administrator.
-            </Text>
-
-            {selectedPeople.length > 0 ? (
-              <View style={styles.attachedList}>
-                {selectedPeople.map((person) => (
-                  <View key={person.id} style={styles.attachedRow}>
-                    <Ionicons name="person-outline" size={16} color={colors.brand700} />
-                    <View style={{ flex: 1 }}>
-                      <Text style={styles.attachedName} numberOfLines={1}>
-                        {person.full_name}
-                      </Text>
-                      <Text style={styles.selectedMeta} numberOfLines={1}>
-                        {[person.role_label, person.department].filter(Boolean).join(' · ')}
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={() =>
-                        setSelectedPeople((current) =>
-                          current.filter((entry) => entry.id !== person.id),
-                        )
-                      }
-                      accessibilityLabel={`Remove ${person.full_name}`}
-                    >
-                      <Ionicons name="close-circle-outline" size={18} color={colors.danger} />
-                    </Pressable>
-                  </View>
-                ))}
+            {reportType === 'anonymous' ? (
+              <View style={styles.noticeCard}>
+                <Ionicons name="shield-checkmark-outline" size={16} color={colors.brand700} />
+                <Text style={styles.noticeText}>
+                  This report is anonymous. Photos you attach have their hidden metadata
+                  removed before they are stored, and staff have no way to trace the report
+                  back to you.
+                </Text>
               </View>
             ) : null}
-
-            <Pressable style={styles.addPerson} onPress={openPersonnel}>
-              <Ionicons name="add-circle-outline" size={18} color={colors.brand700} />
-              <Text style={styles.addPersonLabel}>
-                {selectedPeople.length ? 'Add another person' : 'Select people'}
-              </Text>
-            </Pressable>
 
             <View style={styles.spacer} />
             <PrimaryButton label="Submit Report" onPress={submit} loading={busy} />
           </>
         )}
       </ScrollView>
-
-      <Modal visible={personnelOpen} transparent animationType="fade">
-        <Pressable style={styles.modalBackdrop} onPress={() => setPersonnelOpen(false)}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>People involved</Text>
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search by name or department"
-              placeholderTextColor={colors.textMuted}
-              value={personnelSearch}
-              onChangeText={(value) => {
-                setPersonnelSearch(value);
-                loadPersonnel(value);
-              }}
-              autoCorrect={false}
-            />
-            {personnelLoading ? (
-              <ActivityIndicator color={colors.brand700} />
-            ) : personnel.length === 0 ? (
-              <Text style={styles.modalEmpty}>No matching personnel found.</Text>
-            ) : (
-              <ScrollView style={{ maxHeight: 340 }} keyboardShouldPersistTaps="handled">
-                {personnel.map((person) => {
-                  const selected = selectedPeople.some((entry) => entry.id === person.id);
-                  return (
-                    <Pressable
-                      key={person.id}
-                      style={styles.modalItem}
-                      onPress={() => togglePerson(person)}
-                    >
-                      <View style={{ flex: 1 }}>
-                        <Text style={styles.modalItemText}>{person.full_name}</Text>
-                        <Text style={styles.selectedMeta}>
-                          {[person.role_label, person.department, person.position]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </Text>
-                      </View>
-                      <Ionicons
-                        name={selected ? 'checkmark-circle' : 'ellipse-outline'}
-                        size={20}
-                        color={colors.brand700}
-                      />
-                    </Pressable>
-                  );
-                })}
-              </ScrollView>
-            )}
-            <PrimaryButton label="Done" onPress={() => setPersonnelOpen(false)} />
-          </View>
-        </Pressable>
-      </Modal>
-
-      <Modal visible={pickerOpen} transparent animationType="fade">
-        <Pressable style={styles.modalBackdrop} onPress={() => setPickerOpen(false)}>
-          <View style={styles.modalCard}>
-            <Text style={styles.modalTitle}>Select a category</Text>
-            {categories.length === 0 ? (
-              <ActivityIndicator color={colors.brand700} />
-            ) : (
-              <ScrollView style={{ maxHeight: 340 }}>
-                {categories.map((item) => (
-                  <Pressable
-                    key={item.id}
-                    style={styles.modalItem}
-                    onPress={() => {
-                      setCategory(item);
-                      setPickerOpen(false);
-                    }}
-                  >
-                    <Text style={styles.modalItemText}>{item.name}</Text>
-                    {category?.id === item.id ? (
-                      <Ionicons name="checkmark" size={18} color={colors.brand700} />
-                    ) : null}
-                  </Pressable>
-                ))}
-              </ScrollView>
-            )}
-          </View>
-        </Pressable>
-      </Modal>
     </ScreenBackground>
   );
 }
@@ -470,149 +393,154 @@ const styles = StyleSheet.create({
   sectionLabel: {
     marginTop: spacing.lg,
     marginBottom: spacing.sm,
-    fontSize: 15,
+    fontSize: 13,
     fontFamily: fonts.semi,
     color: colors.textPrimary,
+    letterSpacing: 0.2,
   },
-  select: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: colors.surfaceInput,
-    borderRadius: radii.input,
-    height: 54,
-    paddingHorizontal: spacing.lg,
-  },
-  selectText: { fontSize: 15, fontFamily: fonts.regular, color: colors.textPrimary },
-  selectPlaceholder: { color: colors.textMuted },
-  spacer: { height: spacing.xxl },
-  titleInput: {
-    backgroundColor: colors.surfaceInput,
-    borderRadius: radii.input,
-    height: 54,
-    paddingHorizontal: spacing.lg,
-    fontSize: 15,
-    fontFamily: fonts.regular,
-    color: colors.textPrimary,
+  sectionHelper: {
+    marginTop: -spacing.xs,
     marginBottom: spacing.md,
-  },
-  textareaWrap: {
-    backgroundColor: 'rgba(255,255,255,0.55)',
-    borderRadius: radii.card,
-    padding: spacing.lg,
-    minHeight: 190,
-    ...shadow.card,
-  },
-  textarea: {
-    flex: 1,
-    minHeight: 140,
-    fontSize: 15,
-    fontFamily: fonts.regular,
-    color: colors.textPrimary,
-  },
-  counter: {
-    alignSelf: 'flex-end',
     fontSize: 12,
     fontFamily: fonts.regular,
     color: colors.textMuted,
+    lineHeight: 17,
   },
-  attachRow: { flexDirection: 'row', gap: spacing.md },
+  tagWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
+  tag: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  tagActive: { backgroundColor: colors.brand700, borderColor: colors.brand700 },
+  tagIdle: {
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderColor: colors.lav400,
+  },
+  tagText: { fontSize: 12.5, fontFamily: fonts.medium, color: colors.textSecondary },
+  tagTextActive: { color: colors.white },
+  staffCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.md,
+    marginTop: spacing.xl,
+    padding: spacing.lg,
+    borderRadius: radii.card,
+    backgroundColor: 'rgba(255,255,255,0.6)',
+    borderWidth: 1,
+    borderColor: colors.lav400,
+    ...shadow.card,
+  },
+  staffTitle: { fontSize: 14.5, fontFamily: fonts.semi, color: colors.textPrimary },
+  staffNote: {
+    marginTop: 4,
+    fontSize: 11.5,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+    lineHeight: 16,
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+    marginBottom: spacing.md,
+  },
+  summaryTag: {
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: radii.pill,
+    backgroundColor: 'rgba(92,53,152,0.12)',
+  },
+  summaryTagStaff: { backgroundColor: 'rgba(92,53,152,0.22)' },
+  summaryTagText: { fontSize: 11.5, fontFamily: fonts.medium, color: colors.brand700 },
+  fieldLabel: {
+    marginBottom: spacing.sm,
+    fontSize: 13,
+    fontFamily: fonts.semi,
+    color: colors.textPrimary,
+  },
+  titleInput: {
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderRadius: radii.input,
+    borderWidth: 1,
+    borderColor: colors.lav400,
+    paddingHorizontal: spacing.lg,
+    paddingVertical: spacing.md,
+    fontSize: 15,
+    fontFamily: fonts.regular,
+    color: colors.textPrimary,
+    marginBottom: spacing.lg,
+  },
+  textareaWrap: { marginBottom: spacing.lg },
+  textarea: {
+    minHeight: 140,
+    backgroundColor: 'rgba(255,255,255,0.85)',
+    borderRadius: radii.card,
+    borderWidth: 1,
+    borderColor: colors.lav400,
+    padding: spacing.lg,
+    paddingBottom: spacing.xxl,
+    fontSize: 14.5,
+    fontFamily: fonts.regular,
+    color: colors.textPrimary,
+    lineHeight: 21,
+  },
+  counter: {
+    position: 'absolute',
+    right: spacing.lg,
+    bottom: spacing.sm,
+    fontSize: 10.5,
+    fontFamily: fonts.regular,
+    color: colors.textMuted,
+  },
+  attachRow: { flexDirection: 'row', gap: spacing.sm },
   attachCard: {
     flex: 1,
-    height: 86,
-    borderRadius: radii.card,
-    backgroundColor: colors.surface,
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 6,
+    paddingVertical: spacing.lg,
+    borderRadius: radii.card,
+    backgroundColor: 'rgba(255,255,255,0.6)',
+    borderWidth: 1,
+    borderColor: colors.lav400,
   },
-  attachLabel: { fontSize: 12, fontFamily: fonts.medium, color: colors.textSecondary },
+  attachLabel: { fontSize: 11.5, fontFamily: fonts.medium, color: colors.textSecondary },
   attachedList: { marginTop: spacing.md, gap: spacing.sm },
   attachedRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
-    backgroundColor: 'rgba(255,255,255,0.5)',
+    paddingHorizontal: spacing.md,
+    paddingVertical: spacing.sm,
     borderRadius: radii.sm,
-    padding: spacing.md,
+    backgroundColor: 'rgba(255,255,255,0.7)',
   },
-  attachedName: { flex: 1, fontSize: 12, fontFamily: fonts.regular, color: colors.textSecondary },
-  modalBackdrop: {
+  attachedName: {
     flex: 1,
-    backgroundColor: 'rgba(22,0,51,0.45)',
-    justifyContent: 'center',
-    padding: spacing.xl,
-  },
-  modalCard: {
-    backgroundColor: colors.surface,
-    borderRadius: radii.card,
-    padding: spacing.xl,
-    gap: spacing.md,
-  },
-  modalTitle: { fontSize: 17, fontFamily: fonts.bold, color: colors.textPrimary },
-  modalItem: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingVertical: spacing.md,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: colors.lav400,
-  },
-  modalItemText: { fontSize: 14, fontFamily: fonts.regular, color: colors.textPrimary },
-  modalEmpty: {
-    fontSize: 13,
-    fontFamily: fonts.regular,
-    color: colors.textSecondary,
-    paddingVertical: spacing.md,
-  },
-  searchInput: {
-    backgroundColor: colors.surfaceInput,
-    borderRadius: radii.input,
-    height: 46,
-    paddingHorizontal: spacing.lg,
-    fontSize: 14,
+    fontSize: 12.5,
     fontFamily: fonts.regular,
     color: colors.textPrimary,
   },
   noticeCard: {
     flexDirection: 'row',
     gap: spacing.sm,
-    backgroundColor: 'rgba(255,255,255,0.55)',
+    marginTop: spacing.lg,
+    padding: spacing.md,
     borderRadius: radii.sm,
-    padding: spacing.lg,
-    borderLeftWidth: 3,
-    borderLeftColor: colors.brand700,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+    borderWidth: 1,
+    borderColor: colors.lav400,
   },
   noticeText: {
     flex: 1,
-    fontSize: 12,
+    fontSize: 11.5,
     fontFamily: fonts.regular,
     color: colors.textSecondary,
-    lineHeight: 18,
+    lineHeight: 16,
   },
-  noticeHelper: {
-    marginTop: spacing.sm,
-    fontSize: 12,
-    fontFamily: fonts.regular,
-    color: colors.textMuted,
-    lineHeight: 17,
-  },
-  selectedMeta: {
-    fontSize: 11,
-    fontFamily: fonts.regular,
-    color: colors.textMuted,
-    marginTop: 1,
-  },
-  addPerson: {
-    marginTop: spacing.md,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    height: 50,
-    borderRadius: radii.button,
-    borderWidth: 1.5,
-    borderColor: colors.brand700,
-  },
-  addPersonLabel: { fontSize: 14, fontFamily: fonts.semi, color: colors.brand700 },
+  spacer: { height: spacing.xl },
 });

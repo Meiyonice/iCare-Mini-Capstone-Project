@@ -15,11 +15,10 @@ import {
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-import bgApp from '../../assets/brand/bg-app.png';
-import bgAppAlt from '../../assets/brand/bg-app-2.png';
-import bgSplash from '../../assets/brand/bg-splash.png';
 import logoPale from '../../assets/brand/logo-pale.png';
 import logoPurple from '../../assets/brand/logo-purple.png';
+import schoolCampus from '../../assets/brand/school-campus.png';
+import { WaveBackdrop } from './background';
 import { colors, fonts, radii, spacing, status as statusTokens } from '../theme/tokens';
 
 // A browser window has no status bar, so the web build gets a phone-sized top
@@ -81,13 +80,14 @@ export function Reveal({ children, delay = 0, offset = 14, style }) {
 }
 
 /**
- * Full-screen artwork behind a screen.
+ * Full-screen background behind a screen.
  *
  * `variant="app"`   — the deeper top band (auth screens, home).
  * `variant="app2"`  — the shallow top band (lists and report forms).
  *
- * The artwork is used at full strength: no white layer, so each screen keeps
- * its content below the band with its own top spacing.
+ * The background is drawn in code (see components/background.jsx): layered
+ * waves and slowly drifting rings instead of a large PNG. It sits behind the
+ * content, ignores touches, and every screen keeps its own top spacing.
  */
 export function ScreenBackground({ children, style, variant = 'app' }) {
   const insets = useSafeAreaInsets();
@@ -99,14 +99,7 @@ export function ScreenBackground({ children, style, variant = 'app' }) {
 
   return (
     <View style={styles.bg}>
-      {/* Kept out of the touch path and in its own layer, so the artwork can
-          never paint over the form. */}
-      <Image
-        source={variant === 'app2' ? bgAppAlt : bgApp}
-        style={styles.art}
-        resizeMode="cover"
-        pointerEvents="none"
-      />
+      <WaveBackdrop variant={variant} />
       <View style={[styles.safe, { paddingTop: top, paddingBottom: bottom }, style]}>
         {children}
       </View>
@@ -115,12 +108,13 @@ export function ScreenBackground({ children, style, variant = 'app' }) {
 }
 
 /**
- * The branded launch screen: splash artwork, logo and wordmark.
+ * The branded launch screen: the school illustration, logo and wordmark, on
+ * the same code-drawn background every other screen uses.
  *
  * Used by the `/` splash route and by the root layout, which keeps it on screen
  * while the stored session is read. On a device the status and navigation bars
  * are real, so the lockup is centred inside the safe area, and its size follows
- * the window instead of being fixed at the artwork's 390-point design width.
+ * the window instead of being fixed at a 390-point design width.
  */
 export function SplashArt() {
   const { width } = useWindowDimensions();
@@ -129,24 +123,39 @@ export function SplashArt() {
   return (
     <View style={styles.splash}>
       <StatusBar style="light" />
-      <Image source={bgSplash} style={styles.splashArt} resizeMode="cover" pointerEvents="none" />
-      {/* Centred on the artwork itself, with no inset padding: the lockup is
-          decorative and never needs to clear the status or navigation bar. */}
+      <WaveBackdrop variant="splash" />
+      {/* The campus illustration is the one remaining image asset, and it is
+          transparent, so it blends into the drawn waves rather than sitting on
+          its own rectangle. It is decorative, hence accessible={false}. */}
       <View style={styles.splashContent}>
+        <Reveal style={styles.splashLockup} delay={40} offset={18}>
+          <Image
+            source={schoolCampus}
+            style={{
+              width: Math.round(210 * scale),
+              height: Math.round(127 * scale),
+              marginBottom: spacing.md,
+            }}
+            resizeMode="contain"
+            accessible={false}
+          />
+        </Reveal>
+        {/* Centred on the background itself, with no inset padding: the lockup is
+          decorative and never needs to clear the status or navigation bar. */}
         <Reveal style={styles.splashLockup} delay={60} offset={22}>
           <Image
             source={logoPale}
             style={{
-              width: Math.round(132 * scale),
-              height: Math.round(132 * scale),
-              marginBottom: spacing.md,
+              width: Math.round(104 * scale),
+              height: Math.round(104 * scale),
+              marginBottom: spacing.sm,
             }}
             resizeMode="contain"
           />
-          <Text style={[styles.splashWordmark, { fontSize: Math.round(54 * scale) }]}>
+          <Text style={[styles.splashWordmark, { fontSize: Math.round(46 * scale) }]}>
             iCare
           </Text>
-          <Text style={[styles.splashTagline, { fontSize: Math.round(17 * scale) }]}>
+          <Text style={[styles.splashTagline, { fontSize: Math.round(16 * scale) }]}>
             You Share, I Care
           </Text>
         </Reveal>
@@ -225,31 +234,68 @@ export function PrimaryButton({ label, onPress, disabled, loading, variant = 'so
   );
 }
 
-export function Field({ icon, placeholder, value, onChangeText, secure, onToggleSecure, testID, keyboardType }) {
+export function Field({
+  icon,
+  label,
+  placeholder,
+  value,
+  onChangeText,
+  secure,
+  onToggleSecure,
+  testID,
+  keyboardType,
+  // Sign-in and registration ask for two obvious fields each, where a label
+  // above the box repeats the placeholder word for word. `compact` drops the
+  // visible label and lets the placeholder name the field; the accessibility
+  // label still comes from `label`, so nothing is lost to a screen reader.
+  compact = false,
+}) {
+  // A placeholder is a hint, not a label: it vanishes as soon as the student
+  // types, and a screen reader cannot be relied on to announce it once the
+  // field has content. The visible label above the input names the field for
+  // everyone, and is also what assistive technology announces for it. The
+  // placeholder stays behind as an example.
+  const name = label || placeholder;
+  const labelId = testID ? `${testID}-label` : undefined;
+
   return (
-    <View style={styles.field}>
-      <Ionicons name={icon} size={20} color={colors.brand600} style={styles.fieldIcon} />
-      <TextInput
-        style={styles.input}
-        placeholder={placeholder}
-        placeholderTextColor={colors.textMuted}
-        value={value}
-        onChangeText={onChangeText}
-        secureTextEntry={Boolean(secure)}
-        autoCapitalize="none"
-        autoCorrect={false}
-        keyboardType={keyboardType}
-        testID={testID}
-      />
-      {onToggleSecure ? (
-        <Pressable onPress={onToggleSecure} hitSlop={10}>
-          <Ionicons
-            name={secure ? 'eye-off-outline' : 'eye-outline'}
-            size={20}
-            color={colors.brand600}
-          />
-        </Pressable>
+    <View style={styles.fieldGroup}>
+      {label && !compact ? (
+        <Text style={styles.fieldLabel} nativeID={labelId}>
+          {label}
+        </Text>
       ) : null}
+      <View style={styles.field}>
+        <Ionicons name={icon} size={20} color={colors.brand600} style={styles.fieldIcon} />
+        <TextInput
+          style={styles.input}
+          placeholder={placeholder}
+          placeholderTextColor={colors.textMuted}
+          value={value}
+          onChangeText={onChangeText}
+          secureTextEntry={Boolean(secure)}
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType={keyboardType}
+          testID={testID}
+          accessibilityLabel={name}
+          accessibilityLabelledBy={compact ? undefined : labelId}
+        />
+        {onToggleSecure ? (
+          <Pressable
+            onPress={onToggleSecure}
+            hitSlop={10}
+            accessibilityRole="button"
+            accessibilityLabel={secure ? 'Show password' : 'Hide password'}
+          >
+            <Ionicons
+              name={secure ? 'eye-off-outline' : 'eye-outline'}
+              size={20}
+              color={colors.brand600}
+            />
+          </Pressable>
+        ) : null}
+      </View>
     </View>
   );
 }
@@ -306,30 +352,16 @@ export function EmptyState({ icon = 'document-text-outline', title, message }) {
 
 const styles = StyleSheet.create({
   bg: { flex: 1, backgroundColor: colors.lav200 },
-  // Written out rather than spread from StyleSheet.absoluteFillObject:
-  // React Native 0.88 no longer exports that object (only `absoluteFill`), so
-  // the spread silently dropped `position: 'absolute'`. The artwork then sat in
-  // normal flow as a full-height child and pushed every screen's content to
-  // y = screen height with zero height — the "only the background shows" bug.
-  art: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 0,
-  },
   safe: { flex: 1, zIndex: 1 },
   splash: { flex: 1, backgroundColor: colors.brand900 },
-  splashArt: {
-    position: 'absolute',
-    top: 0,
-    left: 0,
-    right: 0,
-    bottom: 0,
-    zIndex: 0,
+  // zIndex keeps the lockup above WaveBackdrop, which is drawn at zIndex 0.
+  splashContent: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    zIndex: 1,
+    paddingBottom: spacing.xxxl,
   },
-  splashContent: { flex: 1, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   splashLockup: { alignItems: 'center' },
   splashWordmark: {
     fontFamily: fonts.bold,
@@ -386,6 +418,13 @@ const styles = StyleSheet.create({
     fontFamily: fonts.semi,
   },
   buttonGhostLabel: { color: colors.brand700 },
+  fieldGroup: { gap: 6 },
+  fieldLabel: {
+    marginLeft: spacing.xs,
+    fontSize: 13,
+    fontFamily: fonts.semi,
+    color: colors.textSecondary,
+  },
   field: {
     flexDirection: 'row',
     alignItems: 'center',

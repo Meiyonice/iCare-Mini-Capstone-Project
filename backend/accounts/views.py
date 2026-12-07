@@ -1,4 +1,6 @@
 from django.core.exceptions import ObjectDoesNotExist
+from django.conf import settings
+from django.http import Http404
 from rest_framework import status
 from rest_framework.decorators import api_view, permission_classes, throttle_classes
 from rest_framework.exceptions import AuthenticationFailed
@@ -9,7 +11,9 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from accounts.avatars import AvatarError, delete_avatar_file, process_avatar
-from accounts.models import ProfileChangeRequest, User
+from accounts import demo
+from accounts.models import Notification, ProfileChangeRequest, User
+from accounts.password_policy import policy_payload
 from accounts.serializers import (
     OFFICIAL_PROFILE_FIELDS,
     ChangePasswordSerializer,
@@ -20,12 +24,30 @@ from accounts.serializers import (
     ProfileUpdateSerializer,
     RegisterSerializer,
     SISVerifySerializer,
+    StudentPasswordResetConfirmSerializer,
 )
-from accounts.services import compute_access_expires_at
+from accounts.services import compute_access_expires_at, revoke_sessions
 from accounts.throttles import AuthRateThrottle
-from accounts.tickets import issue_registration_ticket
+from accounts.tickets import issue_password_reset_ticket, issue_registration_ticket
 from audit.services import record
 from sis.providers import InvalidSISCredentials, get_sis_provider
+
+
+def verify_with_sis(request, student_id, sis_password, failure_action):
+    """Check a Student ID and school password against the SIS.
+
+    Registration and password recovery ask the school the same question, so a
+    bad credential gets the same body and the same audit entry from both.
+    Returns ``(student, error_response)``; exactly one of the two is set.
+    """
+    try:
+        return get_sis_provider().authenticate(student_id, sis_password), None
+    except InvalidSISCredentials as exc:
+        record(failure_action, request=request, student_id=student_id[:32])
+        return None, Response(
+            {"detail": str(exc), "code": "invalid_credentials"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
 
 
 class RefreshView(TokenRefreshView):
@@ -63,23 +85,16 @@ def sis_verify(request):
     serializer = SISVerifySerializer(data=request.data)
     serializer.is_valid(raise_exception=True)
 
-    provider = get_sis_provider()
-    try:
-        student = provider.authenticate(
-            serializer.validated_data["student_id"],
-            serializer.validated_data["sis_password"],
-        )
-    except InvalidSISCredentials as exc:
-        record(
-            "auth.sis_verify_failed",
-            request=request,
-            student_id=serializer.validated_data["student_id"],
-        )
-        return Response(
-            {"detail": str(exc), "code": "invalid_credentials"},
-            status=status.HTTP_400_BAD_REQUEST,
-        )
+    student, error = verify_with_sis(
+        request,
+        serializer.validated_data["student_id"],
+        serializer.validated_data["sis_password"],
+        "auth.sis_verify_failed",
+    )
+    if error:
+        return error
 
+    provider = get_sis_provider()
     if not provider.enrollment_allows_registration(student):
         return Response(
             {
@@ -154,6 +169,103 @@ def register(request):
     )
 
 
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([AuthRateThrottle])
+def student_password_reset(request):
+    """Forgotten password, step 1: re-verify the student with the SIS.
+
+    The school password is the only credential iCare can check without sending
+    mail, so recovery goes through the same verification as registration: a
+    15-minute single-use ticket, no session, no token.
+    """
+    serializer = SISVerifySerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    student_id = serializer.validated_data["student_id"].strip()
+
+    student, error = verify_with_sis(
+        request,
+        student_id,
+        serializer.validated_data["sis_password"],
+        "auth.password_reset_failed",
+    )
+    if error:
+        return error
+
+    account = student.linked_account
+    if account is None:
+        return Response(
+            {
+                "detail": (
+                    "This Student ID does not have an iCare account yet. "
+                    "Create one from the registration screen."
+                ),
+                "code": "no_account",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if account.deleted_at is not None or not account.has_active_access():
+        # An ended access period is not something a password reset can undo.
+        return Response(
+            {
+                "detail": (
+                    "Your iCare access has ended, so the password cannot be reset "
+                    "here. Contact the Guidance Office."
+                ),
+                "code": "access_ended",
+            },
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    ticket, nonce, expires_in = issue_password_reset_ticket(student)
+    student.recovery_nonce = nonce
+    student.save(update_fields=["recovery_nonce", "updated_at"])
+
+    record(
+        "auth.password_reset_verified",
+        request=request,
+        target=student,
+        student_id=student.student_id,
+    )
+
+    return Response(
+        {
+            "ticket": ticket,
+            "expires_in": expires_in,
+            # Answering with the Account ID doubles as "forgot username": the
+            # caller has just proved they are that student.
+            "account_id": account.username,
+            "full_name": student.full_name,
+        }
+    )
+
+
+@api_view(["POST"])
+@permission_classes([AllowAny])
+@throttle_classes([AuthRateThrottle])
+def student_password_reset_confirm(request):
+    """Forgotten password, step 2: redeem the ticket and set a new password."""
+    serializer = StudentPasswordResetConfirmSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    user = serializer.save()
+
+    # Anyone holding a session on another device is signed out.
+    revoke_sessions(user)
+    Notification.objects.create(
+        user=user,
+        kind=Notification.Kind.SECURITY_ALERT,
+        title="Your iCare password was reset",
+        body=(
+            "Your password was changed from the sign-in screen after verifying "
+            "your Student ID. If this was not you, contact the Guidance Office "
+            "immediately."
+        ),
+    )
+    record("auth.password_reset_self", actor=user, target=user, request=request)
+
+    return Response({"detail": "Password reset. Sign in with your new password."})
+
+
 class LoginView(TokenObtainPairView):
     """iCare Account ID + password. Rejects accounts past their grace period."""
 
@@ -172,10 +284,32 @@ class LoginView(TokenObtainPairView):
         return response
 
 
+@api_view(["GET"])
+@permission_classes([AllowAny])
+def password_policy(request):
+    """The password rules, so both clients can show and enforce the same list."""
+    return Response(policy_payload())
+
+
+@api_view(["GET"])
+@permission_classes([AllowAny])
+@throttle_classes([AuthRateThrottle])
+def demo_accounts(request):
+    """Demonstration credentials for the sign-in screens.
+
+    Deliberately absent unless the backend runs in demo mode: with DEBUG off it
+    answers 404, so a deployment never publishes accounts that exist for a
+    presentation.
+    """
+    if not getattr(settings, "DEMO_ACCOUNTS", False):
+        raise Http404
+    return Response(demo.payload())
+
+
 # Never writable through the account endpoint, whatever the frontend sends.
 PROTECTED_PROFILE_FIELDS = {
     "username", "role", "is_active", "is_staff", "is_superuser",
-    "safeguarding_approver", "student_record", "deleted_at",
+    "student_record", "deleted_at",
 }
 
 

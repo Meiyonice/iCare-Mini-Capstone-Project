@@ -1,10 +1,8 @@
-"""
-Report serializers.
+"""Report serializers.
 
 Two separate families, deliberately:
 
-* ``Student*`` — the reporter's own view. Includes the tracking code, and the
-  one-time secret code on the creation response.
+* ``Student*`` — the reporter's own view. Includes the tracking code.
 * ``Staff*``   — personnel and administrators. **Never** includes the submitting
   user for an anonymous report; the only reporter information is the payload
   from ``permissions.reporter_payload``.
@@ -15,55 +13,56 @@ mistake cannot quietly expose a field: the field simply does not exist.
 
 from rest_framework import serializers
 
-from accounts.models import Role, STAFF_ROLES, User
-from accounts.permissions import has_permission
+from accounts.departments import Department, label as department_label
+from accounts.models import Notification, Role, User
+from reports.status_text import describe as describe_status
+from reports.status_text import timeline_payload
 from reports.models import (
     CLOSED_REPORT_STATUSES,
-    AssignmentStatus,
+    OPEN_STATUSES,
     AttachmentKind,
     Category,
+    DepartmentRole,
+    InvolvementStatus,
     Priority,
     Report,
-    ReportAssignment,
     ReportAttachment,
+    ReportDepartment,
     ReportMessage,
     ReportPriorityChange,
     ReportStatus,
     ReportStatusHistory,
-    ReportTransfer,
     ReportType,
     SenderRole,
-    TransferStatus,
 )
-from reports.permissions import can_manage_report, reporter_payload
+from reports.permissions import (
+    can_add_internal_note,
+    can_decide_coordination,
+    can_request_coordination,
+    can_reply,
+    can_update_status,
+    can_view_report,
+    reporter_payload,
+)
+
+
+def _department_options():
+    return list(Department.choices)
 
 
 class CategorySerializer(serializers.ModelSerializer):
+    departments = serializers.SerializerMethodField()
+    department_names = serializers.SerializerMethodField()
+
     class Meta:
         model = Category
-        fields = ("id", "name", "slug", "icon", "order", "is_active", "default_department")
+        fields = ("id", "name", "slug", "icon", "order", "departments", "department_names")
 
+    def get_departments(self, obj):
+        return obj.departments
 
-class CategoryWriteSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = Category
-        fields = ("name", "icon", "order", "is_active", "default_department")
-
-    def validate_name(self, value):
-        value = value.strip()
-        if not value:
-            raise serializers.ValidationError("A category name is required.")
-        qs = Category.objects.filter(name__iexact=value)
-        if self.instance:
-            qs = qs.exclude(pk=self.instance.pk)
-        if qs.exists():
-            raise serializers.ValidationError("That category already exists.")
-        return value
-
-    def validate_order(self, value):
-        if value is not None and value < 0:
-            raise serializers.ValidationError("Order must be zero or greater.")
-        return value
+    def get_department_names(self, obj):
+        return [department_label(code) for code in obj.departments]
 
 
 class AttachmentSerializer(serializers.ModelSerializer):
@@ -87,55 +86,109 @@ class AttachmentSerializer(serializers.ModelSerializer):
 
 class StaffMessageSerializer(serializers.ModelSerializer):
     sender_name = serializers.SerializerMethodField()
+    sender_department_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ReportMessage
         fields = (
-            "id", "sender_role", "sender_name", "body", "is_internal",
+            "id", "sender_role", "sender_name", "sender_department",
+            "sender_department_name", "body", "is_internal",
             "created_at", "read_by_student_at", "read_by_staff_at",
         )
 
     def get_sender_name(self, obj):
         if obj.sender_role == SenderRole.STUDENT:
             # Anonymous or not, staff never learn who the student is from a
-            # message either.
+            # message either. The conversation is with "the student".
             return "Student"
         if obj.sender:
             return obj.sender.display_name
         return obj.sender_name_snapshot or "iCare"
+
+    def get_sender_department_name(self, obj):
+        return department_label(obj.sender_department)
 
 
 class StudentMessageSerializer(serializers.ModelSerializer):
     """Internal notes are filtered out at the queryset level and never rendered."""
 
     sender_name = serializers.SerializerMethodField()
+    sender_department_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ReportMessage
-        fields = ("id", "sender_role", "sender_name", "body", "created_at")
+        fields = (
+            "id", "sender_role", "sender_name", "sender_department_name",
+            "body", "created_at",
+        )
 
     def get_sender_name(self, obj):
         if obj.sender_role == SenderRole.STUDENT:
             return "You"
-        if obj.sender:
-            return obj.sender.display_name
-        return obj.sender_name_snapshot or "iCare Support"
+        return self.get_sender_department_name(obj) or "iCare"
+
+    def get_sender_department_name(self, obj):
+        return department_label(obj.sender_department)
+
+
+class DepartmentInvolvementSerializer(serializers.ModelSerializer):
+    department_name = serializers.CharField(
+        source="department_label", read_only=True
+    )
+    status_label = serializers.CharField(source="get_status_display", read_only=True)
+    role_label = serializers.CharField(source="get_role_display", read_only=True)
+    requested_by_name = serializers.SerializerMethodField()
+    can_decide = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ReportDepartment
+        fields = (
+            "id", "department", "department_name", "role", "role_label", "status",
+            "status_label", "reason", "requested_by_name", "created_at",
+            "decided_at", "decision_note", "can_decide",
+        )
+
+    def get_requested_by_name(self, obj):
+        return obj.requested_by.display_name if obj.requested_by else None
+
+    def get_can_decide(self, obj):
+        request = self.context.get("request")
+        user = getattr(request, "user", None)
+        return bool(user and can_decide_coordination(user, obj))
+
+
+class CoordinationInvitationSerializer(DepartmentInvolvementSerializer):
+    """An invitation, with enough of its report to act on it from an inbox.
+
+    The invited office cannot open the report until it accepts, so the inbox row
+    has to carry the reference and title itself.
+    """
+
+    report_id = serializers.IntegerField(source="report.pk", read_only=True)
+    report_reference = serializers.CharField(source="report.reference", read_only=True)
+    report_title = serializers.CharField(source="report.title", read_only=True)
+    report_status = serializers.CharField(source="report.status", read_only=True)
+
+    class Meta(DepartmentInvolvementSerializer.Meta):
+        fields = DepartmentInvolvementSerializer.Meta.fields + (
+            "report_id", "report_reference", "report_title", "report_status",
+        )
 
 
 class StaffConversationSerializer(serializers.ModelSerializer):
     """One conversation per report — the staff view of its message thread.
 
-    A conversation has no row of its own and no separate identifier: it is the
-    thread on the report, closed by the report's own lifecycle. That keeps
-    closure from deleting anything and makes a duplicate conversation for the
-    same report impossible.
+    A conversation has no row of its own: it is the thread on the report, closed
+    by the report's own lifecycle. That keeps closure from deleting anything and
+    makes a duplicate conversation for the same report impossible.
     """
 
     reference = serializers.SerializerMethodField()
-    category_name = serializers.CharField(source="category.name", read_only=True)
+    category_names = serializers.SerializerMethodField()
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     reporter = serializers.SerializerMethodField()
-    assigned_to_name = serializers.SerializerMethodField()
+    department = serializers.CharField(source="owning_department", read_only=True)
+    department_name = serializers.SerializerMethodField()
     is_closed = serializers.SerializerMethodField()
     message_count = serializers.SerializerMethodField()
     unread_count = serializers.SerializerMethodField()
@@ -148,8 +201,8 @@ class StaffConversationSerializer(serializers.ModelSerializer):
         # an anonymous reporter cannot leak through a conversation row.
         fields = (
             "id", "report_number", "reference", "title", "report_type",
-            "category_name", "status", "status_label", "priority", "reporter",
-            "assigned_to", "assigned_to_name", "is_closed", "message_count",
+            "category_names", "department", "department_name", "status",
+            "status_label", "priority", "reporter", "is_closed", "message_count",
             "unread_count", "can_reply", "last_message", "last_activity_at",
             "created_at",
         )
@@ -157,12 +210,15 @@ class StaffConversationSerializer(serializers.ModelSerializer):
     def get_reference(self, obj):
         return f"#{obj.report_number}"
 
+    def get_category_names(self, obj):
+        return [category.name for category in obj.categories.all()]
+
+    def get_department_name(self, obj):
+        return obj.owning_department_label
+
     def get_reporter(self, obj):
         request = self.context.get("request")
         return reporter_payload(obj, getattr(request, "user", None))
-
-    def get_assigned_to_name(self, obj):
-        return obj.assigned_to.display_name if obj.assigned_to else None
 
     def get_is_closed(self, obj):
         return obj.status in CLOSED_REPORT_STATUSES
@@ -184,11 +240,9 @@ class StaffConversationSerializer(serializers.ModelSerializer):
         user = getattr(request, "user", None)
         if not user or not user.is_authenticated:
             return False
-        return can_manage_report(user, obj) and obj.status not in CLOSED_REPORT_STATUSES
+        return can_reply(user, obj) and obj.status not in CLOSED_REPORT_STATUSES
 
     def get_last_message(self, obj):
-        # The list view annotates the newest message so a page of conversations
-        # costs one query; the detail view falls back to a single lookup here.
         if hasattr(obj, "last_message_at"):
             if not obj.last_message_at:
                 return None
@@ -232,24 +286,42 @@ class StudentReportSerializer(serializers.ModelSerializer):
     """The reporter's own report (list and detail)."""
 
     reference = serializers.SerializerMethodField()
-    category = CategorySerializer(read_only=True)
+    categories = CategorySerializer(many=True, read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     type_label = serializers.CharField(source="get_report_type_display", read_only=True)
+    department = serializers.CharField(source="owning_department", read_only=True)
+    department_name = serializers.SerializerMethodField()
+    departments = serializers.SerializerMethodField()
     attachments = AttachmentSerializer(many=True, read_only=True)
     messages_count = serializers.SerializerMethodField()
-    secret_code = serializers.SerializerMethodField()
+    is_closed = serializers.SerializerMethodField()
+    status_meaning = serializers.SerializerMethodField()
+    status_timeline = serializers.SerializerMethodField()
 
     class Meta:
         model = Report
         fields = (
-            "id", "report_number", "reference", "tracking_code", "secret_code",
-            "report_type", "type_label", "category", "title", "description",
-            "status", "status_label", "created_at", "last_activity_at",
-            "attachments", "messages_count",
+            "id", "report_number", "reference", "tracking_code",
+            "report_type", "type_label", "categories", "title", "description",
+            "status", "status_label", "department", "department_name",
+            "departments", "staff_involved", "created_at", "last_activity_at",
+            "attachments", "messages_count", "is_closed",
+            "status_meaning", "status_timeline",
         )
 
     def get_reference(self, obj):
         return f"#{obj.report_number}"
+
+    def get_department_name(self, obj):
+        return obj.owning_department_label
+
+    def get_departments(self, obj):
+        """The offices on the case, as the reporter may see them."""
+        return [
+            {"code": row.department, "name": row.department_label}
+            for row in obj.involvements.all()
+            if row.status == InvolvementStatus.ACTIVE
+        ]
 
     def get_messages_count(self, obj):
         annotated = getattr(obj, "visible_messages_count", None)
@@ -257,28 +329,57 @@ class StudentReportSerializer(serializers.ModelSerializer):
             return annotated
         return obj.messages.filter(is_internal=False).count()
 
-    def get_secret_code(self, obj):
-        # Set only on the creation response; never stored in plain text and
-        # never returned again.
-        return getattr(obj, "_plain_secret", None)
+    def get_is_closed(self, obj):
+        return obj.status in CLOSED_REPORT_STATUSES
+
+    def get_status_meaning(self, obj):
+        """What the current status means, in the reporter's language."""
+        return describe_status(obj.status)
+
+    def get_status_timeline(self, obj):
+        """Every status change, oldest first, without internal notes."""
+        return timeline_payload(obj.status_history.all())
 
 
 class ReportCreateSerializer(serializers.Serializer):
     report_type = serializers.ChoiceField(choices=ReportType.choices)
-    category = serializers.PrimaryKeyRelatedField(
-        queryset=Category.objects.filter(is_active=True)
+    # One or more tags. They decide which offices receive the report, so at
+    # least one is required.
+    categories = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.filter(is_active=True),
+        many=True,
+        allow_empty=False,
     )
     title = serializers.CharField(max_length=160, trim_whitespace=True)
     description = serializers.CharField(max_length=5000, trim_whitespace=True)
-    # Personnel involved in the concern. This is the report's exclusion list.
-    # The queryset deliberately does not filter on ``is_active``: an account may
-    # be disabled between the moment the student loaded the list and the moment
-    # they submit, and that must not silently drop a safeguarding exclusion.
-    involved_staff = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(role__in=STAFF_ROLES),
-        many=True,
+    staff_involved = serializers.BooleanField(default=False)
+    # Single-tag clients (older builds) still work; the value is folded into
+    # ``categories`` before validation completes.
+    category = serializers.PrimaryKeyRelatedField(
+        queryset=Category.objects.filter(is_active=True),
         required=False,
+        write_only=True,
     )
+
+    def to_internal_value(self, data):
+        # ``categories`` may arrive as repeated form fields.
+        if hasattr(data, "getlist"):
+            values = data.getlist("categories")
+            if not values and data.get("category"):
+                values = [data.get("category")]
+            if values:
+                data = data.copy()
+                data.setlist("categories", values)
+        return super().to_internal_value(data)
+
+    def validate_categories(self, value):
+        seen = []
+        for category in value:
+            if category.pk not in [item.pk for item in seen]:
+                seen.append(category)
+        if not seen:
+            raise serializers.ValidationError("Choose at least one tag.")
+        return seen
 
     def validate_title(self, value):
         if len(value.strip()) < 5:
@@ -293,43 +394,25 @@ class ReportCreateSerializer(serializers.Serializer):
         return value
 
 
-class InvolvedStaffSerializer(serializers.ModelSerializer):
-    role_label = serializers.CharField(source="get_role_display", read_only=True)
-
-    class Meta:
-        model = User
-        fields = (
-            "id", "username", "full_name", "role", "role_label", "department",
-            "position", "is_active",
-        )
-
-
 class StaffReportListSerializer(serializers.ModelSerializer):
     reference = serializers.SerializerMethodField()
-    category = CategorySerializer(read_only=True)
+    categories = CategorySerializer(many=True, read_only=True)
     status_label = serializers.CharField(source="get_status_display", read_only=True)
     priority_label = serializers.CharField(source="get_priority_display", read_only=True)
-    assignment_status_label = serializers.CharField(
-        source="get_assignment_status_display", read_only=True
-    )
+    department = serializers.CharField(source="owning_department", read_only=True)
+    department_name = serializers.SerializerMethodField()
     reporter = serializers.SerializerMethodField()
-    assigned_to_name = serializers.SerializerMethodField()
-    assigned_to_account = serializers.SerializerMethodField()
-    can_claim = serializers.SerializerMethodField()
-    can_release = serializers.SerializerMethodField()
-    transfer_pending = serializers.SerializerMethodField()
+    awaiting_my_office = serializers.SerializerMethodField()
 
     class Meta:
         model = Report
         # Note: no `submitted_by`. Anonymous reports cannot leak it because the
         # field is absent, not merely hidden.
         fields = (
-            "id", "report_number", "reference", "report_type", "category", "title",
-            "status", "status_label", "priority", "priority_label", "reporter",
-            "assigned_to", "assigned_to_name", "assigned_to_account",
-            "assigned_at", "acknowledged_at", "assignment_status",
-            "assignment_status_label", "can_claim", "can_release",
-            "transfer_pending", "created_at", "last_activity_at",
+            "id", "report_number", "reference", "report_type", "categories",
+            "title", "status", "status_label", "priority", "priority_label",
+            "department", "department_name", "staff_involved", "reporter",
+            "awaiting_my_office", "created_at", "last_activity_at",
         )
 
     def _user(self):
@@ -340,110 +423,62 @@ class StaffReportListSerializer(serializers.ModelSerializer):
     def get_reference(self, obj):
         return f"#{obj.report_number}"
 
+    def get_department_name(self, obj):
+        return obj.owning_department_label
+
     def get_reporter(self, obj):
         return reporter_payload(obj, self._user())
 
-    def get_assigned_to_name(self, obj):
-        return obj.assigned_to.display_name if obj.assigned_to else None
-
-    def get_assigned_to_account(self, obj):
-        return obj.assigned_to.username if obj.assigned_to else None
-
-    def get_can_claim(self, obj):
-        from reports.permissions import can_claim_report
-
+    def get_awaiting_my_office(self, obj):
+        """True when this account's office has an unanswered invitation."""
         user = self._user()
-        return bool(user and can_claim_report(user, obj))
-
-    def get_can_release(self, obj):
-        user = self._user()
-        return bool(
-            user
-            and obj.assigned_to_id == user.pk
-            and has_permission(user, "reports.release")
-        )
-
-    def get_transfer_pending(self, obj):
-        transfers = getattr(obj, "transfers", None)
-        if transfers is not None:
-            return any(t.status == TransferStatus.PENDING for t in transfers.all())
-        return obj.transfers.filter(status=TransferStatus.PENDING).exists()
+        if not user or not getattr(user, "department", ""):
+            return False
+        rows = getattr(obj, "_prefetched_objects_cache", {}).get("involvements")
+        if rows is not None:
+            return any(
+                row.department == user.department
+                and row.status == InvolvementStatus.PENDING
+                for row in rows
+            )
+        return obj.involvements.filter(
+            department=user.department, status=InvolvementStatus.PENDING
+        ).exists()
 
 
 class StaffReportDetailSerializer(StaffReportListSerializer):
     attachments = AttachmentSerializer(many=True, read_only=True)
     status_history = serializers.SerializerMethodField()
-    involved_staff = InvolvedStaffSerializer(many=True, read_only=True)
-    can_manage = serializers.SerializerMethodField()
-    can_acknowledge = serializers.SerializerMethodField()
-    assignment_history = serializers.SerializerMethodField()
     priority_history = serializers.SerializerMethodField()
-    pending_transfer = serializers.SerializerMethodField()
+    departments = serializers.SerializerMethodField()
     permissions = serializers.SerializerMethodField()
 
     class Meta(StaffReportListSerializer.Meta):
         fields = StaffReportListSerializer.Meta.fields + (
-            "description", "attachments", "status_history", "involved_staff",
-            "can_manage", "can_acknowledge", "assignment_history",
-            "priority_history", "updated_at", "resolved_at", "closed_at",
-            "pending_transfer", "permissions",
+            "description", "attachments", "status_history", "priority_history",
+            "departments", "permissions", "updated_at", "resolved_at", "closed_at",
         )
 
-    def get_pending_transfer(self, obj):
-        transfers = getattr(obj, "transfers", None)
-        if transfers is not None:
-            candidates = transfers.all()
-        else:
-            candidates = obj.transfers.all()
-        pending = [t for t in candidates if t.status == TransferStatus.PENDING]
-        if not pending:
-            return None
-        return ReportTransferSerializer(
-            pending[0], context=self.context
+    def get_departments(self, obj):
+        rows = getattr(obj, "_prefetched_objects_cache", {}).get("involvements")
+        if rows is None:
+            rows = obj.involvements.all()
+        return DepartmentInvolvementSerializer(
+            rows, many=True, context=self.context
         ).data
 
     def get_permissions(self, obj):
         user = self._user()
         if not user:
             return {}
-        from reports.permissions import can_claim_report
-
         return {
-            "can_claim": can_claim_report(user, obj),
-            "can_release": obj.assigned_to_id == user.pk
-            and has_permission(user, "reports.release"),
-            "can_request_transfer": obj.assigned_to_id == user.pk
-            and has_permission(user, "reports.request_transfer"),
-            "can_reassign": has_permission(user, "oversight.reassign"),
-            "can_escalate": has_permission(user, "investigation.escalate"),
-            "can_request_update": has_permission(user, "oversight.request_updates"),
+            "can_update_status": can_update_status(user, obj),
+            "can_reply": can_reply(user, obj),
+            "can_add_internal_note": can_add_internal_note(user, obj),
+            "can_request_coordination": can_request_coordination(user, obj),
+            "is_owner": user.role == Role.ADMIN
+            or user.department == obj.owning_department,
         }
-
-    def get_can_manage(self, obj):
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        if not user or not user.is_authenticated:
-            return False
-        from reports.permissions import can_manage_report
-
-        return can_manage_report(user, obj)
-
-    def get_can_acknowledge(self, obj):
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        return bool(
-            user
-            and user.is_authenticated
-            and obj.assigned_to_id == user.pk
-            and obj.acknowledged_at is None
-        )
-
-    def get_assignment_history(self, obj):
-        # Slice the prefetched list instead of slicing the manager: a sliced
-        # queryset ignores the prefetch cache and costs another query.
-        return ReportAssignmentSerializer(
-            list(obj.assignment_history.all())[:30], many=True
-        ).data
 
     def get_priority_history(self, obj):
         return ReportPriorityChangeSerializer(
@@ -483,39 +518,6 @@ class StaffReportDetailSerializer(StaffReportListSerializer):
         return entries
 
 
-class ReportAssignmentSerializer(serializers.ModelSerializer):
-    from_user_name = serializers.SerializerMethodField()
-    from_user_account = serializers.SerializerMethodField()
-    to_user_name = serializers.SerializerMethodField()
-    to_user_account = serializers.SerializerMethodField()
-    action_label = serializers.CharField(source="get_action_display", read_only=True)
-    is_current = serializers.SerializerMethodField()
-
-    class Meta:
-        model = ReportAssignment
-        fields = (
-            "id", "from_user", "from_user_name", "from_user_account",
-            "to_user", "to_user_name", "to_user_account",
-            "assigned_by_name", "action", "action_label", "reason",
-            "created_at", "ended_at", "end_reason", "is_current",
-        )
-
-    def get_is_current(self, obj):
-        return obj.ended_at is None
-
-    def get_from_user_name(self, obj):
-        return obj.from_user.display_name if obj.from_user else None
-
-    def get_from_user_account(self, obj):
-        return obj.from_user.username if obj.from_user else None
-
-    def get_to_user_name(self, obj):
-        return obj.to_user.display_name if obj.to_user else None
-
-    def get_to_user_account(self, obj):
-        return obj.to_user.username if obj.to_user else None
-
-
 class ReportPriorityChangeSerializer(serializers.ModelSerializer):
     from_priority_label = serializers.SerializerMethodField()
     to_priority_label = serializers.SerializerMethodField()
@@ -545,117 +547,13 @@ class StatusUpdateSerializer(serializers.Serializer):
     note = serializers.CharField(max_length=255, required=False, allow_blank=True)
 
 
-class AssignSerializer(serializers.Serializer):
-    assigned_to = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(role__in=STAFF_ROLES, is_active=True),
-        allow_null=True,
-        required=False,
-    )
-    reason = serializers.CharField(max_length=255, required=False, allow_blank=True)
-    note = serializers.CharField(max_length=255, required=False, allow_blank=True)
-
-
-class InvolvedStaffUpdateSerializer(serializers.Serializer):
-    # Inactive accounts are accepted on purpose: an existing exclusion must stay
-    # enforceable after an account is disabled, and re-saving the list must not
-    # quietly drop it. Student accounts are never valid exclusions.
-    involved_staff = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(role__in=STAFF_ROLES),
-        many=True,
-        required=False,
-    )
-
-
-class ReleaseSerializer(serializers.Serializer):
+class CoordinationCreateSerializer(serializers.Serializer):
+    department = serializers.ChoiceField(choices=Department.choices)
     reason = serializers.CharField(max_length=255, allow_blank=False, trim_whitespace=True)
 
 
-class TransferCreateSerializer(serializers.Serializer):
-    to_user = serializers.PrimaryKeyRelatedField(
-        queryset=User.objects.filter(role__in=STAFF_ROLES),
-        allow_null=False,
-    )
-    reason = serializers.CharField(max_length=255, allow_blank=False, trim_whitespace=True)
-
-
-class TransferDecisionSerializer(serializers.Serializer):
+class CoordinationDecisionSerializer(serializers.Serializer):
     note = serializers.CharField(max_length=255, required=False, allow_blank=True)
-
-
-class ReportTransferSerializer(serializers.ModelSerializer):
-    from_user_name = serializers.SerializerMethodField()
-    to_user_name = serializers.SerializerMethodField()
-    requested_by_name = serializers.SerializerMethodField()
-    status_label = serializers.CharField(source="get_status_display", read_only=True)
-    report_reference = serializers.SerializerMethodField()
-    report_title = serializers.SerializerMethodField()
-    report_status = serializers.SerializerMethodField()
-    can_accept = serializers.SerializerMethodField()
-    can_decline = serializers.SerializerMethodField()
-    can_cancel = serializers.SerializerMethodField()
-
-    class Meta:
-        model = ReportTransfer
-        fields = (
-            "id", "report", "report_reference", "report_title", "report_status",
-            "from_user", "from_user_name", "to_user", "to_user_name",
-            "requested_by", "requested_by_name", "reason", "status",
-            "status_label", "created_at", "decided_at", "decision_note",
-            "can_accept", "can_decline", "can_cancel",
-        )
-
-    def _user(self):
-        request = self.context.get("request")
-        user = getattr(request, "user", None)
-        return user if getattr(user, "is_authenticated", False) else None
-
-    def get_from_user_name(self, obj):
-        return obj.from_user.display_name if obj.from_user else None
-
-    def get_to_user_name(self, obj):
-        return obj.to_user.display_name if obj.to_user else None
-
-    def get_requested_by_name(self, obj):
-        return obj.requested_by.display_name if obj.requested_by else None
-
-    def get_report_reference(self, obj):
-        return f"#{obj.report.report_number}"
-
-    def get_report_title(self, obj):
-        return obj.report.title
-
-    def get_report_status(self, obj):
-        return obj.report.status
-
-    def _pending(self, obj):
-        return obj.status == TransferStatus.PENDING
-
-    def get_can_accept(self, obj):
-        user = self._user()
-        return bool(
-            user
-            and self._pending(obj)
-            and obj.to_user_id == user.pk
-            and has_permission(user, "reports.accept_transfer")
-        )
-
-    def get_can_decline(self, obj):
-        user = self._user()
-        return bool(
-            user
-            and self._pending(obj)
-            and obj.to_user_id == user.pk
-            and has_permission(user, "reports.decline_transfer")
-        )
-
-    def get_can_cancel(self, obj):
-        user = self._user()
-        if not user or not self._pending(obj):
-            return False
-        return bool(
-            obj.requested_by_id == user.pk
-            or has_permission(user, "oversight.reassign")
-        )
 
 
 def kind_for_filename(name):

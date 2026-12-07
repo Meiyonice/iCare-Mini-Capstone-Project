@@ -7,6 +7,7 @@ import { applyMotionPreference } from './preferences.js';
 import './styles/tokens.css';
 import './styles/global.css';
 import './styles/app.css';
+import './styles/screens.css';
 
 // A device preference, so it is applied before the first paint.
 applyMotionPreference();

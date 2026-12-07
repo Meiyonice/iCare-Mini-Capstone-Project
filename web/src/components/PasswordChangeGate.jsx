@@ -1,6 +1,8 @@
 import { useState } from 'react';
 
 import { errorMessage } from '../api/client';
+import { isStrongPassword } from '../lib/passwordPolicy';
+import PasswordRules from './PasswordRules';
 import { useAuth } from '../auth/AuthContext';
 import { ErrorBanner } from './ui';
 import Icon from './Icon';
@@ -17,6 +19,10 @@ export default function PasswordChangeGate() {
 
   const submit = async (event) => {
     event.preventDefault();
+    if (!isStrongPassword(form.new_password)) {
+      setError('Choose a password that meets every requirement listed below.');
+      return;
+    }
     setBusy(true);
     setError('');
     const result = await changePassword(form);
@@ -60,11 +66,14 @@ export default function PasswordChangeGate() {
               className="input"
               type="password"
               autoComplete="new-password"
-              minLength={8}
+              minLength={12}
               value={form.new_password}
               onChange={(event) => setForm({ ...form, new_password: event.target.value })}
               required
             />
+          </div>
+          <div className="full">
+            <PasswordRules value={form.new_password} />
           </div>
           <div className="field full">
             <label htmlFor="gate-confirm">Confirm new password</label>
@@ -73,7 +82,7 @@ export default function PasswordChangeGate() {
               className="input"
               type="password"
               autoComplete="new-password"
-              minLength={8}
+              minLength={12}
               value={form.new_password_confirm}
               onChange={(event) => setForm({ ...form, new_password_confirm: event.target.value })}
               required

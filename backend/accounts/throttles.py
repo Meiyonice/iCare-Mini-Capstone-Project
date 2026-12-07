@@ -3,7 +3,9 @@ from rest_framework.throttling import SimpleRateThrottle
 
 class AuthRateThrottle(SimpleRateThrottle):
     """
-    Limits unauthenticated auth attempts (verify / register / login) by IP.
+    Limits unauthenticated auth attempts (verify / register / login / password
+    reset) by IP. They share one budget on purpose: the reset endpoint checks a
+    school password, so it must be no easier to brute force than sign-in.
 
     Rate comes from DEFAULT_THROTTLE_RATES["auth"] in settings.
     """

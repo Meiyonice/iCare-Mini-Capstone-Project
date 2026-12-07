@@ -56,7 +56,7 @@ export default function VerifyScreen() {
 
         <Text style={styles.title}>Student Verification</Text>
         <Text style={styles.subtitle}>
-          Please log in with your{'\n'}school account to continue.
+          Use your school account to confirm you are an{'\n'}enrolled student.
         </Text>
 
         <ErrorBanner message={error} />
@@ -64,14 +64,15 @@ export default function VerifyScreen() {
         <View style={styles.form}>
           <Field
             icon="person-outline"
-            placeholder="Student ID"
+            label="Student ID"
+            placeholder="e.g. 2023-00101"
             value={studentId}
             onChangeText={setStudentId}
             testID="verify-student-id"
           />
           <Field
             icon="lock-closed-outline"
-            placeholder="School Password"
+            label="School password"
             value={password}
             onChangeText={setPassword}
             secure={!showPassword}

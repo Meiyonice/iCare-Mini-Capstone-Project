@@ -18,6 +18,8 @@ from django.utils import timezone
 from pathlib import Path
 import uuid
 
+from accounts.departments import Department
+
 
 def avatar_upload_path(instance, filename):
     suffix = Path(filename).suffix.lower() or ".jpg"
@@ -60,14 +62,13 @@ class UserManager(BaseUserManager):
 
 class Role(models.TextChoices):
     STUDENT = "student", "Student"
-    PERSONNEL = "personnel", "Staff"
-    COORDINATOR = "coordinator", "Coordinator"
+    PERSONNEL = "personnel", "Department Personnel"
     ADMIN = "admin", "Administrator"
 
 
-# Roles that belong to the staff-facing dashboard. Coordinator is a distinct
-# role with its own workflows, not a renamed Staff account.
-STAFF_ROLES = (Role.PERSONNEL, Role.COORDINATOR, Role.ADMIN)
+# Roles that belong to the staff-facing dashboard. Every office is staffed by
+# personnel; the administrator oversees all of them.
+STAFF_ROLES = (Role.PERSONNEL, Role.ADMIN)
 
 
 class ThemePreference(models.TextChoices):
@@ -107,8 +108,15 @@ class User(AbstractUser):
         help_text="Verified SIS record (students only). Never exposed to personnel.",
     )
 
-    # Personnel only.
-    department = models.CharField(max_length=120, blank=True)
+    # Personnel only: the office they work in. A report is routed to an office,
+    # not to a person, so this is what decides which caseload they can open.
+    department = models.CharField(
+        max_length=24,
+        choices=Department.choices,
+        blank=True,
+        db_index=True,
+        help_text="The office this account belongs to (personnel only).",
+    )
     position = models.CharField(max_length=120, blank=True)
 
     # Students only: computed from enrollment status + configured grace period.
@@ -119,17 +127,11 @@ class User(AbstractUser):
 
     must_change_password = models.BooleanField(default=False)
 
-    # Explicit safeguarding permission. Being an administrator or coordinator
-    # never grants it automatically; it is assigned and audited separately.
-    safeguarding_approver = models.BooleanField(
-        default=False,
-        help_text="May approve anonymous identity disclosure requests.",
-    )
-    # Assignment recommendation factor: staff can mark themselves unavailable.
-    is_available = models.BooleanField(
-        default=True,
-        help_text="Consider this account when recommending report assignees.",
-    )
+    # Which version of the password policy this account's current password was
+    # set under. An older number means the policy changed after the last change;
+    # the account is then asked to set a new password at its next sign-in. The
+    # stored hash itself is never read or rewritten by that upgrade.
+    password_policy_version = models.PositiveSmallIntegerField(default=0)
 
     avatar = models.ImageField(
         upload_to=avatar_upload_path,
@@ -191,6 +193,10 @@ class User(AbstractUser):
         return self.role == Role.STUDENT
 
     @property
+    def department_label(self):
+        return self.get_department_display() if self.department else ""
+
+    @property
     def is_deleted(self):
         return self.deleted_at is not None
 
@@ -223,11 +229,6 @@ def default_notify_offsets():
     return [30, 7]
 
 
-def default_recommendation_weights():
-    """Assignment recommendation weights, in percent. They always total 100."""
-    return {"expertise": 35, "workload": 30, "department": 20, "availability": 15}
-
-
 class SystemSettings(models.Model):
     """Single row of administrator-tunable settings."""
 
@@ -241,18 +242,13 @@ class SystemSettings(models.Model):
         help_text="Days before expiry at which students are notified, e.g. [30, 7].",
     )
 
-    # Report handling targets. They are shown as "overdue" in the coordinator
-    # dashboard and never change a report's priority automatically.
-    acknowledge_within_hours = models.PositiveSmallIntegerField(default=24)
-    followup_within_hours = models.PositiveSmallIntegerField(default=72)
-    # How long an approved identity disclosure stays readable.
-    disclosure_access_hours = models.PositiveSmallIntegerField(default=72)
-    # How many recommended assignees the coordinator sees.
-    recommendation_count = models.PositiveSmallIntegerField(default=5)
-    # Tunable weighting for recommendations. Never changes eligibility.
-    recommendation_weights = models.JSONField(
-        default=default_recommendation_weights,
-        help_text="Percent weights for expertise, workload, department, availability.",
+    # Handling targets. They are shown as "overdue" on the dashboard and never
+    # change a report's priority automatically.
+    acknowledge_within_hours = models.PositiveSmallIntegerField(
+        default=24, help_text="Target for a first response to a new report."
+    )
+    followup_within_hours = models.PositiveSmallIntegerField(
+        default=72, help_text="Target for activity on a case that is still open."
     )
 
     updated_at = models.DateTimeField(auto_now=True)
@@ -281,36 +277,17 @@ class Notification(models.Model):
         ACCESS_EXPIRING = "access_expiring", "Access expiring soon"
         ACCESS_EXPIRED = "access_expired", "Access expired"
         REPORT_UPDATE = "report_update", "Report update"
-        NEW_REPORT = "new_report", "New report submitted"
-        REPORT_ASSIGNED = "report_assigned", "Report assigned"
+        NEW_REPORT = "new_report", "New report for your office"
+        COORDINATION_REQUESTED = "coordination_requested", "Coordination requested"
+        COORDINATION_ACCEPTED = "coordination_accepted", "Coordination accepted"
+        COORDINATION_DECLINED = "coordination_declined", "Coordination declined"
         NEW_MESSAGE = "new_message", "New message"
         SECURITY_ALERT = "security_alert", "Security alert"
         SYSTEM = "system", "System announcement"
         ANNOUNCEMENT = "announcement", "Announcement"
         MAINTENANCE = "maintenance", "Maintenance notice"
-        REPORT_TRIAGE = "report_triage", "Report awaiting triage"
-        ASSIGNMENT_PENDING = "assignment_pending", "Assignment awaiting approval"
-        ASSIGNMENT_ACK_DELAYED = "assignment_ack_delayed", "Assignment not acknowledged"
         REPORT_OVERDUE = "report_overdue", "Report overdue"
         CRITICAL_ESCALATION = "critical_escalation", "Critical escalation"
-        REASSIGNMENT = "reassignment", "Report reassigned"
-        DISCLOSURE_REQUEST = "disclosure_request", "Identity disclosure request"
-        DISCLOSURE_DECISION = "disclosure_decision", "Identity disclosure decision"
-        DISCLOSURE_ACCESS = "disclosure_access", "Identity disclosure access"
-        DISCLOSURE_REVOKED = "disclosure_revoked", "Identity disclosure revoked"
-        # Assignment workflow (claiming pool, release, transfers, oversight).
-        POOL_REPORT_AVAILABLE = "pool_report_available", "New report in the pool"
-        REPORT_CLAIMED = "report_claimed", "Report claimed"
-        REPORT_RELEASED = "report_released", "Report released"
-        TRANSFER_REQUESTED = "transfer_requested", "Transfer requested"
-        TRANSFER_ACCEPTED = "transfer_accepted", "Transfer accepted"
-        TRANSFER_DECLINED = "transfer_declined", "Transfer declined"
-        TRANSFER_CANCELLED = "transfer_cancelled", "Transfer cancelled"
-        REPORT_NEEDS_INDEPENDENT = (
-            "report_needs_independent",
-            "Report needs independent assignment",
-        )
-        STAFF_UPDATE_REQUESTED = "staff_update_requested", "Update requested"
 
     user = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="notifications"
@@ -349,46 +326,6 @@ class Notification(models.Model):
     @property
     def is_read(self):
         return self.read_at is not None
-
-
-class RolePermission(models.Model):
-    """One administrator switch over what a role may do.
-
-    A missing row means "use the registry default" (accounts.permissions), so a
-    newly added permission reaches the right roles without a data migration.
-    Only staff roles are stored: students have no staff capability at all.
-    """
-
-    ROLE_LABELS = Role.choices
-
-    role = models.CharField(max_length=20, choices=Role.choices, db_index=True)
-    codename = models.CharField(max_length=64, db_index=True)
-    enabled = models.BooleanField(default=True)
-    updated_at = models.DateTimeField(auto_now=True)
-    updated_by = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="role_permission_changes",
-    )
-
-    class Meta:
-        ordering = ["role", "codename"]
-        verbose_name = "Role permission"
-        verbose_name_plural = "Role permissions"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["role", "codename"], name="unique_role_permission"
-            )
-        ]
-
-    def __str__(self):
-        return f"{self.role}: {self.codename} = {self.enabled}"
-
-    # No cache to invalidate here: the effective set is read from this table on
-    # every request (see accounts.permissions), so a saved change is enforced by
-    # the next request and never survives a rolled back transaction.
 
 
 class ProfileChangeRequest(models.Model):

@@ -8,7 +8,7 @@ import { formatDateTime } from '../../lib/format';
 import { colors, fonts, radii, shadow, spacing } from '../../theme/tokens';
 
 /**
- * One administrator announcement, opened from the Messages list.
+ * One administrator announcement, opened from the Notifications tab.
  *
  * The API returns it only when this student is in the announcement's audience,
  * so no audience check is repeated here.

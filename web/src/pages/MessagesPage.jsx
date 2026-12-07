@@ -248,8 +248,7 @@ export default function MessagesPage() {
                     </span>
                     <span className="conversation-title">{row.title}</span>
                     <span className="conversation-meta">
-                      {row.reporter?.label || 'Student'} ·{' '}
-                      {row.assigned_to_name || 'Unassigned'}
+                      {row.reporter?.label || 'Student'} · {row.department_name}
                     </span>
                     {row.last_message ? (
                       <span className="conversation-preview">
@@ -324,10 +323,8 @@ export default function MessagesPage() {
                   <h2 style={{ marginTop: 8, marginBottom: 2 }}>{conversation.title}</h2>
                   <p className="muted tiny">
                     {conversation.reporter?.label || 'Student'} ·{' '}
-                    {conversation.category_name} ·{' '}
-                    {conversation.assigned_to_name
-                      ? `Assigned to ${conversation.assigned_to_name}`
-                      : 'Unassigned'}
+                    {(conversation.category_names || []).join(', ')} ·{' '}
+                    {conversation.department_name}
                   </p>
                 </div>
                 <button
@@ -404,9 +401,7 @@ export default function MessagesPage() {
                   <span style={{ flex: 1 }}>
                     {conversation.is_closed
                       ? 'This conversation is closed because the report is resolved. Its messages are kept as history; reopen the report to continue it.'
-                      : conversation.assigned_to
-                        ? `Assigned to ${conversation.assigned_to_name}. Only the current handler or an administrator can reply.`
-                        : 'Unassigned. Once someone claims this report, that handler can reply; until then it is read-only.'}
+                      : `Only personnel of the responsible office (${conversation.department_name}) or a coordinating office that accepted can reply.`}
                   </span>
                 </div>
               )}

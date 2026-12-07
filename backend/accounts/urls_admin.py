@@ -11,6 +11,7 @@ urlpatterns = [
     path("manage/users/<int:pk>/reset-password/", views_admin.ManagedUserResetPasswordView.as_view(), name="user-reset-password"),
     path("manage/students/", views_admin.StudentAccessListView.as_view(), name="students"),
     path("manage/personnel/", views_admin.PersonnelListView.as_view(), name="personnel"),
+    path("manage/departments/", views_admin.DepartmentDirectoryView.as_view(), name="departments"),
     path("manage/change-requests/", views_admin.ProfileChangeRequestListView.as_view(), name="change-requests"),
     path(
         "manage/change-requests/<int:pk>/decision/",
@@ -18,7 +19,6 @@ urlpatterns = [
         name="change-request-decision",
     ),
     path("manage/settings/", views_admin.SystemSettingsView.as_view(), name="settings"),
-    path("role-permissions/", views_admin.RolePermissionView.as_view(), name="role-permissions"),
     path("system/metrics/", views_admin.SystemMetricsView.as_view(), name="system-metrics"),
     path("notifications/", views_admin.NotificationListView.as_view(), name="notifications"),
     path("notifications/unread-count/", views_admin.NotificationUnreadCountView.as_view(), name="notifications-unread-count"),

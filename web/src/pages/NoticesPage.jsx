@@ -6,7 +6,7 @@ import Icon from '../components/Icon';
 import { EmptyState, ErrorBanner, formatDateTime } from '../components/ui';
 
 /**
- * Staff and coordinator view of administrator announcements.
+ * Personnel view of administrator announcements.
  *
  * The API already scopes this list to the signed-in account's audience, so the
  * page renders exactly what that person may read. Composing, publishing and
@@ -39,7 +39,7 @@ export default function NoticesPage() {
   return (
     <>
       <p className="muted tiny page-intro">
-        Notices that administrators send to staff and coordinators are kept here. Each one is
+        Notices that administrators send to department personnel are kept here. Each one is
         also delivered to your notification bell, and archived notices stay readable.
       </p>
 
@@ -49,7 +49,7 @@ export default function NoticesPage() {
         <EmptyState>Loading announcements…</EmptyState>
       ) : data.results.length === 0 ? (
         <EmptyState>
-          No announcements have been sent to you yet. Notices for staff or coordinators will
+          No announcements have been sent to you yet. Notices for department personnel will
           appear here.
         </EmptyState>
       ) : (

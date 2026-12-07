@@ -8,7 +8,7 @@ from datetime import timedelta
 import django
 from django.conf import settings
 from django.db import connection, transaction
-from django.db.models import Q
+from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import status
@@ -21,12 +21,12 @@ from accounts.models import (
     Notification,
     ProfileChangeRequest,
     Role,
-    RolePermission,
     STAFF_ROLES,
     SystemSettings,
     User,
 )
 from accounts.serializers import OFFICIAL_PROFILE_FIELDS, ProfileChangeRequestSerializer
+from accounts.password_policy import stamp
 from accounts.serializers_manage import (
     ManagedUserCreateSerializer,
     ManagedUserSerializer,
@@ -35,11 +35,11 @@ from accounts.serializers_manage import (
     StudentAccessSerializer,
     SystemSettingsSerializer,
 )
-from accounts.services import sync_student_access
+from accounts.services import revoke_sessions, sync_student_access
 from audit.models import AuditCategory, AuditLog
 from audit.services import record
-from reports.models import Report, ReportStatus
-from reports.permissions import IsAdministrator, IsCoordinatorOrAdmin
+from reports.models import CLOSED_REPORT_STATUSES, Report, ReportStatus
+from reports.permissions import IsAdministrator, IsStaffMember
 
 # Rough process start; Django has no built-in boot timestamp. Labelled as an
 # estimate in the API response rather than presented as a precise figure.
@@ -119,8 +119,8 @@ class ManagedUserDetailView(APIView):
         user = self.get_object(pk)
         if user.pk == request.user.pk:
             # Official details on your own account go through the change-request
-            # workflow, the same as everyone else's. Role, sign-in state and
-            # safeguarding rights are never self-editable.
+            # workflow, the same as everyone else's. Role and sign-in state are
+            # never self-editable.
             self_edit_official = {
                 field
                 for field in OFFICIAL_PROFILE_FIELDS
@@ -145,11 +145,6 @@ class ManagedUserDetailView(APIView):
                 blocked.add("role")
             if "is_active" in request.data and bool(request.data["is_active"]) != user.is_active:
                 blocked.add("is_active")
-            if (
-                "safeguarding_approver" in request.data
-                and bool(request.data["safeguarding_approver"]) != user.safeguarding_approver
-            ):
-                blocked.add("safeguarding_approver")
             if blocked:
                 return Response(
                     {"detail": f"You cannot change your own {', '.join(sorted(blocked))}."},
@@ -157,12 +152,6 @@ class ManagedUserDetailView(APIView):
                 )
         new_role = request.data.get("role", user.role)
         new_active = request.data.get("is_active", user.is_active)
-        new_approver = request.data.get("safeguarding_approver", user.safeguarding_approver)
-        if new_approver and new_role not in {Role.ADMIN, Role.COORDINATOR}:
-            return Response(
-                {"detail": "Only administrators and coordinators can be safeguarding approvers."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
         losing_admin = user.role == Role.ADMIN and (
             new_role != Role.ADMIN or not new_active
         )
@@ -178,8 +167,6 @@ class ManagedUserDetailView(APIView):
             "department": user.department,
             "position": user.position,
             "full_name": user.full_name,
-            "safeguarding_approver": user.safeguarding_approver,
-            "is_available": user.is_available,
         }
         serializer = ManagedUserUpdateSerializer(user, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -193,8 +180,6 @@ class ManagedUserDetailView(APIView):
                 "department": user.department,
                 "position": user.position,
                 "full_name": user.full_name,
-                "safeguarding_approver": user.safeguarding_approver,
-                "is_available": user.is_available,
             },
         )
         return Response(ManagedUserSerializer(user, context={"request": request}).data)
@@ -268,20 +253,21 @@ class ManagedUserResetPasswordView(APIView):
         import secrets
 
         user = get_object_or_404(User, pk=pk)
-        temp = "iCare-" + secrets.token_urlsafe(6)
+        # Long enough and mixed enough to satisfy the published policy, so the
+        # person is not asked to invent a temporary password themselves.
+        temp = "iCare-" + secrets.token_urlsafe(9) + "#9"
         user.set_password(temp)
         user.must_change_password = True
-        user.save(update_fields=["password", "must_change_password", "updated_at"])
+        stamp(user)
+        user.save(
+            update_fields=[
+                "password", "must_change_password", "password_policy_version", "updated_at",
+            ]
+        )
 
         # A reset must end every existing session, not only gate new API calls:
         # otherwise a refresh token stolen before the reset keeps working.
-        from rest_framework_simplejwt.token_blacklist.models import (
-            BlacklistedToken,
-            OutstandingToken,
-        )
-
-        for token in OutstandingToken.objects.filter(user=user):
-            BlacklistedToken.objects.get_or_create(token=token)
+        revoke_sessions(user)
 
         record("user.password_reset", actor=request.user, target=user, request=request)
         return Response(
@@ -437,9 +423,9 @@ class StudentAccessListView(APIView):
 
 
 class PersonnelListView(APIView):
-    """Minimal staff list used by the assignment dropdown."""
+    """Minimal personnel list used by the report filters."""
 
-    permission_classes = [IsCoordinatorOrAdmin]
+    permission_classes = [IsStaffMember]
 
     def get(self, request):
         staff = User.objects.filter(
@@ -447,9 +433,8 @@ class PersonnelListView(APIView):
             is_active=True,
             deleted_at__isnull=True,
         ).order_by("full_name")
-        report_id = request.query_params.get("exclude_report")
-        if report_id and report_id.isdigit():
-            staff = staff.exclude(reports_involved_in__pk=int(report_id))
+        if request.query_params.get("department"):
+            staff = staff.filter(department=request.query_params["department"])
         return Response(
             [
                 {
@@ -459,6 +444,7 @@ class PersonnelListView(APIView):
                     "role": user.role,
                     "role_label": user.get_role_display(),
                     "department": user.department,
+                    "department_name": user.department_label,
                     "position": user.position,
                     "avatar_url": (
                         request.build_absolute_uri(user.avatar.url)
@@ -596,9 +582,6 @@ class SystemMetricsView(APIView):
             "personnel": User.objects.filter(
                 role=Role.PERSONNEL, deleted_at__isnull=True
             ).count(),
-            "coordinators": User.objects.filter(
-                role=Role.COORDINATOR, deleted_at__isnull=True
-            ).count(),
             "administrators": User.objects.filter(
                 role=Role.ADMIN, deleted_at__isnull=True
             ).count(),
@@ -655,144 +638,73 @@ class SystemMetricsView(APIView):
         )
 
 
-# --- Role permissions -------------------------------------------------------
-ROLE_LABELS = dict(Role.choices)
-CONFIGURABLE_ROLES = [Role.PERSONNEL, Role.COORDINATOR, Role.ADMIN]
+class DepartmentDirectoryView(APIView):
+    """The school's offices, with the personnel count of each.
 
-
-def _permission_payload():
-    """The whole matrix, in the shape the admin screen renders."""
-    from accounts import permissions as registry
-
-    catalogue = registry.matrix()["categories"]
-    roles = []
-    matrix = {}
-    for role in CONFIGURABLE_ROLES:
-        effective = registry.role_codenames(role)
-        stored = {
-            row.codename: row.enabled
-            for row in RolePermission.objects.filter(role=role)
-        }
-        matrix[role] = {code: code in effective for code in registry.PERMISSION_CODES}
-        roles.append(
-            {
-                "role": role,
-                "label": ROLE_LABELS.get(role, role),
-                "permissions": sorted(effective),
-                "overrides": stored,
-            }
-        )
-    return {
-        "categories": catalogue,
-        "roles": roles,
-        "matrix": matrix,
-        "can_manage": registry.admin_lockout_safe(),
-    }
-
-
-class RolePermissionView(APIView):
-    """Read and change what each staff role may do.
-
-    The matrix is data, so the backend enforces whatever it holds. A change
-    never reaches a report the changed role was excluded from: exclusions are a
-    separate system and win over every entry here.
+    Departments are defined in code (accounts.departments); this endpoint only
+    reports them, so a filter or an account form never hard-codes the list.
     """
 
-    permission_classes = [IsAdministrator]
+    permission_classes = [IsStaffMember]
 
     def get(self, request):
-        from accounts.permissions import has_permission
+        from accounts.departments import payload
+        from reports.catalog import CATEGORY_CATALOG
 
-        if not has_permission(request.user, "system.manage_permissions"):
-            return Response(
-                {"detail": "Your account cannot manage role permissions."},
-                status=status.HTTP_403_FORBIDDEN,
+        staff = (
+            User.objects.filter(
+                role__in=STAFF_ROLES, is_active=True, deleted_at__isnull=True
             )
-        return Response(_permission_payload())
+            .values("department")
+            .annotate(count=Count("id"))
+        )
+        counts = {row["department"]: row["count"] for row in staff}
 
-    @transaction.atomic
-    def post(self, request):
-        from accounts import permissions as registry
-        from accounts.permissions import has_permission
-
-        if not has_permission(request.user, "system.manage_permissions"):
-            return Response(
-                {"detail": "Your account cannot manage role permissions."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-
-        changes = request.data.get("changes")
-        if not isinstance(changes, list) or not changes:
-            return Response(
-                {"changes": "Send a non-empty list of permission changes."},
-                status=status.HTTP_400_BAD_REQUEST,
+        people = {}
+        for person in User.objects.filter(
+            role__in=STAFF_ROLES, is_active=True, deleted_at__isnull=True
+        ).order_by("full_name", "username"):
+            people.setdefault(person.department, []).append(
+                {
+                    "id": person.pk,
+                    "full_name": person.full_name or person.username,
+                    "username": person.username,
+                    "role": person.role,
+                }
             )
 
-        applied = []
-        for change in changes:
-            if not isinstance(change, dict):
-                return Response(
-                    {"changes": "Each change must be an object."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            role = change.get("role")
-            codename = change.get("codename")
-            enabled = change.get("enabled")
-
-            if role not in CONFIGURABLE_ROLES:
-                return Response(
-                    {"role": f"'{role}' is not a configurable staff role."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if codename not in registry.PERMISSIONS:
-                return Response(
-                    {"codename": f"'{codename}' is not a known permission."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if not isinstance(enabled, bool):
-                return Response(
-                    {"enabled": "Use true or false."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            try:
-                previous, _row = registry.set_role_permission(
-                    role, codename, enabled, actor=request.user
-                )
-            except Exception as exc:  # PermissionLockout and ValidationError
-                detail = getattr(exc, "message_dict", None) or getattr(
-                    exc, "messages", [str(exc)]
-                )
-                return Response(detail, status=status.HTTP_400_BAD_REQUEST)
-
-            if previous != enabled:
-                record(
-                    "role.permission_changed",
-                    actor=request.user,
-                    request=request,
-                    role=role,
-                    codename=codename,
-                    previous=previous,
-                    new=enabled,
-                )
-                applied.append(
-                    {
-                        "role": role,
-                        "codename": codename,
-                        "previous": previous,
-                        "new": enabled,
-                    }
-                )
-
-        if not registry.admin_lockout_safe():
-            # Belt and braces: the per-change guard above should already have
-            # refused this, but never commit a state nobody can undo.
-            transaction.set_rollback(True)
-            return Response(
-                {"detail": "That change would lock every administrator out."},
-                status=status.HTTP_400_BAD_REQUEST,
+        owned = {
+            row["owning_department"]: row["count"]
+            for row in Report.objects.values("owning_department").annotate(
+                count=Count("id")
             )
+        }
+        open_owned = {
+            row["owning_department"]: row["count"]
+            for row in Report.objects.exclude(status__in=CLOSED_REPORT_STATUSES)
+            .values("owning_department")
+            .annotate(count=Count("id"))
+        }
 
-        payload = _permission_payload()
-        payload["applied"] = applied
-        return Response(payload)
+        tags = {}
+        for slug, name, _icon, _order, offices in CATEGORY_CATALOG:
+            for code in offices:
+                tags.setdefault(code, []).append({"slug": slug, "name": name})
+
+        return Response(
+            [
+                {
+                    **item,
+                    "personnel_count": counts.get(item["code"], 0),
+                    "personnel": people.get(item["code"], []),
+                    "owned_reports": owned.get(item["code"], 0),
+                    "coordinating_reports": Report.objects.filter(
+                        involvements__department=item["code"],
+                        involvements__status="active",
+                    ).exclude(owning_department=item["code"]).distinct().count(),
+                    "open_reports": open_owned.get(item["code"], 0),
+                    "tags": tags.get(item["code"], []),
+                }
+                for item in payload()
+            ]
+        )

@@ -2,6 +2,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
+import PasswordRules from '../components/PasswordRules';
+import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
 import CropModal from '../components/CropModal';
@@ -211,6 +213,14 @@ export default function AccountPage() {
 
   const submitPassword = async (event) => {
     event.preventDefault();
+    if (!isStrongPassword(passwords.new_password)) {
+      setError('Choose a password that meets every requirement listed under the field.');
+      return;
+    }
+    if (passwords.new_password !== passwords.new_password_confirm) {
+      setError('The two passwords do not match.');
+      return;
+    }
     setBusy(true);
     setError('');
     const result = await changePassword(passwords);
@@ -427,7 +437,7 @@ export default function AccountPage() {
                   onChange={(event) =>
                     setRequestForm({ ...requestForm, reason: event.target.value })
                   }
-                  placeholder="e.g. Name changed after marriage; transfer to another department"
+                  placeholder="e.g. Name changed after marriage; corrected spelling on my diploma"
                   required
                 />
               </div>
@@ -617,7 +627,7 @@ export default function AccountPage() {
                   className="input"
                   type="password"
                   autoComplete="new-password"
-                  minLength={8}
+                  minLength={12}
                   value={passwords.new_password}
                   onChange={(event) =>
                     setPasswords({ ...passwords, new_password: event.target.value })
@@ -632,7 +642,7 @@ export default function AccountPage() {
                   className="input"
                   type="password"
                   autoComplete="new-password"
-                  minLength={8}
+                  minLength={12}
                   value={passwords.new_password_confirm}
                   onChange={(event) =>
                     setPasswords({ ...passwords, new_password_confirm: event.target.value })
@@ -640,8 +650,13 @@ export default function AccountPage() {
                   required
                 />
               </div>
+              <div className="full">
+                <PasswordRules value={passwords.new_password} />
+              </div>
               <div className="full row between">
-                <span className="muted tiny">Use at least 8 characters.</span>
+                <span className="muted tiny">
+                  The backend applies the same rules on save.
+                </span>
                 <button className="btn" type="submit" disabled={busy}>
                   {busy ? 'Saving…' : 'Change password'}
                 </button>
@@ -661,8 +676,8 @@ export default function AccountPage() {
                 <dd className="mono">{user?.username}</dd>
               </div>
               <div>
-                <dt>Safeguarding approver</dt>
-                <dd>{user?.safeguarding_approver ? 'Yes' : 'No'}</dd>
+                <dt>Department</dt>
+                <dd>{user?.department_name || 'No office'}</dd>
               </div>
             </dl>
             <p className="muted tiny account-hint">

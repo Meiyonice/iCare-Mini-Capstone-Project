@@ -9,60 +9,49 @@ import NotificationBell from './NotificationBell';
 import PasswordChangeGate from './PasswordChangeGate';
 import ProfileMenu from './ProfileMenu';
 
-// Grouped by what the person is doing: day-to-day case work, read-only
-// oversight of what happened, then the configuration that shapes both.
+// Grouped by what the person is doing. Administration and oversight come
+// first because they answer "who may do this, and what happened"; the day-to-day
+// case work follows, which is where a personnel account lands every morning.
 const NAV = [
-  {
-    section: 'Workspace',
-    items: [
-      { to: '/', label: 'Dashboard', icon: 'dashboard', end: true, roles: ['admin', 'personnel', 'coordinator'] },
-      { to: '/triage', label: 'Triage', icon: 'filter', roles: ['admin', 'coordinator'] },
-      { to: '/pool', label: 'Report pool', icon: 'activity', roles: ['admin', 'personnel', 'coordinator'] },
-      // The list people return to all day sits above the occasional actions.
-      { to: '/reports', label: 'Reports', icon: 'reports', roles: ['admin', 'personnel', 'coordinator'] },
-      { to: '/transfers', label: 'Transfers', icon: 'restore', roles: ['admin', 'personnel', 'coordinator'] },
-      { to: '/messages', label: 'Messages', icon: 'message', roles: ['admin', 'personnel', 'coordinator'] },
-      // Staff and coordinators receive administrator announcements but have no
-      // management page; this is their read-only inbox for them.
-      { to: '/notices', label: 'Announcements', icon: 'megaphone', roles: ['personnel', 'coordinator'] },
-      { to: '/disclosure', label: 'Disclosure', icon: 'lock', roles: ['admin', 'coordinator'], approver: true },
-    ],
-  },
-  {
-    section: 'Oversight',
-    items: [
-      // Coordinators get the report-workflow slice of the same immutable trail;
-      // the API decides what they may query.
-      { to: '/audit', label: 'Audit log', icon: 'audit', roles: ['admin', 'coordinator'] },
-      { to: '/security', label: 'Security log', icon: 'security', roles: ['admin'] },
-      { to: '/system', label: 'System metrics', icon: 'metrics', roles: ['admin'] },
-    ],
-  },
   {
     section: 'Administration',
     items: [
       { to: '/announcements', label: 'Announcements', icon: 'megaphone', roles: ['admin'] },
       { to: '/people', label: 'People & access', icon: 'accounts', roles: ['admin'] },
-      { to: '/permissions', label: 'Role permissions', icon: 'key', roles: ['admin'] },
-      { to: '/categories', label: 'Categories', icon: 'categories', roles: ['admin'] },
+      { to: '/departments', label: 'Departments', icon: 'categories', roles: ['admin'] },
       { to: '/settings', label: 'Settings', icon: 'settings', roles: ['admin'] },
+    ],
+  },
+  {
+    section: 'Oversight',
+    items: [
+      { to: '/audit', label: 'Audit log', icon: 'audit', roles: ['admin'] },
+      { to: '/security', label: 'Security log', icon: 'security', roles: ['admin'] },
+      { to: '/system', label: 'System metrics', icon: 'metrics', roles: ['admin'] },
+    ],
+  },
+  {
+    section: 'Workspace',
+    items: [
+      { to: '/', label: 'Dashboard', icon: 'dashboard', end: true, roles: ['admin', 'personnel'] },
+      // The list people return to all day sits above the occasional actions.
+      { to: '/reports', label: 'Reports', icon: 'reports', roles: ['admin', 'personnel'] },
+      { to: '/messages', label: 'Messages', icon: 'message', roles: ['admin', 'personnel'] },
+      // Personnel receive administrator announcements but have no management
+      // page; this is their read-only inbox for them.
+      { to: '/notices', label: 'Announcements', icon: 'megaphone', roles: ['personnel'] },
     ],
   },
 ];
 
 const TITLES = {
-  '/': ['Dashboard', 'An overview of reports in your scope'],
-  '/triage': ['Triage', 'Unassigned work, acknowledgement, overdue cases and workload'],
-  '/pool': ['Report pool', 'Unassigned reports — first come, first served'],
-  '/transfers': ['Transfers', 'Requests to hand a report to another handler'],
-  '/permissions': ['Role permissions', 'What each role may do across iCare'],
-  '/disclosure': ['Identity disclosure', 'Two-person approval for anonymous reporter identity'],
+  '/': ['Dashboard', 'An overview of reports in your office'],
   '/reports': ['Reports', 'Search, filter and manage submitted reports'],
   '/messages': ['Messages', 'Conversations with students about their reports'],
   '/notices': ['Announcements', 'Notices sent to your account'],
   '/account': ['Account', 'Your profile, appearance and security'],
-  '/people': ['People & access', 'Staff accounts, student access and account lifecycle'],
-  '/categories': ['Categories', 'Report categories shown to students'],
+  '/people': ['People & access', 'Personnel accounts, student access and account lifecycle'],
+  '/departments': ['Departments', 'The offices reports are routed to, and their caseload'],
   '/announcements': [
     'Announcements',
     'Compose, publish and revoke notices for an audience',
@@ -71,15 +60,24 @@ const TITLES = {
   '/security': ['Security log', 'Sign-ins, failed attempts and security-sensitive actions'],
   '/system': ['System metrics', 'Measured service health, storage and activity'],
   '/settings': ['Settings', 'Grace periods, handling targets and reminders'],
+  '/help': ['Help & support', 'How iCare works, what each status means, and who to ask'],
 };
 
 export default function Layout() {
-  const { user, logout, isApprover } = useAuth();
+  const { user, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
   const [collapsed, setCollapsed] = useState(() => sidebarState() === 'collapsed');
   const [mobileOpen, setMobileOpen] = useState(false);
   const navRef = useRef(null);
+  const menuRef = useRef(null);
+  const closeRef = useRef(null);
+  // Below 900px the sidebar is a drawer. It must be inert while closed, or Tab
+  // would walk into off-screen links, and it needs a visible way out that does
+  // not depend on finding the scrim.
+  const [narrow, setNarrow] = useState(
+    () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 900px)').matches,
+  );
   // The rail hides its scrollbar, so these two fades are the only cue that
   // more destinations continue above or below the visible rows.
   const [navEdges, setNavEdges] = useState({ above: false, below: false });
@@ -109,6 +107,40 @@ export default function Layout() {
   useEffect(() => {
     setMobileOpen(false);
   }, [location.pathname]);
+
+  useEffect(() => {
+    if (!window.matchMedia) return undefined;
+    const media = window.matchMedia('(max-width: 900px)');
+    const onChange = (event) => setNarrow(event.matches);
+    setNarrow(media.matches);
+    media.addEventListener('change', onChange);
+    return () => media.removeEventListener('change', onChange);
+  }, []);
+
+  // An open drawer is a modal surface: Escape closes it, the page behind stops
+  // scrolling, focus moves into the drawer and returns to the menu button.
+  useEffect(() => {
+    if (!narrow || !mobileOpen) return undefined;
+    const onKey = (event) => {
+      if (event.key === 'Escape') {
+        setMobileOpen(false);
+        menuRef.current?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    closeRef.current?.focus();
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = previousOverflow;
+    };
+  }, [narrow, mobileOpen]);
+
+  const closeDrawer = () => {
+    setMobileOpen(false);
+    menuRef.current?.focus();
+  };
 
   // The Account page can switch remembering on or off. Turning it off expands
   // the rail now and forgets the saved state for the next visit; turning it on
@@ -164,7 +196,12 @@ export default function Layout() {
         onClick={() => setMobileOpen(false)}
       />
 
-      <aside className="sidebar">
+      <aside
+        className="sidebar"
+        id="icare-sidebar"
+        // Off-canvas and out of the tab order while the drawer is closed.
+        inert={narrow && !mobileOpen ? true : undefined}
+      >
         <div className="sidebar-head">
           <NavLink to="/" className="sidebar-brand" onClick={() => setMobileOpen(false)}>
             {/* The pale mark is the one that reads on the dark sidebar. */}
@@ -174,6 +211,15 @@ export default function Layout() {
               <span>You Share, I Care</span>
             </span>
           </NavLink>
+          <button
+            ref={closeRef}
+            type="button"
+            className="sidebar-close"
+            onClick={closeDrawer}
+            aria-label="Close navigation"
+          >
+            <Icon name="close" size={18} />
+          </button>
         </div>
 
         {/* Its own row keeps the control in the same place in both rail states,
@@ -211,9 +257,7 @@ export default function Layout() {
           </span>
           <nav className="nav" ref={navRef}>
           {NAV.map((group) => {
-            const items = group.items.filter(
-              (item) => item.roles.includes(role) && (!item.approver || isApprover),
-            );
+            const items = group.items.filter((item) => item.roles.includes(role));
             if (items.length === 0) return null;
             return (
               <div className="nav-group" key={group.section}>
@@ -242,8 +286,19 @@ export default function Layout() {
         </div>
 
         <div className="sidebar-foot">
-          {/* The footer used to carry the avatar, name and role. The Account
-              tab covers all three, so the footer links straight to it. */}
+          {/* Help sits beside Account, not inside Settings: it is guidance for
+              everyone, including personnel who have no Settings page. */}
+          <NavLink
+            to="/help"
+            aria-label="Help and support"
+            title={collapsed ? 'Help & support' : undefined}
+            className={({ isActive }) => `nav-item sidebar-account${isActive ? ' active' : ''}`}
+          >
+            <span className="nav-icon" aria-hidden>
+              <Icon name="help" size={18} />
+            </span>
+            <span className="nav-label">Help &amp; support</span>
+          </NavLink>
           <NavLink
             to="/account"
             aria-label="Account"
@@ -277,12 +332,15 @@ export default function Layout() {
         <header className="topbar">
           <div className="topbar-left">
             <button
+              ref={menuRef}
               type="button"
               className="icon-btn menu-btn"
               onClick={() => setMobileOpen((value) => !value)}
-              aria-label="Open navigation"
+              aria-label={mobileOpen ? 'Close navigation' : 'Open navigation'}
+              aria-expanded={mobileOpen}
+              aria-controls="icare-sidebar"
             >
-              <Icon name="menu" size={20} />
+              <Icon name={mobileOpen ? 'close' : 'menu'} size={20} />
             </button>
             <div className="topbar-heading">
               <div className="crumbs" aria-label="Breadcrumb">

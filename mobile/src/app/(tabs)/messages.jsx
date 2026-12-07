@@ -9,25 +9,37 @@ import { useAuth } from '../../lib/auth';
 import { formatDateTime } from '../../lib/format';
 import { colors, fonts, layout, radii, shadow, spacing } from '../../theme/tokens';
 
+// Staff replies and report updates arrive here as notifications; the
+// conversation itself lives in the report.
 const ICON_BY_KIND = {
   access_expiring: 'time-outline',
   access_expired: 'lock-closed-outline',
   report_update: 'document-text-outline',
   new_message: 'chatbubble-outline',
+  security_alert: 'shield-checkmark-outline',
   announcement: 'megaphone-outline',
   maintenance: 'construct-outline',
   system: 'information-circle-outline',
 };
 
-export default function MessagesScreen() {
+export default function NotificationsScreen() {
   const router = useRouter();
   const { refreshUser } = useAuth();
   const [items, setItems] = useState([]);
+  const [nextPage, setNextPage] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
 
   const load = useCallback(async () => {
-    const result = await api('/api/notifications/');
-    setItems(result.ok ? result.data.results : []);
+    const result = await api('/api/notifications/?page=1');
+    if (result.ok) {
+      setItems(result.data.results);
+      // The API sends 20 per page; older notices stay reachable.
+      setNextPage(result.data.next ? 2 : null);
+    } else {
+      setItems([]);
+      setNextPage(null);
+    }
     setLoading(false);
     refreshUser();
   }, [refreshUser]);
@@ -37,6 +49,17 @@ export default function MessagesScreen() {
       load();
     }, [load]),
   );
+
+  const loadMore = async () => {
+    if (!nextPage || loadingMore) return;
+    setLoadingMore(true);
+    const result = await api(`/api/notifications/?page=${nextPage}`);
+    if (result.ok) {
+      setItems((current) => [...current, ...result.data.results]);
+      setNextPage(result.data.next ? nextPage + 1 : null);
+    }
+    setLoadingMore(false);
+  };
 
   const open = async (item) => {
     if (!item.is_read) {
@@ -68,13 +91,13 @@ export default function MessagesScreen() {
   return (
     <ScreenBackground>
       <View style={styles.header}>
-        <Text style={styles.title}>Messages</Text>
+        <Text style={styles.title}>Notifications</Text>
         {unreadCount > 0 ? (
           <Pressable
             onPress={markAll}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={`Mark all ${unreadCount} messages as read`}
+            accessibilityLabel={`Mark all ${unreadCount} notifications as read`}
           >
             <Text style={styles.markAll}>Mark all read</Text>
           </Pressable>
@@ -88,9 +111,9 @@ export default function MessagesScreen() {
           <ActivityIndicator color={colors.brand700} style={{ marginTop: spacing.xxl }} />
         ) : items.length === 0 ? (
           <EmptyState
-            icon="chatbubble-ellipses-outline"
-            title="No messages yet"
-            message="Replies from school staff and updates about your reports appear here."
+            icon="notifications-outline"
+            title="No notifications yet"
+            message="Replies from school staff, updates about your reports and school notices appear here."
           />
         ) : (
           items.map((item) => (
@@ -119,6 +142,17 @@ export default function MessagesScreen() {
             </Pressable>
           ))
         )}
+
+        {nextPage ? (
+          <Pressable
+            onPress={loadMore}
+            disabled={loadingMore}
+            style={({ pressed }) => [styles.more, pressed && { opacity: 0.85 }]}
+            accessibilityRole="button"
+          >
+            <Text style={styles.moreLabel}>{loadingMore ? 'Loading…' : 'Load more'}</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </ScreenBackground>
   );
@@ -180,4 +214,14 @@ const styles = StyleSheet.create({
     backgroundColor: colors.brand700,
     marginTop: 4,
   },
+  more: {
+    height: 50,
+    borderRadius: radii.button,
+    borderWidth: 1.5,
+    borderColor: colors.brand700,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: spacing.sm,
+  },
+  moreLabel: { fontSize: 14, fontFamily: fonts.semi, color: colors.brand700 },
 });

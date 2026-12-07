@@ -127,10 +127,9 @@ export function AuthProvider({ children }) {
         changePassword,
         setThemePreference,
         isAdmin: user?.role === 'admin',
-        isCoordinator: user?.role === 'coordinator',
-        isStaff: ['personnel', 'coordinator', 'admin'].includes(user?.role),
-        isApprover: Boolean(user?.safeguarding_approver) &&
-          ['coordinator', 'admin'].includes(user?.role),
+        isStaff: ['personnel', 'admin'].includes(user?.role),
+        department: user?.department || '',
+        departmentName: user?.department_name || '',
       }}
     >
       {children}

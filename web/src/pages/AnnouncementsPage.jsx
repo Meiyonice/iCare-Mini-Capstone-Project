@@ -7,8 +7,7 @@ import { EmptyState, ErrorBanner, Modal, formatDateTime } from '../components/ui
 
 const AUDIENCES = [
   ['students', 'Students', 'Student accounts in the mobile app'],
-  ['staff', 'Staff', 'Staff accounts'],
-  ['coordinators', 'Coordinators', 'Coordinator accounts'],
+  ['staff', 'Department personnel', 'Personnel accounts, one office each'],
   ['administrators', 'Administrators', 'Administrator accounts'],
 ];
 

@@ -8,32 +8,76 @@ import { EmptyState, ScreenBackground } from '../../components/ui';
 import { api } from '../../lib/api';
 import { colors, fonts, layout, radii, spacing } from '../../theme/tokens';
 
+// The API filters on any comma-separated status list, so each chip matches
+// exactly what its label promises: a closed case is not "resolved", and every
+// status still awaiting staff work counts as active.
 const FILTERS = [
-  { key: 'all', label: 'All' },
-  { key: 'in_progress', label: 'In Progress' },
-  { key: 'resolved', label: 'Resolved' },
+  { key: 'all', label: 'All', statuses: '' },
+  {
+    key: 'active',
+    label: 'Active',
+    statuses: 'submitted,under_review,in_progress,awaiting_info',
+  },
+  { key: 'resolved', label: 'Resolved', statuses: 'resolved' },
+  { key: 'closed', label: 'Closed', statuses: 'closed' },
 ];
+
+const EMPTY_COPY = {
+  all: 'Reports you submit will appear here with their status.',
+  active: 'No report is still being worked on.',
+  resolved: 'No report has been resolved yet.',
+  closed: 'No report has been closed yet.',
+};
 
 export default function MyReportsScreen() {
   const router = useRouter();
   const [filter, setFilter] = useState('all');
   const [reports, setReports] = useState([]);
+  // The API sends 20 per page; without this the list quietly stopped at 20.
+  const [nextPage, setNextPage] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
 
-  const load = useCallback(async (activeFilter) => {
-    setLoading(true);
-    const query = activeFilter === 'all' ? '' : `?status=${activeFilter}`;
-    const result = await api(`/api/reports/${query}`);
-    if (result.ok) setReports(result.data.results);
-    else setReports([]);
-    setLoading(false);
+  const fetchPage = useCallback(async (activeFilter, page) => {
+    const statuses =
+      FILTERS.find((entry) => entry.key === activeFilter)?.statuses || '';
+    const query = [`page=${page}`];
+    if (statuses) query.push(`status=${statuses}`);
+    return api(`/api/reports/?${query.join('&')}`);
   }, []);
+
+  const load = useCallback(
+    async (activeFilter) => {
+      setLoading(true);
+      const result = await fetchPage(activeFilter, 1);
+      if (result.ok) {
+        setReports(result.data.results);
+        setNextPage(result.data.next ? 2 : null);
+      } else {
+        setReports([]);
+        setNextPage(null);
+      }
+      setLoading(false);
+    },
+    [fetchPage],
+  );
 
   useFocusEffect(
     useCallback(() => {
       load(filter);
     }, [filter, load]),
   );
+
+  const loadMore = async () => {
+    if (!nextPage || loadingMore) return;
+    setLoadingMore(true);
+    const result = await fetchPage(filter, nextPage);
+    if (result.ok) {
+      setReports((current) => [...current, ...result.data.results]);
+      setNextPage(result.data.next ? nextPage + 1 : null);
+    }
+    setLoadingMore(false);
+  };
 
   return (
     <ScreenBackground variant="app2">
@@ -63,10 +107,7 @@ export default function MyReportsScreen() {
         {loading ? (
           <ActivityIndicator color={colors.brand700} style={{ marginTop: spacing.xxl }} />
         ) : reports.length === 0 ? (
-          <EmptyState
-            title="Nothing here yet"
-            message="Reports you submit will appear here with their status."
-          />
+          <EmptyState title="Nothing here yet" message={EMPTY_COPY[filter]} />
         ) : (
           reports.map((report) => (
             <ReportCard
@@ -76,6 +117,17 @@ export default function MyReportsScreen() {
             />
           ))
         )}
+
+        {nextPage ? (
+          <Pressable
+            onPress={loadMore}
+            disabled={loadingMore}
+            style={({ pressed }) => [styles.more, pressed && { opacity: 0.85 }]}
+            accessibilityRole="button"
+          >
+            <Text style={styles.moreLabel}>{loadingMore ? 'Loading…' : 'Load more'}</Text>
+          </Pressable>
+        ) : null}
       </ScrollView>
     </ScreenBackground>
   );
@@ -93,12 +145,12 @@ const styles = StyleSheet.create({
   title: { fontSize: 26, fontFamily: fonts.bold, color: colors.textPrimary },
   chips: {
     flexDirection: 'row',
-    gap: spacing.md,
+    gap: spacing.sm,
     paddingHorizontal: spacing.xl,
     paddingVertical: spacing.lg,
   },
   chip: {
-    paddingHorizontal: spacing.xl,
+    paddingHorizontal: spacing.lg,
     paddingVertical: 10,
     borderRadius: radii.pill,
     backgroundColor: 'rgba(255,255,255,0.6)',
@@ -110,4 +162,14 @@ const styles = StyleSheet.create({
     paddingHorizontal: spacing.xl,
     paddingBottom: layout.tabBarHeight + spacing.lg,
   },
+  more: {
+    height: 50,
+    borderRadius: radii.button,
+    borderWidth: 1.5,
+    borderColor: colors.brand700,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: spacing.sm,
+  },
+  moreLabel: { fontSize: 14, fontFamily: fonts.semi, color: colors.brand700 },
 });

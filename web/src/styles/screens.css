@@ -1,0 +1,512 @@
+/*
+ * Styles for the screens added alongside the review work: Help & support, the
+ * report trend chart, the password checklist, the export dialog, the demo
+ * account list on sign-in, and the small-screen sidebar drawer controls.
+ * Kept in its own file so app.css stays the layout/design-system sheet.
+ */
+
+/* --- Help & support -------------------------------------------------------- */
+.help-page {
+  display: grid;
+  gap: 16px;
+}
+
+.help-intro p {
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.65;
+  max-width: 76ch;
+}
+
+.help-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+
+.help-step {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--lav-100);
+  border: 1px solid rgba(213, 184, 241, 0.55);
+}
+
+.help-step-number {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 11px;
+  background: var(--brand-700);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 600;
+  display: grid;
+  place-items: center;
+}
+
+.help-step strong {
+  display: block;
+  font-size: 12.5px;
+  margin-bottom: 2px;
+}
+
+.help-step p {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+
+.help-statuses {
+  margin: 0;
+  display: grid;
+  gap: 10px;
+}
+
+.help-statuses dt {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--brand-700);
+}
+
+.help-statuses dd {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+}
+
+.help-note {
+  font-size: 12px;
+  margin-top: 12px;
+  line-height: 1.55;
+}
+
+.help-faq details {
+  border-top: 1px solid var(--lav-300);
+  padding: 10px 0;
+}
+
+.help-faq details:first-of-type {
+  border-top: 0;
+}
+
+.help-faq summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  list-style: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.help-faq summary::-webkit-details-marker {
+  display: none;
+}
+
+.help-faq summary::after {
+  content: '+';
+  color: var(--brand-600);
+}
+
+.help-faq details[open] summary::after {
+  content: '\2013';
+}
+
+.help-faq p {
+  margin: 8px 0 0;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-secondary);
+  max-width: 84ch;
+}
+
+.help-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 14px;
+}
+
+/* --- Reports over time ----------------------------------------------------- */
+.page-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+
+.trend-card {
+  margin: 16px 0;
+}
+
+.trend-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.trend-card-head h2 {
+  margin-bottom: 2px;
+}
+
+.trend-card-head p {
+  font-size: 12px;
+  margin: 0;
+}
+
+.trend-note {
+  font-size: 12px;
+  margin-top: 10px;
+  line-height: 1.55;
+}
+
+.trend svg {
+  width: 100%;
+  height: 190px;
+  display: block;
+  overflow: visible;
+}
+
+.trend-grid {
+  stroke: var(--lav-300);
+  stroke-width: 1;
+  stroke-dasharray: 3 5;
+}
+
+.trend-axis {
+  fill: var(--text-muted);
+  font-size: 9px;
+}
+
+.trend-line {
+  fill: none;
+  stroke: var(--brand-600);
+  stroke-width: 2;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.trend-area {
+  fill: rgba(124, 88, 184, 0.16);
+  stroke: none;
+}
+
+.trend-dot {
+  fill: var(--brand-700);
+  stroke: #fff;
+  stroke-width: 1;
+}
+
+.trend-caption {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-secondary);
+  margin-top: 6px;
+}
+
+.trend-empty {
+  padding: 28px 10px;
+  text-align: center;
+}
+
+/* --- Password rules -------------------------------------------------------- */
+.password-rules {
+  border-radius: 12px;
+  background: var(--lav-100);
+  border: 1px solid rgba(213, 184, 241, 0.6);
+  padding: 10px 12px;
+  margin-top: 8px;
+}
+
+.password-rules-title {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.5;
+  margin: 0 0 8px;
+}
+
+.password-rules ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 4px 14px;
+}
+
+.password-rules li {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.password-rules li.met {
+  color: var(--text-secondary);
+}
+
+.password-rule-mark {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 7px;
+  border: 1.5px solid var(--lav-300);
+  display: grid;
+  place-items: center;
+  color: #fff;
+}
+
+.password-rules li.met .password-rule-mark {
+  background: var(--brand-700);
+  border-color: var(--brand-700);
+}
+
+[data-theme='dark'] .password-rules {
+  background: var(--surface-input);
+}
+
+/* --- Export dialog --------------------------------------------------------- */
+.export-grid {
+  display: grid;
+  gap: 14px;
+}
+
+.export-block {
+  border: 1px solid var(--lav-300);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: #fff;
+}
+
+[data-theme='dark'] .export-block {
+  background: var(--surface-input);
+}
+
+.export-block h4 {
+  margin: 0 0 8px;
+  font-size: 12px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.export-copy {
+  font-size: 11.5px;
+  line-height: 1.5;
+  margin: 8px 0 0;
+}
+
+.export-chips,
+.export-format {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chip {
+  border: 1px solid var(--lav-300);
+  background: var(--lav-100);
+  color: var(--text-secondary);
+  border-radius: 999px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.chip.on {
+  background: var(--brand-700);
+  border-color: var(--brand-700);
+  color: #fff;
+}
+
+.export-period,
+.export-records,
+.export-filters {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+}
+
+.export-dates {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: 1fr 1fr;
+}
+
+.export-grid .field {
+  gap: 4px;
+}
+
+.export-grid .field > span {
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.export-columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+
+.export-count {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.export-preview {
+  display: grid;
+  gap: 10px;
+}
+
+.export-preview dl {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 3px 12px;
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: var(--lav-100);
+  font-size: 11.5px;
+}
+
+.export-preview dt {
+  color: var(--text-muted);
+}
+
+.export-preview dd {
+  margin: 0;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+
+.export-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex-wrap: wrap;
+  border-top: 1px solid var(--lav-300);
+  padding-top: 12px;
+}
+
+.export-actions .export-format {
+  margin-right: auto;
+}
+
+/* --- Demo accounts (sign-in) ----------------------------------------------- */
+.login-demo .demo-office {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px dashed rgba(213, 184, 241, 0.65);
+}
+
+.login-demo .demo-office-name {
+  display: block;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 2px;
+}
+
+.login-demo .demo-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  padding: 2px 0;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.login-demo .demo-row em {
+  display: block;
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.login-demo .demo-row code {
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.login-demo .demo-warning {
+  margin: 8px 0 0;
+  font-size: 10.5px;
+  line-height: 1.45;
+  color: #8a5a12;
+  background: rgba(251, 224, 192, 0.6);
+  border-radius: 8px;
+  padding: 6px 8px;
+}
+
+/* --- Sidebar drawer controls ----------------------------------------------- */
+/* The close control only exists on the small-screen drawer; on desktop the
+   collapse toggle already covers that job. */
+.sidebar-close {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .sidebar-close {
+    display: grid;
+    place-items: center;
+    width: 34px;
+    height: 34px;
+    margin-left: auto;
+    flex: none;
+    border-radius: 10px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.12);
+    color: #fff;
+    cursor: pointer;
+  }
+
+  .sidebar-head .sidebar-close {
+    order: 2;
+  }
+
+  .sidebar-head .sidebar-brand {
+    flex: 1;
+    min-width: 0;
+  }
+}
+
+/* Keyboard-only helper: present for assistive technology, out of sight. */
+.sr-only {
+  position: absolute !important;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible {
+  outline: 2px solid var(--brand-500);
+  outline-offset: 2px;
+}

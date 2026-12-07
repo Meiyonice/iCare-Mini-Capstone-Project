@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='systemsettings',
             name='recommendation_weights',
-            field=models.JSONField(default=accounts.models.default_recommendation_weights, help_text='Percent weights for expertise, workload, department, availability.'),
+            field=models.JSONField(default={'expertise': 35, 'workload': 30, 'department': 20, 'availability': 15}, help_text='Percent weights for expertise, workload, department, availability.'),
         ),
         migrations.AlterField(
             model_name='notification',

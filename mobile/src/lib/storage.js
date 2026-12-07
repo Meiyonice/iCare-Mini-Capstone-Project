@@ -2,46 +2,70 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 
 /**
- * Token storage.
+ * What the app keeps on the device.
  *
- * On a phone the tokens live in the OS keystore (expo-secure-store). In a
- * browser — `expo start --web`, used for quick UI checks — SecureStore does not
- * exist, so localStorage takes over. Every call is guarded: a storage failure
- * must never break sign-in, it only means the session is not persisted.
+ * Account tokens are deliberately NOT stored: they live in memory only, so
+ * closing the app ends the session (see lib/auth.jsx). A phone handed around a
+ * classroom then cannot open the last student's account without signing in
+ * again. The one value written here is the "welcome screen already shown" flag,
+ * which carries no personal data.
+ *
+ * On a phone values live in the OS keystore (expo-secure-store); in a browser —
+ * `expo start --web`, used for quick UI checks — localStorage takes over. Every
+ * call is guarded: a storage failure must never break sign-in, it only means
+ * the flag is forgotten and the welcome screen appears again.
  */
-const KEY = 'icare.session';
+const WELCOME_KEY = 'icare.welcomeSeen';
 
-export async function readSession() {
+// Written by earlier builds that memorised the session; erased on launch so an
+// upgraded install does not leave a usable refresh token in the keystore.
+const LEGACY_SESSION_KEY = 'icare.session';
+
+async function read(key) {
   try {
     if (Platform.OS === 'web') {
-      return globalThis.localStorage?.getItem(KEY) ?? null;
+      return globalThis.localStorage?.getItem(key) ?? null;
     }
-    return await SecureStore.getItemAsync(KEY);
+    return await SecureStore.getItemAsync(key);
   } catch {
     return null;
   }
 }
 
-export async function writeSession(value) {
+async function write(key, value) {
   try {
     if (Platform.OS === 'web') {
-      globalThis.localStorage?.setItem(KEY, value);
+      globalThis.localStorage?.setItem(key, value);
       return;
     }
-    await SecureStore.setItemAsync(KEY, value);
+    await SecureStore.setItemAsync(key, value);
   } catch {
-    // Not fatal: the user stays signed in for this app session only.
+    // Not fatal: the worst case is a welcome screen shown one extra time.
   }
 }
 
-export async function clearStoredSession() {
+async function remove(key) {
   try {
     if (Platform.OS === 'web') {
-      globalThis.localStorage?.removeItem(KEY);
+      globalThis.localStorage?.removeItem(key);
       return;
     }
-    await SecureStore.deleteItemAsync(KEY);
+    await SecureStore.deleteItemAsync(key);
   } catch {
-    // Ignore — clearing memory state is what actually signs the user out.
+    // Ignore — the token is gone from memory either way.
   }
+}
+
+/** Has this device already shown the first-run welcome screen? */
+export async function hasSeenWelcome() {
+  return (await read(WELCOME_KEY)) === '1';
+}
+
+export async function markWelcomeSeen() {
+  await write(WELCOME_KEY, '1');
+}
+
+/** Drop a session token left behind by a build that persisted it. */
+export async function clearLegacySession() {
+  await remove(LEGACY_SESSION_KEY);
 }

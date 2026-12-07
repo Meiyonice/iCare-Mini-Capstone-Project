@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../api/client';
 import DataTable from './DataTable';
+import ExportDialog from './ExportDialog';
+import Icon from './Icon';
 import Tooltip from './Tooltip';
 import { EmptyState, ErrorBanner } from './ui';
 
@@ -47,12 +49,12 @@ const KEY_LABELS = {
   student_id: 'student ID',
   is_escalation: 'escalated',
   is_active: 'active',
-  is_available: 'available',
-  safeguarding_approver: 'safeguarding approver',
   from_user: 'from account',
   to_user: 'to account',
   pk: 'record ID',
-  disclosure: 'disclosure request',
+  owning_department: 'responsible office',
+  department: 'office',
+  staff_involved: 'staff involved',
 };
 
 const STATUS_LABELS = {
@@ -66,8 +68,7 @@ const STATUS_LABELS = {
 
 const ROLE_LABELS = {
   student: 'Student',
-  personnel: 'Staff',
-  coordinator: 'Coordinator',
+  personnel: 'Department personnel',
   admin: 'Administrator',
 };
 
@@ -162,7 +163,10 @@ export default function LogTable({
   showCategory = false,
   restricted = false,
   emptyLabel = 'No entries match this filter.',
+  // When set, an Export button opens the shared export dialog for this data set.
+  exportKind = '',
 }) {
+  const [exporting, setExporting] = useState(false);
   const [logs, setLogs] = useState([]);
   const [count, setCount] = useState(0);
   const [page, setPage] = useState(1);
@@ -276,7 +280,24 @@ export default function LogTable({
             }}
           />
         </label>
+        {exportKind ? (
+          <button
+            type="button"
+            className="btn ghost small"
+            onClick={() => setExporting(true)}
+          >
+            <Icon name="download" size={14} /> Export
+          </button>
+        ) : null}
       </div>
+
+      {exportKind && exporting ? (
+        <ExportDialog
+          open
+          defaultKind={exportKind}
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
 
       <ErrorBanner message={error} />
       {restricted ? (

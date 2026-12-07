@@ -12,7 +12,7 @@ def client_ip(request):
 
 def category_for(action):
     """Group an action into the security, account, report or system trail."""
-    if action.startswith(("auth.", "security.", "disclosure.")):
+    if action.startswith(("auth.", "security.")):
         return AuditCategory.SECURITY
     if action.startswith(("user.", "role.", "account.")):
         return AuditCategory.ACCOUNT

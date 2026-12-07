@@ -84,6 +84,13 @@ def sanitise_attachment(upload):
         save_kwargs = {}
         image_format = "PNG" if suffix == ".png" else "WEBP"
 
+    # Pillow copies some markers (a JPEG comment, for example) from ``image.info``
+    # into the encoded file even when no metadata argument is passed. Dropping
+    # the mapping first is what actually makes the re-encode a clean image.
+    image.info = {}
+    if image_format == "JPEG":
+        save_kwargs["comment"] = b""
+
     buffer = BytesIO()
     # No exif=/icc_profile=/pnginfo= argument, so no metadata is carried over.
     image.save(buffer, format=image_format, **save_kwargs)

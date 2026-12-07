@@ -1,63 +1,52 @@
-"""Dashboard statistics, coordinator oversight and category management."""
+"""Dashboard statistics and administrator oversight.
 
-from collections import defaultdict
+Personnel see the numbers for their own office; an administrator sees every
+office and the caseload each one is carrying. There is no separate coordinator
+role any more: the oversight an office needs is either its own dashboard or the
+administrator's overview.
+"""
+
 from datetime import timedelta
 
-from django.db.models import Count, Min, Q
-from django.shortcuts import get_object_or_404
+from django.db.models import Count, Q
 from django.utils import timezone
-from django.utils.text import slugify
-from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.models import Role, STAFF_ROLES, SystemSettings, User
-from accounts.permissions import has_permission, role_codenames
-from audit.services import record
+from accounts.departments import DEPARTMENT_CODES, label as department_label
+from accounts.models import Role, SystemSettings, User
+from accounts.permissions import has_permission
 from reports.models import (
-    AssignmentAction,
-    AssignmentStatus,
-    Category,
+    CLOSED_REPORT_STATUSES,
+    OPEN_STATUSES,
+    InvolvementStatus,
     Priority,
     Report,
-    ReportAssignment,
+    ReportDepartment,
     ReportStatus,
-    ReportTransfer,
     ReportType,
-    TransferStatus,
 )
 from reports.permissions import (
     IsAdministrator,
-    IsCoordinatorOrAdmin,
     IsStaffMember,
     require_permission,
     scoped_reports,
 )
 from reports.serializers import (
-    CategorySerializer,
-    CategoryWriteSerializer,
-    ReportAssignmentSerializer,
-    ReportTransferSerializer,
+    DepartmentInvolvementSerializer,
     StaffReportListSerializer,
 )
 
-OPEN_STATUSES = [
-    ReportStatus.SUBMITTED,
-    ReportStatus.UNDER_REVIEW,
-    ReportStatus.IN_PROGRESS,
-    ReportStatus.AWAITING_INFO,
-]
-
 
 class ReportStatsView(APIView):
-    """Report analytics. Personnel see their scope, admins see everything."""
+    """Report analytics. Personnel see their scope, administrators see everything."""
 
     permission_classes = [IsStaffMember]
 
     def get(self, request):
         require_permission(
             request.user,
-            "dashboard.view_report_stats",
+            "dashboard.view",
             "Your role cannot view report statistics.",
         )
         queryset = scoped_reports(request.user)
@@ -73,21 +62,30 @@ class ReportStatsView(APIView):
         }
 
         categories = [
-            {"name": row["category__name"], "count": row["count"]}
-            for row in queryset.values("category__name")
-            .annotate(count=Count("id"))
+            {"name": row["categories__name"], "slug": row["categories__slug"], "count": row["count"]}
+            for row in queryset.values("categories__name", "categories__slug")
+            .annotate(count=Count("id", distinct=True))
             .order_by("-count")[:8]
         ]
 
-        recent = queryset.select_related("category", "assigned_to")[:6]
+        by_department = [
+            {
+                "department": row["owning_department"],
+                "label": department_label(row["owning_department"]),
+                "count": row["count"],
+            }
+            for row in queryset.values("owning_department")
+            .annotate(count=Count("id"))
+            .order_by("-count")
+        ]
+
+        recent = queryset.prefetch_related("categories", "involvements")[:6]
 
         settings_obj = SystemSettings.load()
         now = timezone.now()
-        ack_cutoff = now - timedelta(hours=settings_obj.acknowledge_within_hours)
+        response_cutoff = now - timedelta(hours=settings_obj.acknowledge_within_hours)
         follow_cutoff = now - timedelta(hours=settings_obj.followup_within_hours)
-        open_qs = queryset.exclude(
-            status__in=[ReportStatus.RESOLVED, ReportStatus.CLOSED]
-        )
+        open_qs = queryset.exclude(status__in=CLOSED_REPORT_STATUSES)
         by_priority = {
             row["priority"]: row["count"]
             for row in queryset.values("priority").annotate(count=Count("id"))
@@ -96,10 +94,6 @@ class ReportStatsView(APIView):
         return Response(
             {
                 "total": queryset.count(),
-                "unassigned": queryset.filter(assigned_to__isnull=True).count(),
-                "assigned_to_me": scoped_reports(request.user).filter(
-                    assigned_to=request.user
-                ).count(),
                 "open": open_qs.count(),
                 "submitted": by_status.get(ReportStatus.SUBMITTED, 0),
                 "under_review": by_status.get(ReportStatus.UNDER_REVIEW, 0),
@@ -112,18 +106,14 @@ class ReportStatsView(APIView):
                     messages__sender_role="student",
                     messages__read_by_staff_at__isnull=True,
                 ).distinct().count(),
-                "awaiting_acknowledgement": open_qs.filter(
-                    assigned_to__isnull=False,
-                    acknowledged_at__isnull=True,
-                ).count(),
-                "overdue_acknowledgement": open_qs.filter(
-                    assigned_to__isnull=False,
-                    acknowledged_at__isnull=True,
-                    assigned_at__lt=ack_cutoff,
+                # Still submitted and past the first-response target.
+                "overdue_response": open_qs.filter(
+                    status=ReportStatus.SUBMITTED, created_at__lt=response_cutoff
                 ).count(),
                 "overdue_followup": open_qs.filter(
                     last_activity_at__lt=follow_cutoff
                 ).count(),
+                "staff_involved": queryset.filter(staff_involved=True).count(),
                 "critical": open_qs.filter(priority=Priority.CRITICAL).count(),
                 "escalated": open_qs.filter(
                     priority__in=[Priority.CRITICAL, Priority.HIGH]
@@ -148,315 +138,118 @@ class ReportStatsView(APIView):
                     }
                     for key, label in Priority.choices
                 ],
-                "by_category": categories,
+                "by_category": [row for row in categories if row["name"]],
+                "by_department": by_department,
                 "recent": StaffReportListSerializer(
                     recent, many=True, context={"request": request}
                 ).data,
                 "scope": (
-                    "all"
-                    if request.user.role in {Role.ADMIN, Role.COORDINATOR}
-                    else "assigned_and_queue"
+                    "all" if request.user.role == Role.ADMIN else "own_department"
                 ),
-                "generated_at": timezone.now(),
-            }
-        )
-
-
-def _claim_capable_ids():
-    claim_roles = [role for role in STAFF_ROLES if "reports.claim" in role_codenames(role)]
-    return set(
-        User.objects.filter(
-            role__in=claim_roles, is_active=True, deleted_at__isnull=True
-        ).values_list("pk", flat=True)
-    )
-
-
-def _reports_without_eligible_claimer(unassigned_ids):
-    """Reports where every person who could claim them is named in them.
-
-    Computed with three queries rather than one per report, so the oversight
-    dashboard stays usable with a full caseload.
-    """
-    if not unassigned_ids:
-        return []
-    claimers = _claim_capable_ids()
-    if not claimers:
-        return list(unassigned_ids)
-
-    excluded = defaultdict(set)
-    through = Report.involved_staff.through
-    for report_id, user_id in through.objects.filter(
-        report_id__in=unassigned_ids
-    ).values_list("report_id", "user_id"):
-        excluded[report_id].add(user_id)
-
-    return [
-        report_id
-        for report_id in unassigned_ids
-        if not (claimers - excluded[report_id])
-    ]
-
-
-class CoordinatorOverviewView(APIView):
-    """Triage and oversight queues for coordinators (admins may also view).
-
-    Oversight never becomes a second assignment queue: the ordinary workflow is
-    still claiming from the pool. This view exists to notice problems — cases
-    nobody took, handlers who released repeatedly, transfers stuck waiting, and
-    reports no eligible person is left to handle.
-    """
-
-    permission_classes = [IsCoordinatorOrAdmin]
-
-    def get(self, request):
-        settings_obj = SystemSettings.load()
-        now = timezone.now()
-        ack_cutoff = now - timedelta(hours=settings_obj.acknowledge_within_hours)
-        follow_cutoff = now - timedelta(hours=settings_obj.followup_within_hours)
-        recent_cutoff = now - timedelta(days=30)
-
-        base = scoped_reports(request.user).select_related("category", "assigned_to")
-        open_qs = base.exclude(status__in=[ReportStatus.RESOLVED, ReportStatus.CLOSED])
-        unassigned = open_qs.filter(assigned_to__isnull=True)
-        awaiting_ack = open_qs.filter(
-            assigned_to__isnull=False, acknowledged_at__isnull=True
-        )
-        overdue_ack = awaiting_ack.filter(assigned_at__lt=ack_cutoff)
-        overdue_follow = open_qs.filter(last_activity_at__lt=follow_cutoff)
-        critical = open_qs.filter(priority__in=[Priority.CRITICAL, Priority.HIGH])
-        long_unassigned = unassigned.filter(created_at__lt=follow_cutoff)
-
-        pending_transfers = (
-            ReportTransfer.objects.filter(
-                report__in=base, status=TransferStatus.PENDING
-            )
-            .select_related("report", "from_user", "to_user", "requested_by")
-            .order_by("created_at")
-        )
-
-        released_recently = (
-            ReportAssignment.objects.filter(
-                report__in=base,
-                action=AssignmentAction.RELEASE,
-                created_at__gte=recent_cutoff,
-            )
-            .select_related("report", "from_user", "assigned_by")
-            .order_by("-created_at")
-        )
-
-        unassigned_ids = list(unassigned.values_list("pk", flat=True))
-        requires_independent_ids = _reports_without_eligible_claimer(unassigned_ids)
-        requires_independent = base.filter(pk__in=requires_independent_ids)
-
-        workload = (
-            User.objects.filter(
-                role__in=STAFF_ROLES,
-                is_active=True,
-                deleted_at__isnull=True,
-            )
-            .annotate(
-                open_cases=Count(
-                    "reports_assigned",
-                    filter=Q(reports_assigned__status__in=OPEN_STATUSES),
-                    distinct=True,
-                ),
-                resolved_cases=Count(
-                    "reports_assigned",
-                    filter=Q(reports_assigned__status=ReportStatus.RESOLVED),
-                    distinct=True,
-                ),
-                released_cases=Count(
-                    "assignments_ended",
-                    filter=Q(
-                        assignments_ended__action=AssignmentAction.RELEASE,
-                        assignments_ended__created_at__gte=recent_cutoff,
-                    ),
-                    distinct=True,
-                ),
-                transfers_accepted=Count(
-                    "assignments_made",
-                    filter=Q(
-                        assignments_made__action=AssignmentAction.TRANSFER_ACCEPT,
-                        assignments_made__created_at__gte=recent_cutoff,
-                    ),
-                    distinct=True,
-                ),
-                oldest_open_at=Min(
-                    "reports_assigned__assigned_at",
-                    filter=Q(reports_assigned__status__in=OPEN_STATUSES),
-                ),
-            )
-            .order_by("-open_cases", "full_name")
-        )
-
-        # Staff activity is shown as counts, never as a verdict. A single number
-        # cannot say whether a handler is neglecting a case.
-        staff_activity = [
-            {
-                "id": person.pk,
-                "username": person.username,
-                "full_name": person.display_name,
-                "role": person.role,
-                "role_label": person.get_role_display(),
-                "department": person.department,
-                "position": person.position,
-                "is_available": person.is_available,
-                "open_cases": person.open_cases,
-                "resolved_cases": person.resolved_cases,
-                "released_cases_30d": person.released_cases,
-                "transfers_accepted_30d": person.transfers_accepted,
-                # Age of the oldest case still open, not an average of nothing.
-                "oldest_open_case_days": (
-                    round((now - person.oldest_open_at).total_seconds() / 86400, 1)
-                    if person.oldest_open_at
-                    else None
-                ),
-            }
-            for person in workload
-        ]
-
-        recent_assignments = (
-            ReportAssignment.objects.filter(report__in=base)
-            .select_related("report", "from_user", "to_user", "assigned_by")[:12]
-        )
-
-        context = {"request": request}
-        return Response(
-            {
-                "counts": {
-                    "awaiting_triage": unassigned.count(),
-                    "unassigned": unassigned.count(),
-                    "awaiting_acknowledgement": awaiting_ack.count(),
-                    "overdue_acknowledgement": overdue_ack.count(),
-                    "overdue_followup": overdue_follow.count(),
-                    "critical_or_escalated": critical.count(),
-                    "pending_transfers": pending_transfers.count(),
-                    "released_last_30_days": released_recently.count(),
-                    "long_unassigned": long_unassigned.count(),
-                    "requires_independent_assignment": requires_independent.count(),
-                    "assigned": open_qs.filter(assigned_to__isnull=False).count(),
-                },
-                "awaiting_triage": StaffReportListSerializer(
-                    unassigned.order_by("created_at")[:10], many=True, context=context
-                ).data,
-                "overdue_acknowledgement": StaffReportListSerializer(
-                    overdue_ack.order_by("assigned_at")[:10], many=True, context=context
-                ).data,
-                "overdue_followup": StaffReportListSerializer(
-                    overdue_follow.order_by("last_activity_at")[:10],
-                    many=True,
-                    context=context,
-                ).data,
-                "long_unassigned": StaffReportListSerializer(
-                    long_unassigned.order_by("created_at")[:10],
-                    many=True,
-                    context=context,
-                ).data,
-                "requires_intervention": StaffReportListSerializer(
-                    requires_independent.order_by("created_at")[:10],
-                    many=True,
-                    context=context,
-                ).data,
-                "critical": StaffReportListSerializer(
-                    critical.order_by("-created_at")[:10], many=True, context=context
-                ).data,
-                "pending_transfers": ReportTransferSerializer(
-                    pending_transfers[:20], many=True, context=context
-                ).data,
-                "released": [
-                    {
-                        "id": row.pk,
-                        "report": row.report_id,
-                        "reference": f"#{row.report.report_number}",
-                        "title": row.report.title,
-                        "released_by": row.assigned_by.display_name
-                        if row.assigned_by
-                        else row.from_user.display_name
-                        if row.from_user
-                        else None,
-                        "reason": row.reason,
-                        "created_at": row.created_at,
-                    }
-                    for row in released_recently[:15]
-                ],
-                "recent_assignments": ReportAssignmentSerializer(
-                    recent_assignments, many=True
-                ).data,
-                "staff_activity": staff_activity,
-                "workload": staff_activity,
-                "sla": {
-                    "acknowledge_within_hours": settings_obj.acknowledge_within_hours,
-                    "followup_within_hours": settings_obj.followup_within_hours,
-                },
-                "capabilities": {
-                    "can_view_workload": has_permission(
-                        request.user, "oversight.view_workload"
-                    ),
-                    "can_view_pending_transfers": has_permission(
-                        request.user, "oversight.view_pending_transfers"
-                    ),
-                    "can_reassign": has_permission(request.user, "oversight.reassign"),
-                    "can_request_update": has_permission(
-                        request.user, "oversight.request_updates"
-                    ),
-                    "can_escalate": has_permission(
-                        request.user, "investigation.escalate"
-                    ),
-                },
+                "department": request.user.department,
+                "department_name": request.user.department_label,
                 "generated_at": now,
             }
         )
 
 
-class CategoryManageView(APIView):
-    """Administrators manage the category list."""
+class OversightOverviewView(APIView):
+    """Administrator view of every office: load, overdue cases and invitations.
+
+    Not a second work queue — the offices carry their own work. This is how the
+    administrator notices an office falling behind, or an invitation nobody has
+    answered, before a student has to chase it.
+    """
 
     permission_classes = [IsAdministrator]
 
     def get(self, request):
-        return Response(CategorySerializer(Category.objects.all(), many=True).data)
+        settings_obj = SystemSettings.load()
+        now = timezone.now()
+        response_cutoff = now - timedelta(hours=settings_obj.acknowledge_within_hours)
+        follow_cutoff = now - timedelta(hours=settings_obj.followup_within_hours)
 
-    def post(self, request):
-        serializer = CategoryWriteSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        name = serializer.validated_data["name"]
-        slug = (request.data.get("slug") or slugify(name))[:120] or "category"
-        base, suffix = slug, 2
-        while Category.objects.filter(slug=slug).exists():
-            slug = f"{base}-{suffix}"
-            suffix += 1
-        # `or` would turn an explicit order of 0 into "last", so check for None.
-        order = serializer.validated_data.get("order")
-        if order is None:
-            order = Category.objects.count() + 1
-        category = serializer.save(slug=slug, order=order)
-        record("category.created", actor=request.user, target=category, request=request)
-        return Response(CategorySerializer(category).data, status=status.HTTP_201_CREATED)
+        base = Report.objects.all()
+        open_qs = base.exclude(status__in=CLOSED_REPORT_STATUSES)
 
-
-class CategoryManageDetailView(APIView):
-    permission_classes = [IsAdministrator]
-
-    def patch(self, request, pk):
-        category = get_object_or_404(Category, pk=pk)
-        serializer = CategoryWriteSerializer(category, data=request.data, partial=True)
-        serializer.is_valid(raise_exception=True)
-        serializer.save()
-        record("category.updated", actor=request.user, target=category, request=request,
-               fields=sorted(request.data.keys()))
-        return Response(CategorySerializer(category).data)
-
-    def delete(self, request, pk):
-        category = get_object_or_404(Category, pk=pk)
-        if category.reports.exists():
-            # Reports reference this category; deactivate instead of orphaning.
-            category.is_active = False
-            category.save(update_fields=["is_active"])
-            record("category.deactivated", actor=request.user, target=category, request=request)
-            return Response(
-                {"detail": "This category is in use, so it was deactivated instead of deleted.",
-                 "is_active": False}
+        departments = []
+        for code in DEPARTMENT_CODES:
+            office = open_qs.filter(owning_department=code)
+            departments.append(
+                {
+                    "department": code,
+                    "label": department_label(code),
+                    "personnel": User.objects.filter(
+                        role__in=[Role.PERSONNEL, Role.ADMIN],
+                        department=code,
+                        is_active=True,
+                        deleted_at__isnull=True,
+                    ).count(),
+                    "open": office.count(),
+                    "new": office.filter(status=ReportStatus.SUBMITTED).count(),
+                    "overdue_response": office.filter(
+                        status=ReportStatus.SUBMITTED, created_at__lt=response_cutoff
+                    ).count(),
+                    "overdue_followup": office.filter(
+                        last_activity_at__lt=follow_cutoff
+                    ).count(),
+                    "coordinating": ReportDepartment.objects.filter(
+                        department=code,
+                        status=InvolvementStatus.ACTIVE,
+                    )
+                    .exclude(role="owner")
+                    .count(),
+                    "pending_invitations": ReportDepartment.objects.filter(
+                        department=code, status=InvolvementStatus.PENDING
+                    ).count(),
+                }
             )
-        category.delete()
-        record("category.deleted", actor=request.user, request=request, pk=pk)
-        return Response(status=status.HTTP_204_NO_CONTENT)
+
+        pending = (
+            ReportDepartment.objects.filter(status=InvolvementStatus.PENDING)
+            .select_related("report", "requested_by")
+            .order_by("created_at")
+        )
+
+        overdue = open_qs.filter(
+            Q(status=ReportStatus.SUBMITTED, created_at__lt=response_cutoff)
+            | Q(last_activity_at__lt=follow_cutoff)
+        ).prefetch_related("categories", "involvements").order_by("created_at")[:15]
+
+        context = {"request": request}
+        return Response(
+            {
+                "counts": {
+                    "open": open_qs.count(),
+                    "new": open_qs.filter(status=ReportStatus.SUBMITTED).count(),
+                    "overdue_response": open_qs.filter(
+                        status=ReportStatus.SUBMITTED, created_at__lt=response_cutoff
+                    ).count(),
+                    "overdue_followup": open_qs.filter(
+                        last_activity_at__lt=follow_cutoff
+                    ).count(),
+                    "staff_involved": open_qs.filter(staff_involved=True).count(),
+                    "pending_coordination": pending.count(),
+                    "coordinated_cases": ReportDepartment.objects.filter(
+                        status=InvolvementStatus.ACTIVE
+                    )
+                    .exclude(role="owner")
+                    .values("report")
+                    .distinct()
+                    .count(),
+                },
+                "departments": departments,
+                "pending_coordination": DepartmentInvolvementSerializer(
+                    pending[:15], many=True, context=context
+                ).data,
+                "overdue": StaffReportListSerializer(
+                    overdue, many=True, context=context
+                ).data,
+                "targets": {
+                    "acknowledge_within_hours": settings_obj.acknowledge_within_hours,
+                    "followup_within_hours": settings_obj.followup_within_hours,
+                },
+                "can_view_workload": has_permission(request.user, "oversight.monitor"),
+                "generated_at": now,
+            }
+        )

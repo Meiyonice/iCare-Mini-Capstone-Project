@@ -1,3 +1,16 @@
+"""Report domain model.
+
+A report is routed to an office when it is submitted, and the office owns it
+from then on. There is no per-person assignment: each office has a handful of
+personnel, and any of them may work its caseload. That removes the claim,
+release and transfer machinery entirely — a case cannot be stranded by somebody
+leaving, and it cannot be bounced between people.
+
+When a case genuinely needs a second office, that office is invited explicitly
+(``ReportDepartment``) and must accept before it can read the report. The owning
+office stays responsible throughout.
+"""
+
 import secrets
 import uuid
 from pathlib import Path
@@ -5,6 +18,7 @@ from pathlib import Path
 from django.db import models, transaction
 from django.utils import timezone
 
+from accounts.departments import Department
 from reports.validators import validate_attachment
 
 TRACKING_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no I/O/0/1 lookalikes
@@ -15,13 +29,13 @@ def generate_tracking_code(length=10):
     return "".join(chars[:5]) + "-" + "".join(chars[5:])
 
 
-def generate_secret_code(length=14):
-    """A one-time secret shown at submission; only its hash is stored."""
-    return "".join(secrets.choice(TRACKING_ALPHABET) for _ in range(length))
-
-
 class Category(models.Model):
-    """Report categories, managed by the administrator."""
+    """A report tag.
+
+    The list and its office mapping are defined in ``reports.catalog`` and
+    synchronised on migrate, so there is no category administration screen. The
+    rows exist because historical reports point at them.
+    """
 
     name = models.CharField(max_length=120, unique=True)
     slug = models.SlugField(max_length=120, unique=True)
@@ -32,9 +46,6 @@ class Category(models.Model):
     )
     order = models.PositiveSmallIntegerField(default=0)
     is_active = models.BooleanField(default=True)
-    # Used only as an assignment recommendation signal, never as an automatic
-    # routing rule.
-    default_department = models.CharField(max_length=120, blank=True)
 
     class Meta:
         ordering = ["order", "name"]
@@ -42,6 +53,13 @@ class Category(models.Model):
 
     def __str__(self):
         return self.name
+
+    @property
+    def departments(self):
+        from reports.catalog import CATEGORY_MAP
+
+        spec = CATEGORY_MAP.get(self.slug)
+        return list(spec["departments"]) if spec else []
 
 
 class ReportType(models.TextChoices):
@@ -62,23 +80,12 @@ class ReportStatus(models.TextChoices):
 # conversation is closed. This is the single definition used by the API.
 CLOSED_REPORT_STATUSES = {ReportStatus.RESOLVED, ReportStatus.CLOSED}
 
-
-class AssignmentStatus(models.TextChoices):
-    """Where a report sits in the *assignment* workflow.
-
-    Deliberately separate from ``ReportStatus`` (the investigation workflow):
-    releasing or transferring a report must never reset its investigation
-    progress, and moving a report to "in progress" must never look like a
-    change of handler.
-    """
-
-    UNASSIGNED = "unassigned", "Unassigned"
-    ASSIGNED = "assigned", "Assigned"
-    TRANSFER_PENDING = "transfer_pending", "Transfer pending"
-    REQUIRES_INDEPENDENT = (
-        "requires_independent",
-        "Requires independent assignment",
-    )
+OPEN_STATUSES = [
+    ReportStatus.SUBMITTED,
+    ReportStatus.UNDER_REVIEW,
+    ReportStatus.IN_PROGRESS,
+    ReportStatus.AWAITING_INFO,
+]
 
 
 class Priority(models.TextChoices):
@@ -103,12 +110,12 @@ class Report(models.Model):
     report_number = models.PositiveIntegerField(unique=True, editable=False)
     tracking_code = models.CharField(max_length=16, unique=True, editable=False)
 
-    # Anonymous credential: the student is shown this secret once at submission.
-    # Only a password hash is stored, so a database reader cannot recover it.
-    secret_hash = models.CharField(max_length=128, blank=True, editable=False)
-
     report_type = models.CharField(max_length=20, choices=ReportType.choices)
-    category = models.ForeignKey(Category, on_delete=models.PROTECT, related_name="reports")
+    # A report may concern more than one thing; every selected tag contributes
+    # its offices to the routing.
+    categories = models.ManyToManyField(
+        Category, related_name="reports", help_text="Tags chosen by the student."
+    )
 
     title = models.CharField(max_length=160)
     description = models.TextField(max_length=5000)
@@ -119,50 +126,27 @@ class Report(models.Model):
         max_length=10, choices=Priority.choices, default=Priority.NORMAL, db_index=True
     )
 
+    # The office responsible for the case. Set from the tags at submission and
+    # never changed afterwards: coordination adds offices, it does not move
+    # responsibility.
+    owning_department = models.CharField(
+        max_length=24,
+        choices=Department.choices,
+        db_index=True,
+        help_text="The office responsible for this report.",
+    )
+    # Routing rule: any concern involving school personnel is a Dean's Office
+    # case. The student reports it without naming anybody.
+    staff_involved = models.BooleanField(
+        default=False,
+        help_text="The concern involves a member of school personnel.",
+    )
+
     # Always stored, so the submitting student can see the report in My Reports
     # and hold a conversation. Staff-facing serializers never include it for
     # anonymous reports — see reports/serializers.py.
     submitted_by = models.ForeignKey(
         "accounts.User", on_delete=models.PROTECT, related_name="reports_submitted"
-    )
-    assigned_to = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="reports_assigned",
-    )
-    assigned_at = models.DateTimeField(
-        null=True, blank=True, help_text="When the current assignment was made."
-    )
-    # Assignment workflow state. Kept in step with ``assigned_to`` by
-    # reports.services so a report can never read as both assigned and poolable.
-    assignment_status = models.CharField(
-        max_length=24,
-        choices=AssignmentStatus.choices,
-        default=AssignmentStatus.UNASSIGNED,
-        db_index=True,
-    )
-    acknowledged_at = models.DateTimeField(
-        null=True, blank=True, help_text="When the assignee confirmed receipt."
-    )
-    acknowledged_by = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="reports_acknowledged",
-    )
-
-    # Report-specific exclusion list. Anyone named here must never see this
-    # report, even as an administrator, and cannot claim, receive or be
-    # notified about it. Set by the student at submission and never cleared by
-    # inactivity, role changes, release, transfer or oversight actions.
-    involved_staff = models.ManyToManyField(
-        "accounts.User",
-        blank=True,
-        related_name="reports_involved_in",
-        help_text="Staff members who are the subject of this report and must be excluded.",
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
@@ -176,7 +160,7 @@ class Report(models.Model):
         indexes = [
             models.Index(fields=["status", "-created_at"]),
             models.Index(fields=["report_type"]),
-            models.Index(fields=["assigned_to", "status"]),
+            models.Index(fields=["owning_department", "status"]),
         ]
 
     def __str__(self):
@@ -208,132 +192,83 @@ class Report(models.Model):
     def is_anonymous(self):
         return self.report_type == ReportType.ANONYMOUS
 
+    @property
+    def is_closed(self):
+        return self.status in CLOSED_REPORT_STATUSES
+
+    @property
+    def owning_department_label(self):
+        return dict(Department.choices).get(self.owning_department, self.owning_department)
+
+    @property
+    def category_names(self):
+        return [category.name for category in self.categories.all()]
+
     def touch(self):
         self.last_activity_at = timezone.now()
         self.save(update_fields=["last_activity_at", "updated_at"])
 
+    # --- departments -------------------------------------------------------
+    def active_department_codes(self):
+        return [
+            row.department
+            for row in self.involvements.all()
+            if row.status == InvolvementStatus.ACTIVE
+        ]
 
-class AssignmentAction(models.TextChoices):
-    """Why an assignment-history row exists."""
-
-    ASSIGN = "assign", "Assigned by oversight"
-    REASSIGN = "reassign", "Reassigned by oversight"
-    CLAIM = "claim", "Claimed from the pool"
-    RELEASE = "release", "Released to the pool"
-    TRANSFER_ACCEPT = "transfer_accept", "Transfer accepted"
+    def has_department(self, code):
+        if not code:
+            return False
+        return self.involvements.filter(
+            department=code, status=InvolvementStatus.ACTIVE
+        ).exists()
 
 
-class ReportAssignment(models.Model):
-    """Append-only assignment history. Reassignment never overwrites a row.
+class InvolvementStatus(models.TextChoices):
+    ACTIVE = "active", "Involved"
+    PENDING = "pending", "Awaiting acceptance"
+    DECLINED = "declined", "Declined"
 
-    The row whose ``ended_at`` is null is the report's active assignment. A
-    partial unique constraint allows exactly one of those per report, so two
-    simultaneously claimed assignments cannot both be stored even if two
-    requests race the report row update.
+
+class DepartmentRole(models.TextChoices):
+    OWNER = "owner", "Lead office"
+    COORDINATING = "coordinating", "Coordinating office"
+
+
+class ReportDepartment(models.Model):
+    """One office's involvement in one report.
+
+    A row exists from the moment the report is routed (status ``active``) or from
+    the moment another office asks for help (status ``pending``). Only an
+    ``active`` row grants access, so an invited office cannot read the report
+    until it accepts — and a declined invitation grants nothing at all.
     """
 
     report = models.ForeignKey(
-        Report, on_delete=models.CASCADE, related_name="assignment_history"
+        Report, on_delete=models.CASCADE, related_name="involvements"
     )
-    from_user = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="assignment_handoffs_from",
+    department = models.CharField(max_length=24, choices=Department.choices, db_index=True)
+    role = models.CharField(
+        max_length=16, choices=DepartmentRole.choices, default=DepartmentRole.COORDINATING
     )
-    to_user = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="assignment_handoffs_to",
+    status = models.CharField(
+        max_length=12,
+        choices=InvolvementStatus.choices,
+        default=InvolvementStatus.ACTIVE,
+        db_index=True,
     )
-    assigned_by = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="assignments_made",
-    )
-    assigned_by_name = models.CharField(max_length=150, blank=True)
-    action = models.CharField(
-        max_length=24, choices=AssignmentAction.choices, default=AssignmentAction.ASSIGN
-    )
-    reason = models.CharField(max_length=255, blank=True)
-    created_at = models.DateTimeField(auto_now_add=True)
-    # The assignment stays on the report's history after it ends; only the
-    # current one has no end timestamp.
-    ended_at = models.DateTimeField(null=True, blank=True)
-    ended_by = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="assignments_ended",
-    )
-    end_reason = models.CharField(max_length=255, blank=True)
 
-    class Meta:
-        ordering = ["-created_at"]
-        verbose_name = "Report assignment"
-        verbose_name_plural = "Report assignment history"
-        constraints = [
-            models.UniqueConstraint(
-                fields=["report"],
-                condition=models.Q(ended_at__isnull=True),
-                name="unique_active_assignment_per_report",
-            )
-        ]
-
-    def __str__(self):
-        target = self.to_user.display_name if self.to_user else "unassigned"
-        return f"#{self.report.report_number} → {target}"
-
-
-class TransferStatus(models.TextChoices):
-    PENDING = "pending", "Pending"
-    ACCEPTED = "accepted", "Accepted"
-    DECLINED = "declined", "Declined"
-    CANCELLED = "cancelled", "Cancelled"
-
-
-class ReportTransfer(models.Model):
-    """A request to move a report to another handler.
-
-    The current handler keeps the report while the request is pending; ownership
-    only changes when the recipient accepts. The partial unique constraint keeps
-    at most one pending request per report, so two transfers cannot race each
-    other into existence.
-    """
-
-    report = models.ForeignKey(Report, on_delete=models.CASCADE, related_name="transfers")
-    from_user = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="transfers_sent",
-    )
-    to_user = models.ForeignKey(
-        "accounts.User",
-        null=True,
-        blank=True,
-        on_delete=models.SET_NULL,
-        related_name="transfers_received",
-    )
+    # Who asked for this office and why. Empty for the offices the routing chose
+    # at submission, which nobody requested.
     requested_by = models.ForeignKey(
         "accounts.User",
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
-        related_name="transfers_requested",
+        related_name="coordination_requests_sent",
     )
-    reason = models.CharField(max_length=255)
-    status = models.CharField(
-        max_length=12, choices=TransferStatus.choices,
-        default=TransferStatus.PENDING, db_index=True,
-    )
+    reason = models.CharField(max_length=255, blank=True)
+
     created_at = models.DateTimeField(auto_now_add=True)
     decided_at = models.DateTimeField(null=True, blank=True)
     decided_by = models.ForeignKey(
@@ -341,29 +276,30 @@ class ReportTransfer(models.Model):
         null=True,
         blank=True,
         on_delete=models.SET_NULL,
-        related_name="transfer_decisions",
+        related_name="coordination_requests_decided",
     )
     decision_note = models.CharField(max_length=255, blank=True)
 
     class Meta:
-        ordering = ["-created_at"]
-        verbose_name = "Report transfer"
-        verbose_name_plural = "Report transfers"
+        ordering = ["created_at"]
+        verbose_name = "Report department"
+        verbose_name_plural = "Report departments"
         constraints = [
+            # One open involvement per office per report: no duplicate requests,
+            # and an accepted office cannot be invited again.
             models.UniqueConstraint(
-                fields=["report"],
-                condition=models.Q(status="pending"),
-                name="unique_pending_transfer_per_report",
+                fields=["report", "department"],
+                condition=models.Q(status__in=["active", "pending"]),
+                name="unique_open_department_per_report",
             )
         ]
-        indexes = [models.Index(fields=["status", "-created_at"])]
 
     def __str__(self):
-        return f"#{self.report.report_number} transfer ({self.status})"
+        return f"#{self.report.report_number} · {self.department} ({self.status})"
 
     @property
-    def is_pending(self):
-        return self.status == TransferStatus.PENDING
+    def department_label(self):
+        return dict(Department.choices).get(self.department, self.department)
 
 
 class ReportPriorityChange(models.Model):
@@ -435,6 +371,11 @@ class ReportMessage(models.Model):
         "accounts.User", null=True, blank=True, on_delete=models.SET_NULL
     )
     sender_role = models.CharField(max_length=16, choices=SenderRole.choices)
+    # The office the staff member replied from, so a coordinated thread still
+    # reads correctly ("Guidance Office") without exposing the person.
+    sender_department = models.CharField(
+        max_length=24, choices=Department.choices, blank=True
+    )
     # Snapshot so a deleted or renamed account still reads correctly in history.
     sender_name_snapshot = models.CharField(max_length=150, blank=True)
     body = models.TextField(max_length=5000)

@@ -71,6 +71,13 @@ const PATHS = {
   chevron: <path d="m6 9 6 6 6-6" />,
   'chevron-left': <path d="m14.5 5.5-6.5 6.5 6.5 6.5" />,
   'chevron-right': <path d="m9.5 5.5 6.5 6.5-6.5 6.5" />,
+  help: (
+    <>
+      <circle cx="12" cy="12" r="8.6" />
+      <path d="M9.6 9.3a2.5 2.5 0 1 1 3.4 2.3c-.7.3-1 .9-1 1.6v.4" />
+      <path d="M12 16.9h.01" />
+    </>
+  ),
   'chevron-up': <path d="m6 15 6-6 6 6" />,
   'chevron-down': <path d="m6 9 6 6 6-6" />,
   menu: <path d="M4 7h16M4 12h16M4 17h16" />,

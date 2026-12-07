@@ -8,8 +8,7 @@ import { EmptyState, ErrorBanner, Modal, formatDateTime } from '../components/ui
 
 const AUDIENCE_OPTIONS = [
   ['students', 'Students', 'Student accounts in the mobile app'],
-  ['staff', 'Staff', 'Staff accounts'],
-  ['coordinators', 'Coordinators', 'Coordinator accounts'],
+  ['staff', 'Department personnel', 'Personnel accounts, one office each'],
   ['administrators', 'Administrators', 'Administrator accounts'],
 ];
 
@@ -66,7 +65,7 @@ export default function AnnouncementDetailPage() {
   const [busy, setBusy] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState(BLANK);
-  // Staff and coordinators read announcements from their own inbox rather
+  // Personnel read announcements from their own inbox rather
   // than the administrator's management page.
   const backTo = isAdmin ? '/announcements' : '/notices';
   const backLabel = 'Back to announcements';

@@ -21,8 +21,7 @@ from accounts.models import Role
 
 class Audience(models.TextChoices):
     STUDENTS = "students", "Students"
-    STAFF = "staff", "Staff"
-    COORDINATORS = "coordinators", "Coordinators"
+    STAFF = "staff", "Department personnel"
     ADMINISTRATORS = "administrators", "Administrators"
 
 
@@ -30,13 +29,11 @@ class Audience(models.TextChoices):
 AUDIENCE_ORDER = tuple(Audience.values)
 ALL_AUDIENCES = AUDIENCE_ORDER
 
-# The roles each audience covers. "Staff" means the staff role specifically;
-# coordinators and administrators are separate groups (and everyone means all
-# four groups together).
+# The roles each audience covers. "Staff" means the personnel role
+# specifically; administrators are a separate group.
 AUDIENCE_ROLES = {
     Audience.STUDENTS: (Role.STUDENT,),
     Audience.STAFF: (Role.PERSONNEL,),
-    Audience.COORDINATORS: (Role.COORDINATOR,),
     Audience.ADMINISTRATORS: (Role.ADMIN,),
 }
 
@@ -139,7 +136,7 @@ class Announcement(models.Model):
         labels = [Audience(key).label for key in keys]
         if len(labels) == 1:
             return f"{labels[0]} only"
-        # Sentence case: "Students and staff", "Students, staff and coordinators".
+        # Sentence case: "Students and staff", "Students, staff and administrators".
         lowered = [labels[0]] + [label.lower() for label in labels[1:]]
         return f"{', '.join(lowered[:-1])} and {lowered[-1]}"
 

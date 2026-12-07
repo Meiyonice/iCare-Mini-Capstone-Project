@@ -1,14 +1,20 @@
 import re
 
 from django.contrib.auth.password_validation import validate_password
+from accounts.password_policy import stamp
 from django.db import transaction
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
+from accounts.departments import DEPARTMENT_CODES
 from accounts.models import ProfileChangeRequest, Role, User
 from accounts.services import sync_student_access
-from accounts.tickets import TicketError, read_registration_ticket
+from accounts.tickets import (
+    TicketError,
+    read_password_reset_ticket,
+    read_registration_ticket,
+)
 from sis.providers import SimulatedSISProvider
 
 
@@ -20,15 +26,16 @@ class MeSerializer(serializers.ModelSerializer):
     student = serializers.SerializerMethodField()
     unread_notifications = serializers.SerializerMethodField()
     avatar_url = serializers.SerializerMethodField()
+    department_name = serializers.CharField(source="department_label", read_only=True)
 
     class Meta:
         model = User
         fields = (
             "id", "username", "role", "role_label", "full_name",
             "access_state", "access_expires_at", "student", "department",
-            "position", "avatar_url", "must_change_password",
-            "unread_notifications", "safeguarding_approver", "is_available",
-            "contact_email", "contact_number", "theme_preference",
+            "department_name", "position", "avatar_url", "must_change_password",
+            "unread_notifications", "contact_email", "contact_number",
+            "theme_preference",
         )
 
     def get_student(self, obj):
@@ -130,6 +137,10 @@ class ProfileChangeRequestCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 {"requested_value": "Enter your full official name."}
             )
+        if field == ProfileChangeRequest.Field.DEPARTMENT and requested not in DEPARTMENT_CODES:
+            raise serializers.ValidationError(
+                {"requested_value": "Choose one of the school's offices."}
+            )
         if not requested:
             raise serializers.ValidationError(
                 {"requested_value": "Enter the value you are asking for."}
@@ -156,18 +167,17 @@ class SISVerifySerializer(serializers.Serializer):
 
 
 class RegisterSerializer(serializers.Serializer):
-    """Redeems a registration ticket and creates the iCare account."""
+    """Redeems a registration ticket and creates the iCare account.
+
+    The Account ID is not chosen: it is the Student ID the SIS just verified.
+    That gives the student one identifier they already carry, stops anyone from
+    claiming a staff-style ID (``ADM-…``, ``STF-…``) or another student's ID, and
+    means there is no forgotten username to recover.
+    """
 
     ticket = serializers.CharField()
-    username = serializers.CharField(max_length=150)
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
-
-    def validate_username(self, value):
-        value = value.strip()
-        if User.objects.filter(username__iexact=value).exists():
-            raise serializers.ValidationError("That Account ID is already taken.")
-        return value
 
     def validate(self, attrs):
         if attrs["password"] != attrs["password_confirm"]:
@@ -192,10 +202,28 @@ class RegisterSerializer(serializers.Serializer):
                 {"ticket": "This student is no longer eligible to create an iCare account."}
             )
 
-        # Password rules run against the chosen username so "ana123" / "ana1234"
-        # is rejected.
-        validate_password(attrs["password"], user=User(username=attrs["username"]))
+        username = (record.student_id or "").strip()
+        if not username:
+            raise serializers.ValidationError(
+                {"ticket": "That SIS record has no Student ID to use as an Account ID."}
+            )
+        if User.objects.filter(username__iexact=username).exists():
+            # Only reachable if a staff account was created with a
+            # student-looking ID by hand; never silently reuse the name.
+            raise serializers.ValidationError(
+                {
+                    "ticket": (
+                        "This Student ID cannot be issued as an Account ID because "
+                        "another account already uses it. Contact the Guidance Office."
+                    )
+                }
+            )
 
+        # Password rules run against the Account ID so a password equal to the
+        # Student ID is rejected.
+        validate_password(attrs["password"], user=User(username=username))
+
+        attrs["username"] = username
         attrs["record"] = record
         return attrs
 
@@ -209,6 +237,9 @@ class RegisterSerializer(serializers.Serializer):
             full_name=record.full_name,
             student_record=record,
         )
+        # The password just passed the current policy, so record that version.
+        stamp(user)
+        user.save(update_fields=["password_policy_version", "updated_at"])
         # Burn the ticket so it cannot be replayed.
         record.registration_nonce = ""
         record.save(update_fields=["registration_nonce", "updated_at"])
@@ -277,5 +308,66 @@ class ChangePasswordSerializer(serializers.Serializer):
         user = self.context["request"].user
         user.set_password(self.validated_data["new_password"])
         user.must_change_password = False
-        user.save(update_fields=["password", "must_change_password", "updated_at"])
+        stamp(user)
+        user.save(
+            update_fields=[
+                "password", "must_change_password", "password_policy_version", "updated_at",
+            ]
+        )
+        return user
+
+
+class StudentPasswordResetConfirmSerializer(serializers.Serializer):
+    """Step 2: redeem the reset ticket and set the new password."""
+
+    ticket = serializers.CharField()
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["new_password_confirm"]:
+            raise serializers.ValidationError(
+                {"new_password_confirm": "The two passwords do not match."}
+            )
+
+        try:
+            record = read_password_reset_ticket(attrs["ticket"])
+        except TicketError as exc:
+            raise serializers.ValidationError({"ticket": str(exc)}) from exc
+
+        user = record.linked_account
+        if user is None or user.deleted_at is not None:
+            raise serializers.ValidationError(
+                {"ticket": "That Student ID has no active iCare account."}
+            )
+        # Re-checked at redemption time: access may have ended since step 1.
+        if not user.has_active_access():
+            raise serializers.ValidationError(
+                {
+                    "ticket": (
+                        "Your iCare access has ended, so this password cannot be "
+                        "reset here. Contact the Guidance Office."
+                    )
+                }
+            )
+
+        validate_password(attrs["new_password"], user=user)
+        attrs["user"] = user
+        attrs["record"] = record
+        return attrs
+
+    def save(self, **kwargs):
+        user = self.validated_data["user"]
+        record = self.validated_data["record"]
+        user.set_password(self.validated_data["new_password"])
+        # The student chose this password themselves, so no forced change.
+        user.must_change_password = False
+        stamp(user)
+        user.save(
+            update_fields=[
+                "password", "must_change_password", "password_policy_version", "updated_at",
+            ]
+        )
+        record.recovery_nonce = ""
+        record.save(update_fields=["recovery_nonce", "updated_at"])
         return user

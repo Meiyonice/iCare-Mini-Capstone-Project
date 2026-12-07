@@ -2,30 +2,41 @@ import { createContext, useCallback, useContext, useEffect, useState } from 'rea
 
 import { api, errorMessage } from './api';
 import { getSession, setSession } from './session';
-import { clearStoredSession, readSession, writeSession } from './storage';
+import { clearLegacySession } from './storage';
 
 const AuthContext = createContext(null);
 
-// How long the splash waits for /api/auth/me/ before continuing. A phone that
-// cannot reach the Django server (off the Wi-Fi, server not started, firewall)
-// must still get to a screen; the request keeps running and is applied if it
-// lands later.
-const RESTORE_BUDGET_MS = 4000;
-
-const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
+/**
+ * The signed-in account for this run of the app.
+ *
+ * Tokens are held in memory only (`lib/session.js`) and never written to the
+ * device, so closing the app signs the user out: the next launch starts at the
+ * welcome or sign-in screen and nothing on the phone can be replayed later.
+ * That also removes the "restore the stored session before the first screen"
+ * problem the provider used to work around.
+ */
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const persist = useCallback(async (access, refresh) => {
-    setSession({ access, refresh });
-    await writeSession(JSON.stringify({ access, refresh }));
+  useEffect(() => {
+    let active = true;
+    // Nothing to restore; this only erases a token an older build may have
+    // kept in the keystore. The splash waits for it so the launch is ordered.
+    clearLegacySession().finally(() => {
+      if (active) setLoading(false);
+    });
+    return () => {
+      active = false;
+    };
   }, []);
 
-  const clear = useCallback(async () => {
+  const persist = useCallback((access, refresh) => {
+    setSession({ access, refresh });
+  }, []);
+
+  const clear = useCallback(() => {
     setSession({ access: null, refresh: null });
-    await clearStoredSession();
     setUser(null);
   }, []);
 
@@ -35,39 +46,8 @@ export function AuthProvider({ children }) {
       setUser(result.data);
       return result.data;
     }
-    if (result.status === 401) await clear();
+    if (result.status === 401) clear();
     return null;
-  }, [clear]);
-
-  useEffect(() => {
-    let active = true;
-    (async () => {
-      try {
-        const stored = await readSession();
-        if (stored) {
-          const parsed = JSON.parse(stored);
-          setSession(parsed);
-
-          const request = api('/api/auth/me/');
-          // Apply the answer whenever it arrives; only a 401 signs out, so a
-          // slow or unreachable server never costs the user their session.
-          request.then(async (result) => {
-            if (!active) return;
-            if (result.ok) setUser(result.data);
-            else if (result.status === 401) await clear();
-          });
-
-          await Promise.race([request, delay(RESTORE_BUDGET_MS)]);
-        }
-      } catch {
-        if (active) await clear();
-      } finally {
-        if (active) setLoading(false);
-      }
-    })();
-    return () => {
-      active = false;
-    };
   }, [clear]);
 
   const signIn = useCallback(
@@ -79,9 +59,11 @@ export function AuthProvider({ children }) {
       if (!result.ok) {
         return { ok: false, error: errorMessage(result.data, 'Unable to sign in.') };
       }
-      await persist(result.data.access, result.data.refresh);
+      persist(result.data.access, result.data.refresh);
       setUser(result.data.user);
-      return { ok: true };
+      // The caller needs the account to decide where to land: an account whose
+      // password predates the current policy must set a new one first.
+      return { ok: true, user: result.data.user };
     },
     [persist],
   );
@@ -92,9 +74,11 @@ export function AuthProvider({ children }) {
       if (!result.ok) {
         return { ok: false, error: errorMessage(result.data, 'Unable to create the account.') };
       }
-      await persist(result.data.access, result.data.refresh);
+      persist(result.data.access, result.data.refresh);
       setUser(result.data.user);
-      return { ok: true };
+      // The caller needs the account to decide where to land: an account whose
+      // password predates the current policy must set a new one first.
+      return { ok: true, user: result.data.user };
     },
     [persist],
   );
@@ -102,11 +86,11 @@ export function AuthProvider({ children }) {
   const signOut = useCallback(async () => {
     const { refresh } = getSession();
     if (refresh) {
-      // Best effort: the server blacklists the refresh token, but local
+      // Best effort: the server blacklists the refresh token, but the local
       // credentials are dropped even when the call fails (offline sign-out).
       await api('/api/auth/logout/', { method: 'POST', body: { refresh } });
     }
-    await clear();
+    clear();
   }, [clear]);
 
   return (

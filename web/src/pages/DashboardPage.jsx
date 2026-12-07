@@ -3,6 +3,9 @@ import { Link, useNavigate } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import DataTable from '../components/DataTable';
+import ExportDialog from '../components/ExportDialog';
+import Icon from '../components/Icon';
+import TrendChart from '../components/TrendChart';
 import {
   EmptyState,
   ErrorBanner,
@@ -20,14 +23,51 @@ export default function DashboardPage() {
   const navigate = useNavigate();
   const [stats, setStats] = useState(null);
   const [error, setError] = useState('');
+  // Invitations addressed to this office. They have to be actionable here: the
+  // report is not readable until the office accepts, so its own detail page
+  // cannot be where the decision is made.
+  const [invites, setInvites] = useState([]);
+  const [deciding, setDeciding] = useState(null);
+  const [range, setRange] = useState('this_month');
+  const [trend, setTrend] = useState(null);
+  const [exporting, setExporting] = useState(false);
+
+  const load = async () => {
+    const result = await api('/api/reports/stats/');
+    if (result.ok) setStats(result.data);
+    else setError(errorMessage(result.data, 'Could not load statistics.'));
+    const inbox = await api('/api/reports/staff/coordination/?direction=incoming');
+    if (inbox.ok) setInvites(inbox.data.results || []);
+  };
 
   useEffect(() => {
-    (async () => {
-      const result = await api('/api/reports/stats/');
-      if (result.ok) setStats(result.data);
-      else setError(errorMessage(result.data, 'Could not load statistics.'));
-    })();
+    load();
   }, []);
+
+  // The chart asks the API for the same period the reader picked; nothing is
+  // computed in the browser from a partial page of reports.
+  useEffect(() => {
+    (async () => {
+      const result = await api(`/api/reports/analytics/?period=${range}`);
+      if (result.ok) setTrend(result.data);
+    })();
+  }, [range]);
+
+  const decide = async (row, action) => {
+    setDeciding(row.id);
+    const result = await api(`/api/reports/staff/coordination/${row.id}/${action}/`, {
+      method: 'POST',
+      body: {},
+    });
+    setDeciding(null);
+    if (result.ok) {
+      setInvites((current) => current.filter((entry) => entry.id !== row.id));
+      // Accepting widens this office's scope, so the numbers are stale now.
+      load();
+    } else {
+      setError(errorMessage(result.data, 'Could not answer that coordination request.'));
+    }
+  };
 
   if (error) return <ErrorBanner message={error} />;
   if (!stats) return <EmptyState>Loading overview…</EmptyState>;
@@ -35,45 +75,136 @@ export default function DashboardPage() {
   const maxStatus = Math.max(...stats.by_status.map((item) => item.count), 1);
   const maxCategory = Math.max(...stats.by_category.map((item) => item.count), 1);
   const maxPriority = Math.max(...(stats.by_priority || []).map((item) => item.count), 1);
+  const maxDepartment = Math.max(
+    ...(stats.by_department || []).map((item) => item.count),
+    1,
+  );
 
   return (
     <>
+      {invites.length ? (
+        <section className="card" style={{ marginBottom: 16 }}>
+          <h2>Coordination requests for your office</h2>
+          <p className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
+            Accepting lets your office read the case and reply to the student. The office that
+            invited you stays responsible for it.
+          </p>
+          <div className="stack">
+            {invites.map((row) => (
+              <div className="queue-row" key={row.id}>
+                <span className="queue-copy">
+                  <strong>
+                    {row.report_reference} · {row.report_title}
+                  </strong>
+                  <span className="muted tiny">
+                    Asked by {row.requested_by_name || 'the responsible office'} · {row.reason}
+                  </span>
+                </span>
+                <span className="row" style={{ gap: 6 }}>
+                  <button
+                    className="btn small"
+                    type="button"
+                    disabled={deciding === row.id}
+                    onClick={() => decide(row, 'accept')}
+                  >
+                    Accept
+                  </button>
+                  <button
+                    className="btn ghost small"
+                    type="button"
+                    disabled={deciding === row.id}
+                    onClick={() => decide(row, 'decline')}
+                  >
+                    Decline
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
+      ) : null}
+
       <div className="stat-strip six">
         <StatCard
           label="Total in scope"
           value={stats.total}
-          hint="Reports you may see"
+          hint="Reports your office may see"
           to="/reports"
-        />
-        <StatCard
-          label="Unassigned"
-          value={stats.unassigned}
-          hint="Waiting for a handler"
-          to="/reports?assigned_to=unassigned"
-          // The brand fill appears only when there is work to pick up, so it
-          // always means "act here" rather than decorating a zero.
-          tone={stats.unassigned > 0 ? 'attention' : 'quiet'}
-        />
-        <StatCard
-          label="Assigned to me"
-          value={stats.assigned_to_me}
-          hint="Your caseload"
-          to="/reports?assigned_to=me"
         />
         <StatCard
           label="Open"
           value={stats.open}
           hint="Not resolved or closed"
           to={`/reports?status=${OPEN_STATUSES}`}
+          tone={stats.open > 0 ? 'attention' : 'quiet'}
         />
-        <StatCard label="Awaiting reply" value={stats.awaiting_reply} hint="Student replied last" />
+        <StatCard
+          label="Awaiting reply"
+          value={stats.awaiting_reply}
+          hint="Student replied last"
+        />
+        <StatCard
+          label="Staff involved"
+          value={stats.staff_involved || 0}
+          hint="Handled by the Dean's Office"
+        />
         <StatCard
           label="Resolved"
           value={stats.resolved}
           hint="Resolved, not yet closed"
           to="/reports?status=resolved"
         />
+        <StatCard
+          label="Overdue reply"
+          value={stats.overdue_response || 0}
+          hint="Past the first-response target"
+          to="/reports?status=submitted"
+        />
       </div>
+
+      <section className="card trend-card">
+        <div className="trend-card-head">
+          <div>
+            <h2>Reports over time</h2>
+            <p className="muted">
+              {trend?.range_label || 'Loading'} · counted on the day each report was submitted
+            </p>
+          </div>
+          <div className="row">
+            <label className="field inline">
+              <span className="sr-only">Period</span>
+              <select
+                className="input"
+                value={range}
+                onChange={(event) => setRange(event.target.value)}
+              >
+                <option value="this_week">This week</option>
+                <option value="this_month">This month</option>
+                <option value="last_month">Last month</option>
+                <option value="this_year">This year</option>
+                <option value="all_time">All time</option>
+              </select>
+            </label>
+            <button className="btn ghost small" type="button" onClick={() => setExporting(true)}>
+              <Icon name="download" size={15} /> Export
+            </button>
+          </div>
+        </div>
+        {trend ? (
+          <>
+            <TrendChart points={trend.points} label={trend.range_label} />
+            <p className="muted trend-note">
+              {trend.summary.total} reports in this period
+              {trend.summary.change_percent === null
+                ? ''
+                : ` · ${trend.summary.change_percent > 0 ? 'up' : trend.summary.change_percent < 0 ? 'down' : 'flat'} ${Math.abs(trend.summary.change_percent)}% between the two halves`}
+              . Exports include this graph for the chosen range.
+            </p>
+          </>
+        ) : (
+          <p className="muted">Loading the report trend…</p>
+        )}
+      </section>
 
       <div className="cols">
         <section className="card">
@@ -100,7 +231,7 @@ export default function DashboardPage() {
         </section>
 
         <section className="card">
-          <h2>Reports by category</h2>
+          <h2>Reports by tag</h2>
           {stats.by_category.length === 0 ? (
             <EmptyState>No reports yet.</EmptyState>
           ) : (
@@ -120,6 +251,23 @@ export default function DashboardPage() {
               </Link>
             ))
           )}
+
+          {stats.by_department?.length ? (
+            <>
+              <h2 style={{ marginTop: 20 }}>Reports by responsible office</h2>
+              {stats.by_department.map((item) => (
+                <div className="bar-row" key={item.department || 'unrouted'}>
+                  <span className="muted" title={item.label}>
+                    {item.label}
+                  </span>
+                  <div className="bar">
+                    <span style={{ width: `${(item.count / maxDepartment) * 100}%` }} />
+                  </div>
+                  <strong style={{ textAlign: 'right' }}>{item.count}</strong>
+                </div>
+              ))}
+            </>
+          ) : null}
 
           {stats.by_priority?.length ? (
             <>
@@ -159,7 +307,8 @@ export default function DashboardPage() {
             columns={[
               { key: 'reference', label: 'Reference' },
               { key: 'title', label: 'Title' },
-              { key: 'category', label: 'Category' },
+              { key: 'tags', label: 'Tags' },
+              { key: 'department', label: 'Office' },
               { key: 'type', label: 'Type' },
               { key: 'reporter', label: 'Reporter' },
               { key: 'status', label: 'Status' },
@@ -186,7 +335,10 @@ export default function DashboardPage() {
                   </Link>
                 </td>
                 <td>{report.title}</td>
-                <td className="muted">{report.category?.name}</td>
+                <td className="muted">
+                  {(report.categories || []).map((category) => category.name).join(', ')}
+                </td>
+                <td className="muted">{report.department_name}</td>
                 <td>
                   <TypePill type={report.report_type} />
                 </td>
@@ -200,6 +352,14 @@ export default function DashboardPage() {
           />
         )}
       </section>
+
+      {exporting ? (
+        <ExportDialog
+          open
+          defaultKind="dashboard"
+          onClose={() => setExporting(false)}
+        />
+      ) : null}
     </>
   );
 }

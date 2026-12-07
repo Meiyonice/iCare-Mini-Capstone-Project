@@ -1,7 +1,9 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 
 import logoPale from '../assets/brand/logo-pale.png';
+import { api } from '../api/client';
+import AnimatedWaves from '../components/AnimatedWaves';
 import Icon from '../components/Icon';
 import { ErrorBanner } from '../components/ui';
 import { useAuth } from '../auth/AuthContext';
@@ -27,7 +29,7 @@ function LockIcon() {
 const HIGHLIGHTS = [
   {
     title: 'Anonymous or confidential',
-    body: 'Students choose whether to share their name.',
+    body: 'Students choose whether to share their name — anonymity is absolute.',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <path d="M12 3.6 5.2 6.3v5.4c0 4 2.9 7.4 6.8 8.7 3.9-1.3 6.8-4.7 6.8-8.7V6.3Z" strokeLinejoin="round" />
@@ -37,7 +39,7 @@ const HIGHLIGHTS = [
   },
   {
     title: 'Every concern in one place',
-    body: 'Filters, statuses and assignment for the whole caseload.',
+    body: 'Each report is routed to the office that can act on it.',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <rect x="4" y="4.4" width="16" height="15.2" rx="3" />
@@ -47,7 +49,7 @@ const HIGHLIGHTS = [
   },
   {
     title: 'Accountable by design',
-    body: 'Decisions and changes are recorded in the audit log.',
+    body: 'Coordination between offices and every decision are on record.',
     icon: (
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true">
         <path d="M12 3.8 4.8 6.9v5c0 4.4 3 7.8 7.2 9.1 4.2-1.3 7.2-4.7 7.2-9.1v-5Z" strokeLinejoin="round" />
@@ -68,7 +70,22 @@ export default function LoginPage() {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const passwordChanged = new URLSearchParams(window.location.search).get('changed') === '1';
+  // The list is served by the backend and only exists in demo mode, so a real
+  // deployment never renders these credentials even if the bundle is public.
   const showDemo = !import.meta.env.PROD;
+  const [demo, setDemo] = useState(null);
+
+  useEffect(() => {
+    if (!showDemo) return undefined;
+    let mounted = true;
+    (async () => {
+      const result = await api('/api/auth/demo-accounts/');
+      if (mounted && result.ok) setDemo(result.data);
+    })();
+    return () => {
+      mounted = false;
+    };
+  }, [showDemo]);
 
   const onSubmit = async (event) => {
     event.preventDefault();
@@ -102,6 +119,7 @@ export default function LoginPage() {
   return (
     <div className="login-shell">
       <section className="login-art">
+        <AnimatedWaves />
         <div className="login-brand">
           <img src={logoPale} alt="" />
           <div>
@@ -226,21 +244,44 @@ export default function LoginPage() {
             )}
           </button>
 
-          {showDemo ? (
+          {showDemo && demo ? (
             <div className="login-demo">
               <strong>Demo accounts</strong>
-              <div className="row">
-                <span>Administrator</span>
-                <code>ADM-2026-001 · iCareAdmin@2026</code>
+              <div className="demo-row">
+                <span>
+                  Administrator
+                  <em>{demo.admin.department_name}</em>
+                </span>
+                <code>
+                  {demo.admin.username} · {demo.admin.password}
+                </code>
               </div>
-              <div className="row">
-                <span>Coordinator</span>
-                <code>CRD-2026-001 · Coordinator@2026</code>
+              {demo.departments.map((group) => (
+                <div className="demo-office" key={group.code}>
+                  <span className="demo-office-name">{group.label}</span>
+                  {group.accounts.map((account) => (
+                    <div className="demo-row" key={account.username}>
+                      <span>
+                        {account.role_label}
+                        <em>{account.position}</em>
+                      </span>
+                      <code>
+                        {account.username} · {account.password}
+                      </code>
+                    </div>
+                  ))}
+                </div>
+              ))}
+              <div className="demo-row">
+                <span>
+                  {demo.student.role_label}
+                  <em>{demo.student.full_name}</em>
+                </span>
+                <code>
+                  {demo.student.username} · {demo.student.password}
+                </code>
               </div>
-              <div className="row">
-                <span>Staff</span>
-                <code>STF-2026-0001 · Staff@2026</code>
-              </div>
+              <p className="demo-warning">{demo.notice}</p>
             </div>
           ) : null}
 

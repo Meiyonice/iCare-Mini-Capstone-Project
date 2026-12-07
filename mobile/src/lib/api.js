@@ -1,6 +1,5 @@
 import { API_URL } from './config';
 import { getSession, setSession } from './session';
-import { writeSession } from './storage';
 
 let refreshInFlight = null;
 
@@ -70,10 +69,8 @@ export async function api(path, options = {}) {
         refresh: refreshed.data.refresh || refresh,
       };
       setSession(next);
-      // The server blacklists a rotated refresh token, so the new one has to be
-      // stored too; otherwise the next app start reuses the dead token and the
-      // student is signed out.
-      writeSession(JSON.stringify(next));
+      // Held in memory only (the app signs out when it is closed), so the
+      // rotated token has nowhere to be written back to.
       result = await rawRequest(path, { ...options, token: next.access });
     }
   }

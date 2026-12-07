@@ -22,13 +22,29 @@ from accounts.models import Notification, Role, SystemSettings, User
 from sis.models import EnrollmentStatus
 
 # Account IDs follow the school's scheme: ADM-<year>-<3 digits> for
-# administrators, CRD-<year>-<3 digits> for coordinators and STF-<year>-<4
-# digits> for school personnel.
+# administrators and STF-<year>-<4 digits> for department personnel.
 ACCOUNT_ID_PREFIX = {
     Role.ADMIN: ("ADM", 3),
-    Role.COORDINATOR: ("CRD", 3),
     Role.PERSONNEL: ("STF", 4),
 }
+
+
+def revoke_sessions(user):
+    """Blacklist every refresh token the account still holds.
+
+    A password change must end existing sessions, not only gate new API calls:
+    otherwise a refresh token stolen before the change keeps working. Called by
+    the administrator reset and by the student's own SIS-verified reset so both
+    paths behave identically.
+    """
+    # Imported here: the token_blacklist app is not ready at module import.
+    from rest_framework_simplejwt.token_blacklist.models import (
+        BlacklistedToken,
+        OutstandingToken,
+    )
+
+    for token in OutstandingToken.objects.filter(user=user):
+        BlacklistedToken.objects.get_or_create(token=token)
 
 
 def next_account_id(role, year=None):

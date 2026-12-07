@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../api/client';
+import PasswordRules from '../components/PasswordRules';
+import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
 import DataTable from '../components/DataTable';
@@ -16,13 +18,10 @@ const BLANK_STAFF = {
   position: '',
   contact_email: '',
   contact_number: '',
-  safeguarding_approver: false,
-  is_available: true,
 };
 
 const ROLE_OPTIONS = [
-  ['personnel', 'Staff'],
-  ['coordinator', 'Coordinator'],
+  ['personnel', 'Department Personnel'],
   ['admin', 'Administrator'],
 ];
 
@@ -166,7 +165,6 @@ function ChangeRequestPanel() {
 function accountIdShape(role) {
   const year = new Date().getFullYear();
   if (role === 'admin') return `ADM-${year}-###`;
-  if (role === 'coordinator') return `CRD-${year}-###`;
   return `STF-${year}-####`;
 }
 
@@ -215,6 +213,16 @@ export default function PeoplePage() {
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(BLANK_STAFF);
   const [edit, setEdit] = useState(null);
+  // Offices are code-defined; the form picks one so an account can never be
+  // created in a department reports are not routed to.
+  const [offices, setOffices] = useState([]);
+
+  useEffect(() => {
+    (async () => {
+      const result = await api('/api/reports/departments/');
+      if (result.ok) setOffices(result.data);
+    })();
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -281,8 +289,6 @@ export default function PeoplePage() {
       contact_email: person.contact_email || '',
       contact_number: person.contact_number || '',
       is_active: person.is_active,
-      safeguarding_approver: Boolean(person.safeguarding_approver),
-      is_available: person.is_available !== false,
     });
     setError('');
     setModal(person);
@@ -290,6 +296,10 @@ export default function PeoplePage() {
 
   const createStaff = async (event) => {
     event.preventDefault();
+    if (!isStrongPassword(form.password)) {
+      setError('Choose a temporary password that meets every requirement listed under the field.');
+      return;
+    }
     setBusy(true);
     setError('');
     const result = await api('/api/manage/users/', { method: 'POST', body: form });
@@ -329,12 +339,6 @@ export default function PeoplePage() {
     if (!isSelf) {
       if (edit.role !== modal.role) payload.role = edit.role;
       if (edit.is_active !== modal.is_active) payload.is_active = edit.is_active;
-      if (edit.safeguarding_approver !== Boolean(modal.safeguarding_approver)) {
-        payload.safeguarding_approver = edit.safeguarding_approver;
-      }
-      if (edit.is_available !== (modal.is_available !== false)) {
-        payload.is_available = edit.is_available;
-      }
     }
     if (Object.keys(payload).length === 0) {
       setBusy(false);
@@ -655,29 +659,33 @@ export default function PeoplePage() {
                 id="p-role"
                 className="select"
                 value={form.role}
-                onChange={(event) => {
-                  const nextRole = event.target.value;
-                  setForm({
-                    ...form,
-                    role: nextRole,
-                    safeguarding_approver:
-                      nextRole === 'personnel' ? false : form.safeguarding_approver,
-                  });
-                }}
+                onChange={(event) => setForm({ ...form, role: event.target.value })}
               >
-                <option value="personnel">Staff</option>
-                <option value="coordinator">Coordinator</option>
-                <option value="admin">Administrator</option>
+                {ROLE_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field">
               <label htmlFor="p-dept">Department</label>
-              <input
+              <select
                 id="p-dept"
-                className="input"
+                className="select"
                 value={form.department}
                 onChange={(event) => setForm({ ...form, department: event.target.value })}
-              />
+              >
+                <option value="">Choose an office</option>
+                {offices.map((office) => (
+                  <option key={office.code} value={office.code}>
+                    {office.name}
+                  </option>
+                ))}
+              </select>
+              <span className="muted tiny">
+                Personnel see only the reports routed to this office.
+              </span>
             </div>
             <div className="field full">
               <label htmlFor="p-position">Position</label>
@@ -714,32 +722,19 @@ export default function PeoplePage() {
               />
             </div>
             <div className="field full">
-              <label className="login-check" style={{ fontWeight: 500 }}>
-                <input
-                  type="checkbox"
-                  checked={form.safeguarding_approver}
-                  onChange={(event) =>
-                    setForm({ ...form, safeguarding_approver: event.target.checked })
-                  }
-                  disabled={form.role === 'personnel'}
-                />
-                <span>
-                  Safeguarding approver — may approve anonymous identity disclosure requests
-                </span>
-              </label>
-            </div>
-            <div className="field full">
               <label htmlFor="p-password">Temporary password</label>
               <input
                 id="p-password"
                 className="input"
                 type="password"
+                autoComplete="new-password"
                 value={form.password}
                 onChange={(event) => setForm({ ...form, password: event.target.value })}
                 required
-                minLength={8}
+                minLength={12}
               />
               <span className="muted tiny">The account must change this at first sign-in.</span>
+              <PasswordRules value={form.password} showTitle={false} />
             </div>
             <div className="full row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" type="button" onClick={() => setModal(null)}>
@@ -777,20 +772,14 @@ export default function PeoplePage() {
                 id="e-role"
                 className="select"
                 value={edit.role}
-                onChange={(event) => {
-                  const nextRole = event.target.value;
-                  setEdit({
-                    ...edit,
-                    role: nextRole,
-                    safeguarding_approver:
-                      nextRole === 'personnel' ? false : edit.safeguarding_approver,
-                  });
-                }}
+                onChange={(event) => setEdit({ ...edit, role: event.target.value })}
                 disabled={modal.id === user?.id}
               >
-                <option value="personnel">Staff</option>
-                <option value="coordinator">Coordinator</option>
-                <option value="admin">Administrator</option>
+                {ROLE_OPTIONS.map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field">
@@ -808,13 +797,23 @@ export default function PeoplePage() {
             </div>
             <div className="field">
               <label htmlFor="e-dept">Department</label>
-              <input
+              <select
                 id="e-dept"
-                className="input"
+                className="select"
                 value={edit.department}
                 onChange={(event) => setEdit({ ...edit, department: event.target.value })}
                 disabled={modal.id === user?.id}
-              />
+              >
+                <option value="">No office</option>
+                {offices.map((office) => (
+                  <option key={office.code} value={office.code}>
+                    {office.name}
+                  </option>
+                ))}
+              </select>
+              <span className="muted tiny">
+                Changing it moves the person&apos;s case scope to the new office.
+              </span>
             </div>
             <div className="field">
               <label htmlFor="e-position">Position</label>
@@ -846,37 +845,7 @@ export default function PeoplePage() {
                 onChange={(event) => setEdit({ ...edit, contact_number: event.target.value })}
               />
             </div>
-            {modal.id !== user?.id ? (
-              <>
-                <div className="field full">
-                  <label className="login-check" style={{ fontWeight: 500 }}>
-                    <input
-                      type="checkbox"
-                      checked={edit.safeguarding_approver}
-                      onChange={(event) =>
-                        setEdit({ ...edit, safeguarding_approver: event.target.checked })
-                      }
-                      disabled={edit.role === 'personnel'}
-                    />
-                    <span>
-                      Safeguarding approver — may approve anonymous identity disclosure requests
-                    </span>
-                  </label>
-                </div>
-                <div className="field full">
-                  <label className="login-check" style={{ fontWeight: 500 }}>
-                    <input
-                      type="checkbox"
-                      checked={edit.is_available}
-                      onChange={(event) =>
-                        setEdit({ ...edit, is_available: event.target.checked })
-                      }
-                    />
-                    <span>Available for new assignment recommendations</span>
-                  </label>
-                </div>
-              </>
-            ) : null}
+
             {modal.id === user?.id ? (
               <p className="muted tiny full">
                 This is your own account. Name, department and position are official records:

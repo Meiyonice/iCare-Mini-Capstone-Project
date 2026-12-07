@@ -21,6 +21,10 @@ from sis.models import StudentRecord
 TICKET_SALT = "icare.sis.registration"
 TICKET_MAX_AGE_SECONDS = 15 * 60
 
+# Password recovery re-verifies the same school identity. A separate salt keeps
+# a registration ticket from being redeemed as a reset ticket (or the reverse).
+RESET_SALT = "icare.password.reset"
+
 
 class TicketError(Exception):
     """Raised when a ticket is expired, forged, replayed or otherwise unusable."""
@@ -56,5 +60,36 @@ def read_registration_ticket(ticket):
         raise TicketError(
             "This registration ticket has already been used. Please verify your "
             "Student ID again."
+        )
+    return record
+
+
+def issue_password_reset_ticket(record):
+    """Return (ticket, nonce, expires_in) for a verified password reset."""
+    nonce = secrets.token_urlsafe(16)
+    ticket = signing.dumps({"record": record.pk, "nonce": nonce}, salt=RESET_SALT)
+    return ticket, nonce, TICKET_MAX_AGE_SECONDS
+
+
+def read_password_reset_ticket(ticket):
+    """Validate a reset ticket and return the SIS record it points at."""
+    try:
+        payload = signing.loads(ticket, salt=RESET_SALT, max_age=TICKET_MAX_AGE_SECONDS)
+    except signing.SignatureExpired as exc:
+        raise TicketError(
+            "This reset window has expired. Verify your Student ID again."
+        ) from exc
+    except signing.BadSignature as exc:
+        raise TicketError("Invalid password reset ticket.") from exc
+
+    record = StudentRecord.objects.filter(pk=payload.get("record")).first()
+    stored_nonce = record.recovery_nonce if record else ""
+    supplied_nonce = payload.get("nonce", "")
+
+    if not record or not stored_nonce or not secrets.compare_digest(
+        stored_nonce, supplied_nonce
+    ):
+        raise TicketError(
+            "This reset ticket has already been used. Verify your Student ID again."
         )
     return record

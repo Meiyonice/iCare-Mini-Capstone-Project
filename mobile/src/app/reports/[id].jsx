@@ -92,7 +92,8 @@ export default function ReportDetailScreen() {
               <StatusPill status={report.status} label={report.status_label} />
             </View>
             <Text style={styles.category}>
-              {report.category?.name} · {report.type_label}
+              {(report.categories || []).map((entry) => entry.name).join(' · ')}
+              {report.type_label ? ` · ${report.type_label}` : ''}
             </Text>
             <Text style={styles.submitted}>Submitted {formatDate(report.created_at)}</Text>
 
@@ -125,6 +126,42 @@ export default function ReportDetailScreen() {
               </View>
             ) : null}
 
+            <Text style={styles.sectionTitle}>Progress</Text>
+
+            {/* What the status means and when it changed. The API leaves out
+                staff notes here on purpose, so this is safe for the reporter. */}
+            <View style={styles.card}>
+              {report.status_meaning ? (
+                <Text style={styles.statusMeaning}>{report.status_meaning}</Text>
+              ) : null}
+
+              {(report.status_timeline || []).length ? (
+                <View style={styles.timeline}>
+                  {report.status_timeline.map((entry, index) => (
+                    <View key={`${entry.status}-${index}`} style={styles.timelineRow}>
+                      <View style={styles.timelineMarker}>
+                        <View style={styles.timelineDot} />
+                        {index < report.status_timeline.length - 1 ? (
+                          <View style={styles.timelineLine} />
+                        ) : null}
+                      </View>
+                      <View style={styles.timelineBody}>
+                        <Text style={styles.timelineLabel}>{entry.label}</Text>
+                        <Text style={styles.timelineTime}>{formatDateTime(entry.at)}</Text>
+                        {entry.meaning ? (
+                          <Text style={styles.timelineMeaning}>{entry.meaning}</Text>
+                        ) : null}
+                      </View>
+                    </View>
+                  ))}
+                </View>
+              ) : (
+                <Text style={styles.noMessages}>
+                  Status changes will appear here as the office works on your report.
+                </Text>
+              )}
+            </View>
+
             <Text style={styles.sectionTitle}>Conversation</Text>
 
             {messages.length === 0 ? (
@@ -150,24 +187,36 @@ export default function ReportDetailScreen() {
             <ErrorBanner message={error} />
           </ScrollView>
 
-          <View style={styles.composer}>
-            <TextInput
-              style={styles.composerInput}
-              placeholder="Write a reply…"
-              placeholderTextColor={colors.textMuted}
-              value={body}
-              onChangeText={setBody}
-              multiline
-            />
-            <Pressable
-              onPress={send}
-              style={styles.sendButton}
-              disabled={sending || !body.trim()}
-              accessibilityLabel="Send reply"
-            >
-              <Ionicons name="send" size={18} color={colors.white} />
-            </Pressable>
-          </View>
+          {['resolved', 'closed'].includes(report.status) ? (
+            <View style={styles.closedNote}>
+              <Ionicons name="lock-closed-outline" size={16} color={colors.textMuted} />
+              <Text style={styles.closedNoteText}>
+                This conversation is closed because the report was{' '}
+                {report.status_label.toLowerCase()}. Submit a new report if you need
+                to raise it again.
+              </Text>
+            </View>
+          ) : (
+            <View style={styles.composer}>
+              <TextInput
+                style={styles.composerInput}
+                placeholder="Write a reply…"
+                placeholderTextColor={colors.textMuted}
+                value={body}
+                onChangeText={setBody}
+                multiline
+                accessibilityLabel="Reply to your case handler"
+              />
+              <Pressable
+                onPress={send}
+                style={styles.sendButton}
+                disabled={sending || !body.trim()}
+                accessibilityLabel="Send reply"
+              >
+                <Ionicons name="send" size={18} color={colors.white} />
+              </Pressable>
+            </View>
+          )}
         </KeyboardAvoidingView>
       )}
     </ScreenBackground>
@@ -225,6 +274,47 @@ const styles = StyleSheet.create({
     fontFamily: fonts.bold,
     color: colors.textPrimary,
   },
+  statusMeaning: {
+    fontSize: 13,
+    lineHeight: 20,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+  },
+  timeline: { gap: 0 },
+  timelineRow: { flexDirection: 'row', gap: 10 },
+  timelineMarker: { alignItems: 'center', width: 12 },
+  timelineDot: {
+    width: 9,
+    height: 9,
+    borderRadius: 5,
+    marginTop: 5,
+    backgroundColor: colors.brand600,
+  },
+  timelineLine: {
+    flex: 1,
+    width: 1.5,
+    marginTop: 2,
+    marginBottom: 2,
+    backgroundColor: colors.lav400,
+  },
+  timelineBody: { flex: 1, paddingBottom: 12, gap: 1 },
+  timelineLabel: {
+    fontSize: 12.5,
+    fontFamily: fonts.semi,
+    color: colors.textPrimary,
+  },
+  timelineTime: {
+    fontSize: 11,
+    fontFamily: fonts.regular,
+    color: colors.textMuted,
+  },
+  timelineMeaning: {
+    marginTop: 2,
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+  },
   noMessages: {
     fontSize: 13,
     fontFamily: fonts.regular,
@@ -247,6 +337,24 @@ const styles = StyleSheet.create({
   },
   bubbleBody: { fontSize: 14, fontFamily: fonts.regular, color: colors.textPrimary, lineHeight: 20 },
   bubbleTime: { marginTop: 4, fontSize: 10, fontFamily: fonts.regular, color: colors.textMuted },
+  closedNote: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: spacing.sm,
+    marginHorizontal: spacing.xl,
+    marginBottom: spacing.lg,
+    paddingVertical: spacing.md,
+    paddingHorizontal: spacing.lg,
+    borderRadius: radii.sm,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+  },
+  closedNoteText: {
+    flex: 1,
+    fontSize: 12,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
+    lineHeight: 18,
+  },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',

@@ -1,7 +1,9 @@
 from django.contrib.auth.password_validation import validate_password
 from rest_framework import serializers
 
+from accounts.departments import DEPARTMENT_CODES
 from accounts.models import Notification, Role, SystemSettings, User
+from accounts.password_policy import stamp
 from accounts.services import next_account_id
 
 
@@ -11,16 +13,16 @@ class ManagedUserSerializer(serializers.ModelSerializer):
     student_id = serializers.SerializerMethodField()
     avatar_url = serializers.SerializerMethodField()
     is_deleted = serializers.BooleanField(read_only=True)
+    department_name = serializers.CharField(source="department_label", read_only=True)
 
     class Meta:
         model = User
         fields = (
             "id", "username", "full_name", "role", "role_label", "is_active",
-            "department", "position", "access_state", "access_expires_at",
-            "student_id", "date_joined", "last_login", "avatar_url", "is_deleted",
-            "deleted_at", "deletion_reason", "must_change_password",
-            "safeguarding_approver", "is_available", "contact_email",
-            "contact_number",
+            "department", "department_name", "position", "access_state",
+            "access_expires_at", "student_id", "date_joined", "last_login",
+            "avatar_url", "is_deleted", "deleted_at", "deletion_reason",
+            "must_change_password", "contact_email", "contact_number",
         )
 
     def get_student_id(self, obj):
@@ -43,8 +45,7 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
         model = User
         fields = (
             "username", "full_name", "role", "department", "position", "password",
-            "safeguarding_approver", "is_available", "contact_email",
-            "contact_number",
+            "contact_email", "contact_number",
         )
 
     def validate_username(self, value):
@@ -60,17 +61,21 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_department(self, value):
+        if value and value not in DEPARTMENT_CODES:
+            raise serializers.ValidationError("Choose one of the school's offices.")
+        return value
+
     def validate_password(self, value):
         validate_password(value)
         return value
 
     def validate(self, attrs):
-        if attrs.get("safeguarding_approver") and attrs.get("role", Role.PERSONNEL) not in {
-            Role.ADMIN,
-            Role.COORDINATOR,
-        }:
+        # A personnel account works a department's caseload, so it needs an
+        # office; without one it could see nothing.
+        if attrs.get("role", Role.PERSONNEL) == Role.PERSONNEL and not attrs.get("department"):
             raise serializers.ValidationError(
-                {"safeguarding_approver": "Only administrators and coordinators can be approvers."}
+                {"department": "Choose the office this person works in."}
             )
         if not attrs.get("username"):
             attrs["username"] = next_account_id(attrs.get("role", Role.PERSONNEL))
@@ -81,6 +86,7 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
         user = User(**validated_data)
         user.set_password(password)
         user.must_change_password = True
+        stamp(user)
         if user.role == Role.ADMIN:
             user.is_staff = True
         user.save()
@@ -94,8 +100,7 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
         model = User
         fields = (
             "full_name", "role", "is_active", "department", "position", "password",
-            "safeguarding_approver", "is_available", "contact_email",
-            "contact_number",
+            "contact_email", "contact_number",
         )
 
     def validate_password(self, value):
@@ -109,15 +114,19 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_department(self, value):
+        if value and value not in DEPARTMENT_CODES:
+            raise serializers.ValidationError("Choose one of the school's offices.")
+        return value
+
     def validate(self, attrs):
         role = attrs.get("role", self.instance.role if self.instance else Role.PERSONNEL)
-        approver = attrs.get(
-            "safeguarding_approver",
-            self.instance.safeguarding_approver if self.instance else False,
+        department = attrs.get(
+            "department", self.instance.department if self.instance else ""
         )
-        if approver and role not in {Role.ADMIN, Role.COORDINATOR}:
+        if role == Role.PERSONNEL and not department:
             raise serializers.ValidationError(
-                {"safeguarding_approver": "Only administrators and coordinators can be approvers."}
+                {"department": "Choose the office this person works in."}
             )
         return attrs
 
@@ -128,6 +137,7 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
         if password:
             instance.set_password(password)
             instance.must_change_password = True
+            stamp(instance)
         # Role and Django-admin rights must never drift apart: a demoted
         # administrator keeps no /admin/ access.
         if instance.role == Role.ADMIN:
@@ -199,36 +209,12 @@ class SystemSettingsSerializer(serializers.ModelSerializer):
         fields = (
             "grace_days_graduated", "grace_days_dropped", "grace_days_expelled",
             "grace_days_other_termination", "notify_days_before",
-            "acknowledge_within_hours", "followup_within_hours",
-            "disclosure_access_hours", "recommendation_count",
-            "recommendation_weights", "updated_at",
+            "acknowledge_within_hours", "followup_within_hours", "updated_at",
         )
         read_only_fields = ("updated_at",)
 
     def validate_notify_days_before(self, value):
         return sorted(set(value), reverse=True)
-
-    def validate_recommendation_weights(self, value):
-        if not isinstance(value, dict):
-            raise serializers.ValidationError("Provide an object of four weights.")
-        allowed = {"expertise", "workload", "department", "availability"}
-        unknown = set(value) - allowed
-        if unknown:
-            raise serializers.ValidationError(
-                f"Unknown weight(s): {', '.join(sorted(unknown))}."
-            )
-        cleaned = {}
-        for key in allowed:
-            try:
-                number = int(value.get(key, 0))
-            except (TypeError, ValueError):
-                raise serializers.ValidationError(f"{key} must be a whole number.")
-            if number < 0 or number > 100:
-                raise serializers.ValidationError(f"{key} must be between 0 and 100.")
-            cleaned[key] = number
-        if sum(cleaned.values()) <= 0:
-            raise serializers.ValidationError("At least one weight must be above zero.")
-        return cleaned
 
 
 class NotificationSerializer(serializers.ModelSerializer):

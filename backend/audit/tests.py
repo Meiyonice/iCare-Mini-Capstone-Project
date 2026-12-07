@@ -18,11 +18,11 @@ class AuditServiceTests(TestCase):
         category = Category.objects.get_or_create(slug="harassment", defaults={"name": "Harassment"})[0]
         report = Report.objects.create(
             report_type=ReportType.ANONYMOUS,
-            category=category,
             title="Anonymous concern",
             description="A detailed description that is long enough.",
             submitted_by=student,
         )
+        report.categories.set([category])
 
         entry = record("report.created", actor=student, target=report)
         self.assertIsNone(entry.actor_id)
@@ -41,11 +41,11 @@ class AuditServiceTests(TestCase):
         category = Category.objects.get_or_create(slug="safety", defaults={"name": "Safety"})[0]
         report = Report.objects.create(
             report_type=ReportType.CONFIDENTIAL,
-            category=category,
             title="Named concern",
             description="A detailed description that is long enough.",
             submitted_by=student,
         )
+        report.categories.set([category])
 
         entry = record("report.created", actor=student, target=report)
         self.assertEqual(entry.actor_id, student.pk)

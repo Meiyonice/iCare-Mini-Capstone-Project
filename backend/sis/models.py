@@ -43,6 +43,11 @@ class StudentRecord(models.Model):
     # only ever create one iCare account.
     registration_nonce = models.CharField(max_length=64, blank=True, editable=False)
 
+    # Same idea for a password reset started from the login screen: verifying
+    # the school password issues a short-lived ticket, and redeeming it clears
+    # this nonce so the ticket cannot be used twice.
+    recovery_nonce = models.CharField(max_length=64, blank=True, editable=False)
+
     enrollment_status = models.CharField(
         max_length=32,
         choices=EnrollmentStatus.choices,

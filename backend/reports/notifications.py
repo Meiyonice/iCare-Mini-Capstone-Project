@@ -1,33 +1,48 @@
-"""Assignment notifications, with exclusions enforced in one place.
+"""Report notifications.
 
-Every notification about a report passes through :func:`notify`, which refuses
-to deliver to someone excluded from that report. That single guard is what keeps
-an excluded administrator from learning that the report exists because a bell
-icon told them.
+Every notification about a report passes through :func:`notify`, which refuses to
+deliver to an office that is not involved and to a disabled account. That single
+guard is what keeps the bell honest: it can only ever announce work the reader
+may actually open.
 """
 
 from accounts.models import Notification, Role, User
 from accounts.permissions import has_permission
-from reports.permissions import is_excluded
 
-# Which notification permission covers each kind. A permission the role lacks
-# suppresses the notification, so an administrator can switch a whole class of
-# alerts off for a role without touching the workflow.
+# Which capability covers each kind. A role without it is not notified, so a
+# class of alerts can never reach somebody who cannot follow it up.
 KIND_PERMISSIONS = {
-    Notification.Kind.POOL_REPORT_AVAILABLE: "notifications.assignment",
-    Notification.Kind.REPORT_ASSIGNED: "notifications.assignment",
-    Notification.Kind.REPORT_CLAIMED: "notifications.assignment",
-    Notification.Kind.REPORT_RELEASED: "notifications.assignment",
-    Notification.Kind.TRANSFER_REQUESTED: "notifications.transfer",
-    Notification.Kind.TRANSFER_ACCEPTED: "notifications.transfer",
-    Notification.Kind.TRANSFER_DECLINED: "notifications.transfer",
-    Notification.Kind.TRANSFER_CANCELLED: "notifications.transfer",
-    # An update request is delivered to the *handler*, so it follows the
-    # assignment notification permission rather than the oversight one.
-    Notification.Kind.STAFF_UPDATE_REQUESTED: "notifications.assignment",
-    Notification.Kind.REPORT_NEEDS_INDEPENDENT: "notifications.oversight",
-    Notification.Kind.REASSIGNMENT: "notifications.assignment",
+    Notification.Kind.NEW_REPORT: "reports.view",
+    Notification.Kind.REPORT_UPDATE: "reports.view",
+    Notification.Kind.NEW_MESSAGE: "reports.view",
+    Notification.Kind.COORDINATION_REQUESTED: "reports.decide_coordination",
+    Notification.Kind.COORDINATION_ACCEPTED: "reports.view",
+    Notification.Kind.COORDINATION_DECLINED: "reports.view",
+    Notification.Kind.REPORT_OVERDUE: "oversight.monitor",
+    Notification.Kind.CRITICAL_ESCALATION: "oversight.monitor",
 }
+
+
+def _may_see(report, user):
+    """Department scope, with one deliberate exception.
+
+    An office that has been *invited* to coordinate is told about it (that is
+    how the invitation reaches them) even though reading the report still waits
+    for their acceptance.
+    """
+    if report is None:
+        return True
+    from reports.models import InvolvementStatus
+    from reports.permissions import can_view_report, department_of
+
+    if can_view_report(user, report):
+        return True
+    code = department_of(user)
+    if not code:
+        return False
+    return report.involvements.filter(
+        department=code, status=InvolvementStatus.PENDING
+    ).exists()
 
 
 def notify(user, kind, title, body="", report=None, dedupe_key=None):
@@ -36,11 +51,16 @@ def notify(user, kind, title, body="", report=None, dedupe_key=None):
         return None
     if not getattr(user, "is_active", True) or getattr(user, "is_deleted", False):
         return None
-    if report is not None and is_excluded(user, report):
-        # Hard rule: an excluded person is never told the report exists.
+    if report is not None and not _may_see(report, user):
         return None
+    # Capability gating is a staff concern: a student's own report updates are
+    # never filtered by a staff capability they do not have.
     permission = KIND_PERMISSIONS.get(kind)
-    if permission and not has_permission(user, permission):
+    if (
+        permission
+        and getattr(user, "role", None) != Role.STUDENT
+        and not has_permission(user, permission)
+    ):
         return None
     return Notification.objects.create(
         user=user,
@@ -52,50 +72,21 @@ def notify(user, kind, title, body="", report=None, dedupe_key=None):
     )
 
 
-def _audience(roles, report=None, permission=None):
-    from accounts.permissions import role_codenames
-
-    queryset = User.objects.filter(
-        role__in=roles, is_active=True, deleted_at__isnull=True
+def notify_department(department_code, kind, title, body="", report=None):
+    """Tell the active personnel of one office, and nobody else."""
+    if not department_code:
+        return []
+    people = User.objects.filter(
+        role__in=[Role.PERSONNEL, Role.ADMIN],
+        department=department_code,
+        is_active=True,
+        deleted_at__isnull=True,
     )
-    if report is not None:
-        queryset = queryset.exclude(reports_involved_in=report)
-    if permission:
-        allowed = [role for role in roles if permission in role_codenames(role)]
-        queryset = queryset.filter(role__in=allowed)
-    return queryset
+    return [notify(person, kind, title, body, report) for person in people]
 
 
 def notify_admins(kind, title, body="", report=None):
-    for admin in _audience([Role.ADMIN], report):
+    for admin in User.objects.filter(
+        role=Role.ADMIN, is_active=True, deleted_at__isnull=True
+    ):
         notify(admin, kind, title, body, report)
-
-
-def notify_coordinators(kind, title, body="", report=None, dedupe_key=None):
-    for coordinator in _audience([Role.COORDINATOR], report):
-        notify(
-            coordinator,
-            kind,
-            title,
-            body,
-            report,
-            dedupe_key=f"{dedupe_key}:{coordinator.pk}" if dedupe_key else None,
-        )
-
-
-def notify_claimants(kind, title, body="", report=None):
-    """Everyone whose role may claim reports, minus anyone excluded from it."""
-    from accounts.models import STAFF_ROLES
-
-    for person in _audience(
-        list(STAFF_ROLES), report, permission="reports.view_unassigned"
-    ):
-        notify(person, kind, title, body, report)
-
-
-def notify_oversight(kind, title, body="", report=None):
-    """Coordinators and administrators who may monitor assignments."""
-    for person in _audience(
-        [Role.COORDINATOR, Role.ADMIN], report, permission="oversight.monitor_assignments"
-    ):
-        notify(person, kind, title, body, report)

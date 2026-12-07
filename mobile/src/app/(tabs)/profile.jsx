@@ -43,20 +43,13 @@ export default function ProfileScreen() {
   const onAccountSettings = () => {
     Alert.alert(
       'Account settings',
-      'Your iCare account was created from your school record. Contact your school staff to change your name, student ID, or password.',
+      'Your iCare account comes from your school record. Contact your school staff to change your name or Student ID. To change your password, use Change Password below.',
     );
   };
 
-  const onPasscode = () => {
-    Alert.alert('App passcode', 'An app passcode will be available in a later build.');
-  };
-
-  const onHelp = () => {
-    Alert.alert(
-      'Help & Support',
-      "Reach the iCare team through your school's guidance office, or open a report and reply there to follow up.",
-    );
-  };
+  // Help has its own screen now: the alert could not hold the status meanings,
+  // the anonymity rules and the FAQ without becoming unreadable.
+  const onHelp = () => router.push('/help');
 
   const onAbout = () => {
     Alert.alert(
@@ -67,7 +60,14 @@ export default function ProfileScreen() {
 
   const rows = [
     { key: 'settings', icon: 'settings-outline', label: 'Account Settings', onPress: onAccountSettings },
-    { key: 'passcode', icon: 'lock-closed-outline', label: 'App Passcode', onPress: onPasscode },
+    {
+      key: 'password',
+      icon: 'lock-closed-outline',
+      label: 'Change Password',
+      // Signed in, so the current password is the proof; the SIS-verified reset
+      // stays on the sign-in screen for students who cannot get in.
+      onPress: () => router.push('/(auth)/change-password'),
+    },
     {
       key: 'notifications',
       icon: 'notifications-outline',

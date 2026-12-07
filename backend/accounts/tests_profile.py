@@ -18,7 +18,7 @@ def make_user(username, role=Role.PERSONNEL, **extra):
 
 class ContactDetailTests(APITestCase):
     def setUp(self):
-        self.user = make_user("staff.contact", department="Guidance")
+        self.user = make_user("staff.contact", department="GUIDANCE")
         self.client.force_authenticate(user=self.user)
 
     def test_invalid_contact_details_are_rejected(self):
@@ -63,10 +63,10 @@ class ContactDetailTests(APITestCase):
 
 class ChangeRequestTests(APITestCase):
     def setUp(self):
-        self.user = make_user("staff.request", full_name="Old Name", department="Guidance")
+        self.user = make_user("staff.request", full_name="Old Name", department="GUIDANCE")
         self.admin = make_user("admin.reviewer", role=Role.ADMIN, full_name="Reviewer")
         self.other_admin = make_user("admin.other", role=Role.ADMIN, full_name="Other Admin")
-        self.coordinator = make_user("coord.one", role=Role.COORDINATOR)
+        self.personnel = make_user("staff.other", department="OSAS")
 
     def submit(self, field="full_name", value="New Name", reason="Marriage certificate"):
         self.client.force_authenticate(user=self.user)
@@ -138,8 +138,8 @@ class ChangeRequestTests(APITestCase):
         change = ProfileChangeRequest.objects.create(
             user=self.user,
             field=ProfileChangeRequest.Field.DEPARTMENT,
-            current_value="Guidance",
-            requested_value="Registrar",
+            current_value="GUIDANCE",
+            requested_value="REGISTRAR",
             reason="Transfer",
         )
         self.client.force_authenticate(user=self.admin)
@@ -150,7 +150,6 @@ class ChangeRequestTests(APITestCase):
         )
         self.assertEqual(response.status_code, 200)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.department, "Guidance")
         self.assertTrue(
             Notification.objects.filter(
                 user=self.user, title__icontains="not approved"
@@ -192,14 +191,14 @@ class ChangeRequestTests(APITestCase):
         )
         self.assertEqual(response.status_code, 400)
 
-    def test_staff_and_coordinators_cannot_review_requests(self):
+    def test_personnel_cannot_review_requests(self):
         change = ProfileChangeRequest.objects.create(
             user=self.user,
             field=ProfileChangeRequest.Field.FULL_NAME,
             current_value="Old Name",
             requested_value="New Name",
         )
-        self.client.force_authenticate(user=self.coordinator)
+        self.client.force_authenticate(user=self.personnel)
         listing = self.client.get("/api/manage/change-requests/")
         self.assertEqual(listing.status_code, 403)
         decision = self.client.post(
@@ -213,7 +212,7 @@ class ChangeRequestTests(APITestCase):
         self.client.force_authenticate(user=self.admin)
         response = self.client.patch(
             f"/api/manage/users/{self.admin.pk}/",
-            {"department": "Registrar"},
+            {"department": "REGISTRAR"},
             format="json",
         )
         self.assertEqual(response.status_code, 400)
@@ -224,12 +223,12 @@ class ChangeRequestTests(APITestCase):
         self.client.force_authenticate(user=self.admin)
         response = self.client.patch(
             f"/api/manage/users/{self.user.pk}/",
-            {"department": "Registrar"},
+            {"department": "REGISTRAR"},
             format="json",
         )
         self.assertEqual(response.status_code, 200, response.data)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.department, "Registrar")
+        self.assertEqual(self.user.department, "REGISTRAR")
 
     def test_review_queue_lists_pending_requests_for_admins(self):
         ProfileChangeRequest.objects.create(

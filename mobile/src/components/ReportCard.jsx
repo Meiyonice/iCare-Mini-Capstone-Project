@@ -15,7 +15,7 @@ export default function ReportCard({ report, onPress }) {
     >
       <View style={styles.iconWrap}>
         <Ionicons
-          name={categoryIcon(report.category?.icon)}
+          name={categoryIcon(report.categories?.[0]?.icon)}
           size={22}
           color={colors.brand700}
         />
@@ -28,6 +28,11 @@ export default function ReportCard({ report, onPress }) {
           </Text>
           <StatusPill status={report.status} label={report.status_label} compact />
         </View>
+        {report.title ? (
+          <Text style={styles.headline} numberOfLines={1}>
+            {report.title}
+          </Text>
+        ) : null}
         <Text style={styles.date}>{formatDate(report.created_at)}</Text>
       </View>
 
@@ -58,6 +63,12 @@ const styles = StyleSheet.create({
   },
   body: { flex: 1 },
   titleRow: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap' },
+  headline: {
+    marginTop: 2,
+    fontSize: 13,
+    fontFamily: fonts.medium,
+    color: colors.textSecondary,
+  },
   title: {
     fontSize: 15,
     fontFamily: fonts.semi,

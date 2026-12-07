@@ -23,7 +23,6 @@ class AnnouncementTests(APITestCase):
     def setUp(self):
         self.admin = make_user("admin.ann", role=Role.ADMIN)
         self.admin2 = make_user("admin.ann2", role=Role.ADMIN)
-        self.coordinator = make_user("coord.ann", role=Role.COORDINATOR)
         self.staff = make_user("staff.ann")
         self.staff2 = make_user("staff.ann2")
         self.student = make_user("student.ann", role=Role.STUDENT)
@@ -55,28 +54,27 @@ class AnnouncementTests(APITestCase):
         self.assertEqual(announcement.audience_label, "All users")
         self.assertEqual(
             self.notification_users(announcement),
-            {self.admin.pk, self.admin2.pk, self.coordinator.pk, self.staff.pk,
-             self.staff2.pk, self.student.pk},
+            {self.admin.pk, self.admin2.pk, self.staff.pk, self.staff2.pk, self.student.pk},
         )
         notification = Notification.objects.get(user=self.staff)
         self.assertEqual(notification.kind, Notification.Kind.MAINTENANCE)
         self.assertIn("Saturday", notification.body)
 
-    def test_staff_only_audience_excludes_coordinators_and_admins(self):
+    def test_personnel_only_audience_excludes_students_and_admins(self):
         self.create(audiences=[Audience.STAFF])
         announcement = Announcement.objects.get()
         self.assertEqual(self.notification_users(announcement), {self.staff.pk, self.staff2.pk})
-        self.assertEqual(announcement.audience_label, "Staff only")
+        self.assertEqual(announcement.audience_label, "Department personnel only")
 
     def test_students_only_audience(self):
         self.create(audiences=[Audience.STUDENTS])
         announcement = Announcement.objects.get()
         self.assertEqual(self.notification_users(announcement), {self.student.pk})
 
-    def test_coordinators_only_audience(self):
-        self.create(audiences=[Audience.COORDINATORS])
+    def test_administrators_only_audience(self):
+        self.create(audiences=[Audience.ADMINISTRATORS])
         announcement = Announcement.objects.get()
-        self.assertEqual(self.notification_users(announcement), {self.coordinator.pk})
+        self.assertEqual(self.notification_users(announcement), {self.admin.pk, self.admin2.pk})
 
     def test_multiple_audiences_are_combined(self):
         self.create(audiences=[Audience.STUDENTS, Audience.STAFF])
@@ -85,7 +83,7 @@ class AnnouncementTests(APITestCase):
             self.notification_users(announcement),
             {self.student.pk, self.staff.pk, self.staff2.pk},
         )
-        self.assertEqual(announcement.audience_label, "Students and staff")
+        self.assertEqual(announcement.audience_label, "Students and department personnel")
         self.assertEqual(
             announcement.audience_list, [Audience.STUDENTS, Audience.STAFF]
         )
@@ -109,8 +107,8 @@ class AnnouncementTests(APITestCase):
         after = Notification.objects.filter(announcement_id=announcement.pk).count()
         self.assertEqual(before, after)
 
-    def test_staff_and_coordinators_cannot_create_announcements(self):
-        for user in (self.staff, self.coordinator):
+    def test_personnel_cannot_create_announcements(self):
+        for user in (self.staff, self.staff2):
             self.client.force_authenticate(user=user)
             response = self.client.post(
                 "/api/announcements/",
@@ -127,7 +125,7 @@ class AnnouncementTests(APITestCase):
     def test_non_recipient_cannot_read_the_announcement(self):
         self.create(audiences=[Audience.STAFF])
         announcement = Announcement.objects.get()
-        self.client.force_authenticate(user=self.coordinator)
+        self.client.force_authenticate(user=self.student)
         self.assertEqual(
             self.client.get(f"/api/announcements/{announcement.pk}/").status_code, 404
         )
@@ -293,7 +291,7 @@ class AnnouncementTests(APITestCase):
     def test_only_administrators_can_revoke(self):
         self.create()
         announcement = Announcement.objects.get()
-        self.client.force_authenticate(user=self.coordinator)
+        self.client.force_authenticate(user=self.staff)
         response = self.client.post(f"/api/announcements/{announcement.pk}/revoke/")
         self.assertEqual(response.status_code, 403)
         announcement.refresh_from_db()

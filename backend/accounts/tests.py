@@ -1,15 +1,20 @@
 from datetime import datetime, time, timedelta
 from io import BytesIO
 
+from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase
 from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient, APITestCase
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import RefreshToken
 
 from accounts.models import Notification, Role, SystemSettings, User
-from accounts.services import create_access_notifications
+from accounts.services import create_access_notifications, sync_student_access
+from accounts.tickets import issue_registration_ticket
 from audit.models import AuditCategory, AuditLog
+from sis.models import EnrollmentStatus, StudentRecord
 
 
 def make_user(username, role=Role.PERSONNEL, **extra):
@@ -223,7 +228,7 @@ class AccountLifecycleTests(APITestCase):
             {
                 "full_name": "New Counselor",
                 "role": "personnel",
-                "department": "Guidance",
+                "department": "GUIDANCE",
                 "position": "Counselor",
                 "password": "StrongPass!2026",
             },
@@ -297,7 +302,7 @@ class AccountLifecycleTests(APITestCase):
             f"/api/manage/users/{self.admin.pk}/",
             {
                 "full_name": self.admin.full_name,
-                "department": "Guidance Office",
+                "department": "GUIDANCE",
                 "position": "School Head",
                 "role": "admin",
                 "is_active": True,
@@ -328,44 +333,48 @@ class AccountLifecycleTests(APITestCase):
         self.admin.refresh_from_db()
         self.assertEqual(self.admin.contact_number, "+63 917 000 0000")
 
-    def test_admin_cannot_change_own_role_or_safeguarding_flag(self):
+    def test_admin_cannot_change_own_role(self):
         response = self.client.patch(
             f"/api/manage/users/{self.admin.pk}/", {"role": "personnel"}, format="json"
         )
         self.assertEqual(response.status_code, 400)
-        response = self.client.patch(
-            f"/api/manage/users/{self.admin.pk}/",
-            {"safeguarding_approver": True},
-            format="json",
-        )
-        self.assertEqual(response.status_code, 400)
 
-    def test_coordinator_account_id_uses_crd_prefix(self):
+    def test_personnel_account_id_uses_the_stf_prefix(self):
         response = self.client.post(
             "/api/manage/users/",
             {
-                "full_name": "New Coordinator",
+                "full_name": "New Personnel",
+                "role": "personnel",
+                "department": "OSAS",
+                "password": "StrongPass!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertRegex(response.data["username"], r"^STF-\d{4}-\d{4}$")
+
+    def test_a_removed_role_or_unknown_department_is_refused(self):
+        retired = self.client.post(
+            "/api/manage/users/",
+            {
+                "full_name": "Retired Role",
                 "role": "coordinator",
                 "password": "StrongPass!2026",
             },
             format="json",
         )
-        self.assertEqual(response.status_code, 201)
-        self.assertRegex(response.data["username"], r"^CRD-\d{4}-\d{3}$")
-
-    def test_safeguarding_approver_requires_staff_role(self):
-        response = self.client.post(
+        self.assertEqual(retired.status_code, 400)
+        unknown_office = self.client.post(
             "/api/manage/users/",
             {
-                "full_name": "Not An Approver",
+                "full_name": "Unknown Office",
                 "role": "personnel",
+                "department": "Guidance",
                 "password": "StrongPass!2026",
-                "safeguarding_approver": True,
             },
             format="json",
         )
-        self.assertEqual(response.status_code, 400)
-        self.assertIn("safeguarding_approver", response.data)
+        self.assertEqual(unknown_office.status_code, 400)
 
     def test_password_reset_returns_temporary_password_and_forces_change(self):
         response = self.client.post(f"/api/manage/users/{self.staff.pk}/reset-password/")
@@ -489,3 +498,136 @@ class AccessNotificationTests(TestCase):
             ).count(),
             1,
         )
+
+
+class StudentAccountTests(APITestCase):
+    """Students sign in with the Student ID the SIS verified."""
+
+    def setUp(self):
+        # The auth throttle budget is shared with sign-in; a test that makes
+        # several requests must not inherit another test's counter.
+        cache.clear()
+        self.record = StudentRecord.objects.create(
+            student_id="2023-00145",
+            full_name="Ana Reyes",
+            program="BS Information Technology",
+            enrollment_status=EnrollmentStatus.ACTIVE,
+        )
+        self.record.set_sis_password("SisPass!2026")
+        self.record.save(update_fields=["sis_password_hash", "updated_at"])
+
+    def issue(self):
+        ticket, nonce, _ = issue_registration_ticket(self.record)
+        self.record.registration_nonce = nonce
+        self.record.save(update_fields=["registration_nonce", "updated_at"])
+        return ticket
+
+    def register(self, password="Careful!2026Pass"):
+        return self.client.post(
+            "/api/auth/register/",
+            {
+                "ticket": self.issue(),
+                "password": password,
+                "password_confirm": password,
+            },
+            format="json",
+        )
+
+    def make_account(self, password="Careful!2026Pass"):
+        user = User.objects.create_user(
+            username=self.record.student_id,
+            password=password,
+            role=Role.STUDENT,
+            full_name=self.record.full_name,
+            student_record=self.record,
+        )
+        return sync_student_access(user)
+
+    def test_registration_issues_the_student_id_as_the_account_id(self):
+        response = self.register()
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["user"]["username"], "2023-00145")
+        self.assertEqual(
+            User.objects.get(username="2023-00145").student_record_id,
+            self.record.pk,
+        )
+
+    def test_password_reset_verifies_with_the_school_password(self):
+        user = self.make_account()
+        # An existing session, to prove the reset ends it.
+        RefreshToken.for_user(user)
+
+        wrong = self.client.post(
+            "/api/auth/password/reset/",
+            {"student_id": "2023-00145", "sis_password": "not-it"},
+            format="json",
+        )
+        self.assertEqual(wrong.status_code, 400)
+
+        start = self.client.post(
+            "/api/auth/password/reset/",
+            {"student_id": "2023-00145", "sis_password": "SisPass!2026"},
+            format="json",
+        )
+        self.assertEqual(start.status_code, 200, start.data)
+        # The answer doubles as the forgotten-username path.
+        self.assertEqual(start.data["account_id"], "2023-00145")
+
+        done = self.client.post(
+            "/api/auth/password/reset/confirm/",
+            {
+                "ticket": start.data["ticket"],
+                "new_password": "BrandNew!2026Pass",
+                "new_password_confirm": "BrandNew!2026Pass",
+            },
+            format="json",
+        )
+        self.assertEqual(done.status_code, 200, done.data)
+
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("BrandNew!2026Pass"))
+        self.assertFalse(user.must_change_password)
+        self.assertTrue(BlacklistedToken.objects.filter(token__user=user).exists())
+
+        login = self.client.post(
+            "/api/auth/login/",
+            {"username": "2023-00145", "password": "BrandNew!2026Pass"},
+            format="json",
+        )
+        self.assertEqual(login.status_code, 200)
+
+        # Redeeming the same ticket twice is refused.
+        replay = self.client.post(
+            "/api/auth/password/reset/confirm/",
+            {
+                "ticket": start.data["ticket"],
+                "new_password": "Another!2026Pass",
+                "new_password_confirm": "Another!2026Pass",
+            },
+            format="json",
+        )
+        self.assertEqual(replay.status_code, 400)
+
+    def test_reset_is_refused_once_student_access_has_ended(self):
+        user = self.make_account()
+        user.access_expires_at = timezone.now() - timedelta(days=1)
+        user.access_disabled_at = timezone.now()
+        user.save(
+            update_fields=["access_expires_at", "access_disabled_at", "updated_at"]
+        )
+
+        response = self.client.post(
+            "/api/auth/password/reset/",
+            {"student_id": "2023-00145", "sis_password": "SisPass!2026"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+
+    def test_reset_is_refused_for_a_student_id_without_an_account(self):
+        response = self.client.post(
+            "/api/auth/password/reset/",
+            {"student_id": "2023-00145", "sis_password": "SisPass!2026"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data.get("code"), "no_account")
