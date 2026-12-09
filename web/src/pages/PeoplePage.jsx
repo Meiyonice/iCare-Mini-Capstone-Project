@@ -1,13 +1,21 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../api/client';
+import PasswordField from '../components/PasswordField';
 import PasswordRules from '../components/PasswordRules';
 import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
 import DataTable from '../components/DataTable';
 import Icon from '../components/Icon';
-import { EmptyState, ErrorBanner, Modal, formatDate } from '../components/ui';
+import {
+  EmptyState,
+  ErrorBanner,
+  Modal,
+  formatDate,
+  formatDateTimeFull,
+  formatDateTimeShort,
+} from '../components/ui';
 
 const BLANK_STAFF = {
   username: '',
@@ -297,7 +305,7 @@ export default function PeoplePage() {
   const createStaff = async (event) => {
     event.preventDefault();
     if (!isStrongPassword(form.password)) {
-      setError('Choose a temporary password that meets every requirement listed under the field.');
+      setError('Choose an initial password that meets every requirement listed under the field.');
       return;
     }
     setBusy(true);
@@ -366,18 +374,6 @@ export default function PeoplePage() {
       load();
     } else {
       setError(errorMessage(result.data, 'Could not update the account.'));
-    }
-  };
-
-  const resetPassword = async (person) => {
-    if (!window.confirm(`Reset the password for ${person.full_name}?`)) return;
-    const result = await api(`/api/manage/users/${person.id}/reset-password/`, { method: 'POST' });
-    if (result.ok) {
-      setNotice(
-        `Temporary password for ${person.username}: ${result.data.temporary_password} — the account must change it at next sign-in.`,
-      );
-    } else {
-      setError(errorMessage(result.data, 'Could not reset the password.'));
     }
   };
 
@@ -493,38 +489,47 @@ export default function PeoplePage() {
         </EmptyState>
       ) : tab === 'students' ? (
         <DataTable
-          minWidth={920}
+          minWidth={760}
           maxHeight="66vh"
           groupByDate={false}
           columns={[
-            { key: 'student_id', label: 'Student ID' },
-            { key: 'name', label: 'Name' },
+            { key: 'student', label: 'Student' },
             { key: 'program', label: 'Program' },
             { key: 'enrollment', label: 'Enrollment' },
-            { key: 'effective', label: 'Effective' },
             { key: 'access', label: 'Access' },
-            { key: 'ends', label: 'Access ends' },
           ]}
           rows={data.results}
           renderRow={(student) => {
             const tone = ACCESS_TONES[student.access_state] || ACCESS_TONES.active;
             return (
               <tr key={student.id} style={{ cursor: 'default' }}>
-                <td className="mono">{student.student_id}</td>
-                <td>{student.full_name || student.username}</td>
+                <td>
+                  <span className="person-name">
+                    <strong>{student.full_name || student.username}</strong>
+                  </span>
+                  <span className="muted mono">{student.student_id}</span>
+                </td>
                 <td className="muted">
                   {student.program || '—'}
                   {student.year_level ? ` · ${student.year_level}` : ''}
                 </td>
-                <td className="muted">{student.enrollment_status_label || '—'}</td>
-                <td className="muted">{formatDate(student.status_effective_date)}</td>
+                <td>
+                  <span className="muted">{student.enrollment_status_label || '—'}</span>
+                  {student.status_effective_date ? (
+                    <span className="muted cell-note">
+                      Effective {formatDate(student.status_effective_date)}
+                    </span>
+                  ) : null}
+                </td>
                 <td>
                   <span className="pill" style={{ background: tone.bg, color: tone.fg }}>
                     {student.access_state}
                   </span>
-                </td>
-                <td className="muted">
-                  {student.access_expires_at ? formatDate(student.access_expires_at) : 'No expiry'}
+                  <span className="muted cell-note">
+                    {student.access_expires_at
+                      ? `Expires ${formatDate(student.access_expires_at)}`
+                      : 'No expiry'}
+                  </span>
                 </td>
               </tr>
             );
@@ -532,16 +537,13 @@ export default function PeoplePage() {
         />
       ) : (
         <DataTable
-          minWidth={980}
+          minWidth={760}
           maxHeight="66vh"
           groupByDate={false}
           columns={[
             { key: 'person', label: 'Account' },
-            { key: 'account_id', label: 'Account ID' },
-            { key: 'role', label: 'Role' },
             { key: 'department', label: 'Department' },
             { key: 'status', label: 'Status' },
-            { key: 'last_login', label: 'Last login' },
             { key: 'actions', label: '' },
           ]}
           rows={data.results}
@@ -551,7 +553,11 @@ export default function PeoplePage() {
                 <div className="person-cell">
                   <Avatar user={person} size={34} />
                   <span>
-                    <strong>{person.full_name || person.username}</strong>
+                    <span className="person-name">
+                      <strong>{person.full_name || person.username}</strong>
+                      {person.role === 'admin' ? <span className="role-tag">Admin</span> : null}
+                    </span>
+                    <span className="muted mono">{person.username}</span>
                     {person.is_deleted && person.deleted_at ? (
                       <span className="muted">Deleted {formatDate(person.deleted_at)}</span>
                     ) : person.position ? (
@@ -560,16 +566,31 @@ export default function PeoplePage() {
                   </span>
                 </div>
               </td>
-              <td className="mono">{person.username}</td>
-              <td className="muted">{person.role_label}</td>
-              <td className="muted">{person.department || '—'}</td>
+              <td className="muted">{person.department_name || person.department || '—'}</td>
               <td>
                 <StatusPill person={person} />
                 {person.must_change_password ? (
-                  <span className="muted tiny"> · must change password</span>
+                  <span
+                    className="pill pending-pill"
+                    title="This account must choose a new password at its next sign-in."
+                  >
+                    Must change password
+                  </span>
                 ) : null}
+                <span
+                  className="muted last-login"
+                  title={formatDateTimeFull(person.last_login, user?.time_zone)}
+                >
+                  {person.last_login ? (
+                    <>
+                      <span className="last-login-label">Last login</span>
+                      <span>{formatDateTimeShort(person.last_login, user?.time_zone)}</span>
+                    </>
+                  ) : (
+                    'Never signed in'
+                  )}
+                </span>
               </td>
-              <td className="muted">{formatDate(person.last_login)}</td>
               <td>
                 <div className="row actions" style={{ gap: 5, justifyContent: 'flex-end' }}>
                   {tab === 'deleted' ? (
@@ -580,9 +601,6 @@ export default function PeoplePage() {
                     <>
                       <button type="button" className="icon-btn" title="Edit account" onClick={() => openEdit(person)}>
                         <Icon name="edit" size={15} />
-                      </button>
-                      <button type="button" className="icon-btn" title="Reset password" onClick={() => resetPassword(person)}>
-                        <Icon name="key" size={15} />
                       </button>
                       <button type="button" className="btn ghost small" onClick={() => toggleActive(person)}>
                         {person.is_active ? 'Disable' : 'Enable'}
@@ -721,21 +739,19 @@ export default function PeoplePage() {
                 placeholder="+63 917 123 4567"
               />
             </div>
-            <div className="field full">
-              <label htmlFor="p-password">Temporary password</label>
-              <input
-                id="p-password"
-                className="input"
-                type="password"
-                autoComplete="new-password"
-                value={form.password}
-                onChange={(event) => setForm({ ...form, password: event.target.value })}
-                required
-                minLength={12}
-              />
+            <PasswordField
+              className="field full"
+              id="p-password"
+              label="Initial password"
+              autoComplete="new-password"
+              value={form.password}
+              onChange={(event) => setForm({ ...form, password: event.target.value })}
+              required
+              minLength={12}
+            >
               <span className="muted tiny">The account must change this at first sign-in.</span>
               <PasswordRules value={form.password} showTitle={false} />
-            </div>
+            </PasswordField>
             <div className="full row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" type="button" onClick={() => setModal(null)}>
                 Cancel
@@ -805,6 +821,9 @@ export default function PeoplePage() {
                 disabled={modal.id === user?.id}
               >
                 <option value="">No office</option>
+                {edit.department && !offices.some((office) => office.code === edit.department) ? (
+                  <option value={edit.department}>{edit.department}</option>
+                ) : null}
                 {offices.map((office) => (
                   <option key={office.code} value={office.code}>
                     {office.name}

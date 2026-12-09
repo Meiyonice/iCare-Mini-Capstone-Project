@@ -15,8 +15,8 @@ DEMO_ADMIN = {
     "username": "ADM-2026-001",
     "password": "iCare-Admin#2026",
     "full_name": "iCare Administrator",
-    "position": "School Administrator",
-    "department": "DEANS",
+    "position": "System Developer",
+    "department": "BSIT",
 }
 
 DEMO_STAFF_PASSWORD = "iCare-Staff#2026"

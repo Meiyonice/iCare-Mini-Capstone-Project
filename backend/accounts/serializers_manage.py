@@ -22,7 +22,8 @@ class ManagedUserSerializer(serializers.ModelSerializer):
             "department", "department_name", "position", "access_state",
             "access_expires_at", "student_id", "date_joined", "last_login",
             "avatar_url", "is_deleted", "deleted_at", "deletion_reason",
-            "must_change_password", "contact_email", "contact_number",
+            "must_change_password", "contact_email", "contact_email_verified_at",
+            "pending_email", "contact_number",
         )
 
     def get_student_id(self, obj):
@@ -40,6 +41,11 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
     password = serializers.CharField(write_only=True, trim_whitespace=False)
     # Optional: leaving it blank makes the server issue the next Account ID.
     username = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    # The model carries the office choices, but an administrator may hold a
+    # plain unit name, so the picked value is checked in validate_department.
+    department = serializers.CharField(
+        max_length=24, required=False, allow_blank=True
+    )
 
     class Meta:
         model = User
@@ -61,8 +67,14 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate_contact_email(self, value):
+        return (value or "").strip().lower()
+
     def validate_department(self, value):
-        if value and value not in DEPARTMENT_CODES:
+        # Administrators are not tied to a routed office, so they may carry a
+        # plain unit name such as BSIT; personnel must belong to a real office.
+        role = self.initial_data.get("role")
+        if value and value not in DEPARTMENT_CODES and role != Role.ADMIN:
             raise serializers.ValidationError("Choose one of the school's offices.")
         return value
 
@@ -94,18 +106,19 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
 
 
 class ManagedUserUpdateSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, required=False, trim_whitespace=False)
+    # Password is deliberately absent: an administrator can manage the account,
+    # but cannot choose, view or set another person's password. Recovery goes
+    # through the account holder's verified email instead.
+    department = serializers.CharField(
+        max_length=24, required=False, allow_blank=True
+    )
 
     class Meta:
         model = User
         fields = (
-            "full_name", "role", "is_active", "department", "position", "password",
+            "full_name", "role", "is_active", "department", "position",
             "contact_email", "contact_number",
         )
-
-    def validate_password(self, value):
-        validate_password(value)
-        return value
 
     def validate_role(self, value):
         if value == Role.STUDENT:
@@ -115,9 +128,13 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_department(self, value):
-        if value and value not in DEPARTMENT_CODES:
+        role = self.initial_data.get("role") or getattr(self.instance, "role", None)
+        if value and value not in DEPARTMENT_CODES and role != Role.ADMIN:
             raise serializers.ValidationError("Choose one of the school's offices.")
         return value
+
+    def validate_contact_email(self, value):
+        return (value or "").strip().lower()
 
     def validate(self, attrs):
         role = attrs.get("role", self.instance.role if self.instance else Role.PERSONNEL)
@@ -131,13 +148,22 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
         return attrs
 
     def update(self, instance, validated_data):
-        password = validated_data.pop("password", None)
+        previous_email = (instance.contact_email or "").strip().lower()
         for field, value in validated_data.items():
             setattr(instance, field, value)
-        if password:
-            instance.set_password(password)
-            instance.must_change_password = True
-            stamp(instance)
+
+        # An address typed by an administrator is not proof that the account
+        # holder can read it, so any changed contact email starts unverified.
+        # Password recovery keeps ignoring it until the owner confirms it.
+        if "contact_email" in validated_data:
+            new_email = (instance.contact_email or "").strip().lower()
+            instance.contact_email = new_email
+            if new_email != previous_email or not new_email:
+                instance.contact_email_verified_at = None
+                instance.pending_email = ""
+                instance.pending_email_token_hash = ""
+                instance.pending_email_expires_at = None
+
         # Role and Django-admin rights must never drift apart: a demoted
         # administrator keeps no /admin/ access.
         if instance.role == Role.ADMIN:
@@ -221,20 +247,42 @@ class NotificationSerializer(serializers.ModelSerializer):
     kind_label = serializers.CharField(source="get_kind_display", read_only=True)
     report_number = serializers.SerializerMethodField()
     is_read = serializers.BooleanField(read_only=True)
+    target = serializers.SerializerMethodField()
     # Not every notification still points at something the reader may open: a
-    # report can be reassigned, released or closed before the bell is read. The
-    # list uses this so an informational notice never becomes a dead link.
+    # report can be closed or routed away before the bell is read. The list
+    # uses this so an informational notice never becomes a dead link.
     can_open = serializers.SerializerMethodField()
 
     class Meta:
         model = Notification
         fields = (
             "id", "kind", "kind_label", "title", "body", "report", "report_number",
-            "announcement_id", "created_at", "read_at", "is_read", "can_open",
+            "announcement_id", "target", "created_at", "read_at", "is_read", "can_open",
         )
 
     def get_report_number(self, obj):
         return obj.report.report_number if obj.report else None
+
+    def get_target(self, obj):
+        """The exact page a notification opens, or an empty string.
+
+        A message belongs in the conversation, a coordination invitation in the
+        dashboard inbox where it can still be answered, and an announcement in
+        its own page. Falling back to the report keeps older notices useful.
+        """
+        if obj.announcement_id:
+            return f"/announcements/{obj.announcement_id}"
+        if obj.report_id:
+            if obj.kind == Notification.Kind.NEW_MESSAGE:
+                return f"/messages?report={obj.report_id}"
+            if obj.kind == Notification.Kind.COORDINATION_REQUESTED:
+                return f"/dashboard?invite={obj.report_id}"
+            return f"/reports/{obj.report_id}"
+        if obj.kind == Notification.Kind.SECURITY_ALERT:
+            return "/account?section=security"
+        if obj.kind == Notification.Kind.SYSTEM:
+            return "/account?section=profile"
+        return "/account"
 
     def get_can_open(self, obj):
         if obj.report is None:

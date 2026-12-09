@@ -2,8 +2,8 @@
 Audit trail.
 
 Any action that touches sensitive data — viewing a confidential report, changing
-a status, assigning a report, managing accounts, changing settings — is written
-here so the school can answer "who saw what, and when".
+a status, routing a report to an office, managing accounts, changing settings —
+is written here so the school can answer "who saw what, and when".
 """
 
 from django.db import models

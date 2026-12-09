@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
+import PasswordField from '../components/PasswordField';
 import PasswordRules from '../components/PasswordRules';
 import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
@@ -41,6 +42,12 @@ const OFFICIAL_FIELDS = [
 
 const BLANK_REQUEST = { field: 'full_name', requested_value: '', reason: '' };
 
+const BLANK_PASSWORDS = {
+  current_password: '',
+  new_password: '',
+  new_password_confirm: '',
+};
+
 const STATUS_TONES = {
   pending: { bg: 'var(--status-review-bg)', fg: 'var(--status-review-fg)' },
   approved: { bg: 'var(--status-resolved-bg)', fg: 'var(--status-resolved-fg)' },
@@ -52,6 +59,7 @@ export default function AccountPage() {
     user,
     logout,
     updateProfile,
+    refreshUser,
     uploadAvatar,
     removeAvatar,
     changePassword,
@@ -80,14 +88,12 @@ export default function AccountPage() {
   const [requestError, setRequestError] = useState('');
   const [requestNotice, setRequestNotice] = useState('');
   const [themeBusy, setThemeBusy] = useState('');
+  const [themeSlow, setThemeSlow] = useState(false);
+  const themeTimer = useRef(null);
   const [sidebarRemembered, setSidebarRemembered] = useState(rememberSidebar);
   const [remember, setRemember] = useState(rememberFilters);
   const [motion, setMotion] = useState(reducedMotion);
-  const [passwords, setPasswords] = useState({
-    current_password: '',
-    new_password: '',
-    new_password_confirm: '',
-  });
+  const [passwords, setPasswords] = useState(BLANK_PASSWORDS);
   const avatarInputRef = useRef(null);
 
   useEffect(() => {
@@ -96,6 +102,21 @@ export default function AccountPage() {
       contact_number: user?.contact_number || '',
     });
   }, [user?.contact_email, user?.contact_number]);
+
+  // The Security tab owns these values only while it is open. Clearing them on
+  // every section change means switching tabs cannot bring a previously typed
+  // password back into the form, and nothing is left in component state after
+  // the reader leaves. Passwords are never written to storage anywhere.
+  useEffect(() => {
+    setPasswords(BLANK_PASSWORDS);
+  }, [section]);
+
+  useEffect(
+    () => () => {
+      if (themeTimer.current) window.clearTimeout(themeTimer.current);
+    },
+    [],
+  );
 
   // The rail has its own toggle button. Remembering is a separate switch, so
   // this page does not need to follow the rail's expanded/collapsed state.
@@ -151,13 +172,68 @@ export default function AccountPage() {
     setContactBusy(true);
     setContactNotice('');
     setContactError('');
-    const result = await updateProfile({
-      contact_email: contact.contact_email.trim(),
+
+    const email = contact.contact_email.trim().toLowerCase();
+    const currentEmail = (user?.contact_email || '').toLowerCase();
+
+    const numberResult = await updateProfile({
       contact_number: contact.contact_number.trim(),
     });
+    if (!numberResult.ok) {
+      setContactBusy(false);
+      setContactError(errorMessage(numberResult.data, 'Could not save your contact details.'));
+      return;
+    }
+
+    if (!email || email === currentEmail) {
+      setContactBusy(false);
+      setContactNotice('Contact details saved.');
+      return;
+    }
+
+    // A new address is never trusted just because it was typed. The server
+    // emails a link and keeps the previous verified address in use until the
+    // owner confirms it.
+    const emailResult = await api('/api/auth/email/change/', {
+      method: 'POST',
+      body: { email },
+    });
     setContactBusy(false);
-    if (result.ok) setContactNotice('Contact details saved.');
-    else setContactError(errorMessage(result.data, 'Could not save your contact details.'));
+    if (!emailResult.ok) {
+      // The server forgets a pending address when delivery fails, so pull the
+      // fresh user instead of leaving a stale "verification sent" banner up.
+      await refreshUser();
+      setContactError(
+        errorMessage(emailResult.data, 'Could not send the verification email.'),
+      );
+      return;
+    }
+    await refreshUser();
+    setContactNotice(
+      `Verification sent to ${email}. Your current verified email stays the recovery address until you confirm the new one.`,
+    );
+  };
+
+  const resendVerification = async () => {
+    if (!user?.pending_email) return;
+    setContactBusy(true);
+    setContactError('');
+    setContactNotice('');
+    const result = await api('/api/auth/email/change/', {
+      method: 'POST',
+      body: { email: user.pending_email },
+    });
+    setContactBusy(false);
+    if (!result.ok) {
+      // Same as above: no pending banner when the new send also fails.
+      await refreshUser();
+      setContactError(
+        errorMessage(result.data, 'Could not resend the verification email.'),
+      );
+      return;
+    }
+    await refreshUser();
+    setContactNotice(`Verification sent again to ${user.pending_email}.`);
   };
 
   const submitRequest = async (event) => {
@@ -180,9 +256,16 @@ export default function AccountPage() {
   };
 
   const chooseTheme = async (value) => {
-    setThemeBusy(value);
     setThemeError('');
+    setThemeBusy(value);
+    setThemeSlow(false);
+    // Only show a saving note when the request is actually slow; a normal save
+    // finishes before the note appears.
+    themeTimer.current = window.setTimeout(() => setThemeSlow(true), 600);
     const result = await setThemePreference(value);
+    if (themeTimer.current) window.clearTimeout(themeTimer.current);
+    themeTimer.current = null;
+    setThemeSlow(false);
     setThemeBusy('');
     if (!result.ok) {
       setThemeError(
@@ -226,7 +309,7 @@ export default function AccountPage() {
     const result = await changePassword(passwords);
     setBusy(false);
     if (result.ok) {
-      setPasswords({ current_password: '', new_password: '', new_password_confirm: '' });
+      setPasswords(BLANK_PASSWORDS);
       await logout();
       navigate('/login?changed=1', { replace: true });
       return;
@@ -250,7 +333,7 @@ export default function AccountPage() {
         </div>
         <div className="account-identity-meta">
           <span className="muted tiny">Department</span>
-          <strong>{user?.department || '—'}</strong>
+          <strong>{user?.department_name || user?.department || '—'}</strong>
           <span className="muted tiny">Position</span>
           <strong>{user?.position || '—'}</strong>
         </div>
@@ -272,8 +355,8 @@ export default function AccountPage() {
       </div>
 
       {section === 'profile' ? (
-        <div className="account-sections">
-          <section className="card">
+        <div className="account-sections profile-sections">
+          <section className="card account-photo">
             <h2>Profile picture</h2>
             <div className="row" style={{ gap: 14, flexWrap: 'wrap' }}>
               <Avatar user={user} size={72} />
@@ -313,11 +396,12 @@ export default function AccountPage() {
             <ErrorBanner message={error && section === 'profile' ? error : ''} />
           </section>
 
-          <section className="card">
+          <section className="card account-contact">
             <h2>Contact details</h2>
             <p className="muted tiny account-hint">
-              Used for school communications about your account. Your Account ID, not your
-              email address, is what you sign in with.
+              Password recovery links go to a verified email. Your Account ID, not your email
+              address, is what you sign in with. A new address is verified before it replaces
+              the current one.
             </p>
             <form onSubmit={saveContact} className="form-grid">
               <div className="field">
@@ -333,6 +417,39 @@ export default function AccountPage() {
                   }
                   placeholder="name@school.edu.ph"
                 />
+                <div className="contact-email-state">
+                  {user?.contact_email ? (
+                    user.contact_email_verified ? (
+                      <span className="verified-note">
+                        <Icon name="check" size={13} /> Verified — used for password recovery
+                      </span>
+                    ) : (
+                      <span className="muted tiny">
+                        Not verified — enter it and save to receive a verification link.
+                      </span>
+                    )
+                  ) : (
+                    <span className="muted tiny">
+                      Add an email and verify it to enable password recovery by email.
+                    </span>
+                  )}
+                  {user?.pending_email ? (
+                    <span className="muted tiny pending-email-row">
+                      <span>
+                        Verification sent to <strong>{user.pending_email}</strong>. Check your
+                        inbox; the current verified email stays in use until then.
+                      </span>
+                      <button
+                        type="button"
+                        className="login-link"
+                        onClick={resendVerification}
+                        disabled={contactBusy}
+                      >
+                        Resend verification
+                      </button>
+                    </span>
+                  ) : null}
+                </div>
               </div>
               <div className="field">
                 <label htmlFor="account-number">Mobile number (optional)</label>
@@ -364,7 +481,7 @@ export default function AccountPage() {
             </form>
           </section>
 
-          <section className="card">
+          <section className="card account-official">
             <h2>Official information</h2>
             <p className="muted tiny account-hint">
               Name, department and position are official records. Ask for a change and an
@@ -452,9 +569,9 @@ export default function AccountPage() {
 
             <h3 className="account-subhead">Your requests</h3>
             {requestsLoading ? (
-              <EmptyState>Loading your requests…</EmptyState>
+              <EmptyState compact>Loading your requests…</EmptyState>
             ) : requests.length === 0 ? (
-              <EmptyState>You have not requested any official changes.</EmptyState>
+              <EmptyState compact>You have not requested any official changes.</EmptyState>
             ) : (
               <div className="request-list">
                 {requests.map((entry) => {
@@ -497,45 +614,45 @@ export default function AccountPage() {
 
       {section === 'personalization' ? (
         <div className="account-sections">
-          <section className="card">
+          <section className="card account-appearance">
             <h2>Appearance</h2>
             <p className="muted tiny account-hint">
               Applies to your account on every device you sign in from. It does not change
               what other people see; system-wide configuration stays with administrators.
             </p>
             <div className="theme-options" role="radiogroup" aria-label="Appearance">
-              {THEMES.map((theme) => (
-                <button
-                  key={theme.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={(user?.theme_preference || 'system') === theme.value}
-                  className={`theme-option${
-                    (user?.theme_preference || 'system') === theme.value ? ' selected' : ''
-                  }`}
-                  onClick={() => chooseTheme(theme.value)}
-                  disabled={Boolean(themeBusy)}
-                >
-                  <span className="theme-option-icon">
-                    <Icon name={theme.icon} size={20} />
-                  </span>
-                  <span className="theme-option-copy">
-                    <strong>{theme.label}</strong>
-                    <span className="muted tiny">{theme.description}</span>
-                  </span>
-                  <span className="theme-option-check" aria-hidden>
-                    {(user?.theme_preference || 'system') === theme.value ? (
-                      <Icon name="check" size={14} />
-                    ) : null}
-                  </span>
-                </button>
-              ))}
+              {THEMES.map((theme) => {
+                const selected =
+                  (themeBusy || user?.theme_preference || 'system') === theme.value;
+                return (
+                  <button
+                    key={theme.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    className={`theme-option${selected ? ' selected' : ''}`}
+                    onClick={() => chooseTheme(theme.value)}
+                    disabled={Boolean(themeBusy)}
+                  >
+                    <span className="theme-option-icon">
+                      <Icon name={theme.icon} size={20} />
+                    </span>
+                    <span className="theme-option-copy">
+                      <strong>{theme.label}</strong>
+                      <span className="muted tiny">{theme.description}</span>
+                    </span>
+                    <span className="theme-option-check" aria-hidden>
+                      {selected ? <Icon name="check" size={14} /> : null}
+                    </span>
+                  </button>
+                );
+              })}
             </div>
-            {themeBusy ? <p className="muted tiny">Saving appearance…</p> : null}
+            {themeSlow ? <p className="muted tiny">Saving appearance…</p> : null}
             <ErrorBanner message={themeError} />
           </section>
 
-          <section className="card">
+          <section className="card account-prefs">
             <h2>Interface preferences</h2>
             <p className="muted tiny account-hint">
               These apply to this browser only and are stored on this device. Appearance
@@ -598,7 +715,7 @@ export default function AccountPage() {
 
       {section === 'security' ? (
         <div className="account-sections">
-          <section className="card">
+          <section className="card account-password">
             <h2>Change password</h2>
             <p className="muted tiny account-hint">
               Signed in as <strong>{user?.username}</strong>. You will be asked to sign in
@@ -606,50 +723,42 @@ export default function AccountPage() {
             </p>
             <ErrorBanner message={error} />
             <form onSubmit={submitPassword} className="form-grid">
-              <div className="field full">
-                <label htmlFor="account-current">Current password</label>
-                <input
-                  id="account-current"
-                  className="input"
-                  type="password"
-                  autoComplete="current-password"
-                  value={passwords.current_password}
-                  onChange={(event) =>
-                    setPasswords({ ...passwords, current_password: event.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="account-new">New password</label>
-                <input
-                  id="account-new"
-                  className="input"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={12}
-                  value={passwords.new_password}
-                  onChange={(event) =>
-                    setPasswords({ ...passwords, new_password: event.target.value })
-                  }
-                  required
-                />
-              </div>
-              <div className="field">
-                <label htmlFor="account-confirm">Confirm new password</label>
-                <input
-                  id="account-confirm"
-                  className="input"
-                  type="password"
-                  autoComplete="new-password"
-                  minLength={12}
-                  value={passwords.new_password_confirm}
-                  onChange={(event) =>
-                    setPasswords({ ...passwords, new_password_confirm: event.target.value })
-                  }
-                  required
-                />
-              </div>
+              <PasswordField
+                className="field full"
+                id="account-current"
+                label="Current password"
+                placeholder="Enter your current password"
+                autoComplete="current-password"
+                value={passwords.current_password}
+                onChange={(event) =>
+                  setPasswords({ ...passwords, current_password: event.target.value })
+                }
+                required
+              />
+              <PasswordField
+                id="account-new"
+                label="New password"
+                placeholder="At least 12 characters"
+                autoComplete="new-password"
+                minLength={12}
+                value={passwords.new_password}
+                onChange={(event) =>
+                  setPasswords({ ...passwords, new_password: event.target.value })
+                }
+                required
+              />
+              <PasswordField
+                id="account-confirm"
+                label="Confirm new password"
+                placeholder="Repeat the new password"
+                autoComplete="new-password"
+                minLength={12}
+                value={passwords.new_password_confirm}
+                onChange={(event) =>
+                  setPasswords({ ...passwords, new_password_confirm: event.target.value })
+                }
+                required
+              />
               <div className="full">
                 <PasswordRules value={passwords.new_password} />
               </div>
@@ -664,7 +773,7 @@ export default function AccountPage() {
             </form>
           </section>
 
-          <section className="card">
+          <section className="card account-access">
             <h2>Account access</h2>
             <dl className="detail-list">
               <div>

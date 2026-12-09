@@ -217,3 +217,42 @@ export function formatDateTime(value) {
         minute: '2-digit',
       });
 }
+
+/**
+ * Date, time and timezone for records where the exact moment matters (last
+ * sign-in). The optional zone comes from the school's configured timezone so a
+ * reader in another region still sees the school's clock, not their own.
+ */
+export function formatDateTimeFull(value, timeZone) {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    timeZoneName: 'short',
+    ...(timeZone ? { timeZone } : {}),
+  });
+}
+
+/**
+ * Compact date and time for a dense table cell, still read on the school's
+ * clock rather than the reader's. The full form (with its zone name) belongs
+ * in the cell's title attribute.
+ */
+export function formatDateTimeShort(value, timeZone) {
+  if (!value) return '-';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return '-';
+  return date.toLocaleString('en-US', {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+    ...(timeZone ? { timeZone } : {}),
+  });
+}

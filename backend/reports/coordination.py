@@ -221,10 +221,12 @@ def setup_involvements(report, owning, involved, actor=None):
     """Create the involvement rows chosen by the routing rules.
 
     Called once, in the same transaction that creates the report, so a report is
-    never readable by an office it was not routed to.
+    never readable by an office it was not routed to. A Dean's Office case is
+    the Dean's Office's alone, whatever list the caller passes.
     """
     rows = []
-    for code in involved or [owning]:
+    codes = [owning] if owning == Department.DEANS else (involved or [owning])
+    for code in codes:
         rows.append(
             ReportDepartment.objects.create(
                 report=report,

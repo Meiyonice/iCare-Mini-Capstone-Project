@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import DataTable from '../components/DataTable';
@@ -21,6 +21,8 @@ const OPEN_STATUSES = 'submitted,under_review,in_progress,awaiting_info';
 
 export default function DashboardPage() {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const focusInvite = searchParams.get('invite');
   const [stats, setStats] = useState(null);
   const [error, setError] = useState('');
   // Invitations addressed to this office. They have to be actionable here: the
@@ -91,7 +93,10 @@ export default function DashboardPage() {
           </p>
           <div className="stack">
             {invites.map((row) => (
-              <div className="queue-row" key={row.id}>
+              <div
+                className={`queue-row${String(row.report_id) === focusInvite ? ' queue-row-focus' : ''}`}
+                key={row.id}
+              >
                 <span className="queue-copy">
                   <strong>
                     {row.report_reference} · {row.report_title}

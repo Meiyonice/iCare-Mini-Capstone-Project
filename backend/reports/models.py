@@ -30,11 +30,13 @@ def generate_tracking_code(length=10):
 
 
 class Category(models.Model):
-    """A report tag.
+    """A report tag, and the offices it routes a report to.
 
-    The list and its office mapping are defined in ``reports.catalog`` and
-    synchronised on migrate, so there is no category administration screen. The
-    rows exist because historical reports point at them.
+    The tag list itself is defined in ``reports.catalog`` and synchronised on
+    migrate. Which offices a tag belongs to is stored per tag
+    (``CategoryDepartment``) and can be changed by an administrator, because a
+    school's internal division of work changes more often than the tag list.
+    The first office in the stored order is the one responsible for a report.
     """
 
     name = models.CharField(max_length=120, unique=True)
@@ -56,10 +58,53 @@ class Category(models.Model):
 
     @property
     def departments(self):
+        """Routing in stored order; the first code is the responsible office.
+
+        A tag with no stored routing (a row created outside the sync, or a
+        database that predates the routing table) falls back to the catalogue,
+        so routing can never silently become empty.
+        """
+        cache = getattr(self, "_prefetched_objects_cache", None) or {}
+        rows = cache.get("routing")
+        if rows is None:
+            rows = list(self.routing.all())
+        codes = [row.department for row in rows]
+        if codes:
+            return codes
         from reports.catalog import CATEGORY_MAP
 
         spec = CATEGORY_MAP.get(self.slug)
         return list(spec["departments"]) if spec else []
+
+
+class CategoryDepartment(models.Model):
+    """One office that a tag routes a report to.
+
+    ``position`` keeps the order the administrator set: the first office owns
+    the report and the rest join as coordinating offices. Changing this table
+    affects reports submitted afterwards; an existing report keeps the offices
+    it was routed to, so history is never rewritten.
+    """
+
+    category = models.ForeignKey(
+        Category, on_delete=models.CASCADE, related_name="routing"
+    )
+    department = models.CharField(max_length=24, choices=Department.choices)
+    position = models.PositiveSmallIntegerField(default=0)
+
+    class Meta:
+        ordering = ["position", "id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["category", "department"],
+                name="unique_category_department",
+            )
+        ]
+        verbose_name = "Category office"
+        verbose_name_plural = "Category offices"
+
+    def __str__(self):
+        return f"{self.category.slug} → {self.department}"
 
 
 class ReportType(models.TextChoices):

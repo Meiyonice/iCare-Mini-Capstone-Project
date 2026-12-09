@@ -8,28 +8,12 @@ import Icon from './Icon';
 import NotificationBell from './NotificationBell';
 import PasswordChangeGate from './PasswordChangeGate';
 import ProfileMenu from './ProfileMenu';
+import { PageChromeContext } from './PageChrome';
 
-// Grouped by what the person is doing. Administration and oversight come
-// first because they answer "who may do this, and what happened"; the day-to-day
-// case work follows, which is where a personnel account lands every morning.
+// Grouped by how often the destination is opened. The workspace is where every
+// account lands each day, so it comes first; administration next (the things an
+// administrator changes now and then); oversight last (reading history).
 const NAV = [
-  {
-    section: 'Administration',
-    items: [
-      { to: '/announcements', label: 'Announcements', icon: 'megaphone', roles: ['admin'] },
-      { to: '/people', label: 'People & access', icon: 'accounts', roles: ['admin'] },
-      { to: '/departments', label: 'Departments', icon: 'categories', roles: ['admin'] },
-      { to: '/settings', label: 'Settings', icon: 'settings', roles: ['admin'] },
-    ],
-  },
-  {
-    section: 'Oversight',
-    items: [
-      { to: '/audit', label: 'Audit log', icon: 'audit', roles: ['admin'] },
-      { to: '/security', label: 'Security log', icon: 'security', roles: ['admin'] },
-      { to: '/system', label: 'System metrics', icon: 'metrics', roles: ['admin'] },
-    ],
-  },
   {
     section: 'Workspace',
     items: [
@@ -40,6 +24,23 @@ const NAV = [
       // Personnel receive administrator announcements but have no management
       // page; this is their read-only inbox for them.
       { to: '/notices', label: 'Announcements', icon: 'megaphone', roles: ['personnel'] },
+    ],
+  },
+  {
+    section: 'Administration',
+    items: [
+      { to: '/people', label: 'People & access', icon: 'accounts', roles: ['admin'] },
+      { to: '/departments', label: 'Departments', icon: 'categories', roles: ['admin'] },
+      { to: '/announcements', label: 'Announcements', icon: 'megaphone', roles: ['admin'] },
+      { to: '/settings', label: 'Settings', icon: 'settings', roles: ['admin'] },
+    ],
+  },
+  {
+    section: 'Oversight',
+    items: [
+      { to: '/audit', label: 'Audit log', icon: 'audit', roles: ['admin'] },
+      { to: '/security', label: 'Security log', icon: 'security', roles: ['admin'] },
+      { to: '/system', label: 'System metrics', icon: 'metrics', roles: ['admin'] },
     ],
   },
 ];
@@ -58,7 +59,7 @@ const TITLES = {
   ],
   '/audit': ['Audit log', 'Every recorded action, grouped by day'],
   '/security': ['Security log', 'Sign-ins, failed attempts and security-sensitive actions'],
-  '/system': ['System metrics', 'Measured service health, storage and activity'],
+  '/system': ['System metrics', 'Service health, storage, security and backups'],
   '/settings': ['Settings', 'Grace periods, handling targets and reminders'],
   '/help': ['Help & support', 'How iCare works, what each status means, and who to ask'],
 };
@@ -72,11 +73,11 @@ export default function Layout() {
   const navRef = useRef(null);
   const menuRef = useRef(null);
   const closeRef = useRef(null);
-  // Below 900px the sidebar is a drawer. It must be inert while closed, or Tab
+  // Below 1101px the sidebar is a drawer. It must be inert while closed, or Tab
   // would walk into off-screen links, and it needs a visible way out that does
   // not depend on finding the scrim.
   const [narrow, setNarrow] = useState(
-    () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 900px)').matches,
+    () => typeof window !== 'undefined' && window.matchMedia?.('(max-width: 1100px)').matches,
   );
   // The rail hides its scrollbar, so these two fades are the only cue that
   // more destinations continue above or below the visible rows.
@@ -110,7 +111,7 @@ export default function Layout() {
 
   useEffect(() => {
     if (!window.matchMedia) return undefined;
-    const media = window.matchMedia('(max-width: 900px)');
+    const media = window.matchMedia('(max-width: 1100px)');
     const onChange = (event) => setNarrow(event.matches);
     setNarrow(media.matches);
     media.addEventListener('change', onChange);
@@ -163,15 +164,20 @@ export default function Layout() {
   const role = user?.role || 'personnel';
   const isReportDetail = /^\/reports\/\d+/.test(location.pathname);
   const isAnnouncementDetail = /^\/announcements\/\d+/.test(location.pathname);
+  // Detail pages report their own label (a report number or title) once loaded.
+  const [pageLabel, setPageLabel] = useState('');
   const base = isReportDetail
     ? '/reports'
     : isAnnouncementDetail
       ? '/announcements'
       : location.pathname;
   const [title, subtitle] = isReportDetail
-    ? ['Report details', 'Review the concern and manage the case']
+    ? [
+        pageLabel ? `Report ${pageLabel}` : 'Report details',
+        'Review the concern and manage the case',
+      ]
     : isAnnouncementDetail
-      ? ['Announcement', 'Read the full notice sent to your account']
+      ? [pageLabel || 'Announcement', 'Read the full notice sent to your account']
       : TITLES[base] || ['iCare', ''];
 
   // Each route names itself in the browser tab, which is also what screen
@@ -313,8 +319,12 @@ export default function Layout() {
           <button
             type="button"
             className="sidebar-logout"
-            onClick={() => {
-              logout();
+            onClick={async () => {
+              // Wait for the session to be cleared before leaving: navigating
+              // first would render the dashboard once more (the login page
+              // bounces a signed-in user back), firing requests with a token
+              // that is about to be revoked.
+              await logout();
               navigate('/login', { replace: true });
             }}
             aria-label="Log out"
@@ -350,7 +360,7 @@ export default function Layout() {
                   <>
                     <NavLink to="/reports">Reports</NavLink>
                     <Icon name="chevron-right" size={12} />
-                    <span>Detail</span>
+                    <span>{pageLabel || 'Report'}</span>
                   </>
                 ) : isAnnouncementDetail ? (
                   <>
@@ -358,7 +368,7 @@ export default function Layout() {
                       Announcements
                     </NavLink>
                     <Icon name="chevron-right" size={12} />
-                    <span>Detail</span>
+                    <span>{pageLabel || 'Announcement'}</span>
                   </>
                 ) : (
                   <span>{title}</span>
@@ -383,7 +393,9 @@ export default function Layout() {
         </header>
 
         <main className="content" id="main-content" tabIndex={-1}>
-          <Outlet />
+          <PageChromeContext.Provider value={{ setPageLabel }}>
+            <Outlet />
+          </PageChromeContext.Provider>
         </main>
       </div>
 

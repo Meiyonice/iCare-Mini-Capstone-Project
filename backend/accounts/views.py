@@ -2,7 +2,12 @@ from django.core.exceptions import ObjectDoesNotExist
 from django.conf import settings
 from django.http import Http404
 from rest_framework import status
-from rest_framework.decorators import api_view, permission_classes, throttle_classes
+from rest_framework.decorators import (
+    api_view,
+    authentication_classes,
+    permission_classes,
+    throttle_classes,
+)
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
@@ -14,20 +19,50 @@ from accounts.avatars import AvatarError, delete_avatar_file, process_avatar
 from accounts import demo
 from accounts.models import Notification, ProfileChangeRequest, User
 from accounts.password_policy import policy_payload
+from accounts.recovery import (
+    RECOVERY_RESPONSE,
+    EmailVerificationError,
+    clear_pending_email,
+    confirm_email,
+    issue_recovery_token,
+    recovery_eligible,
+    recovery_token_state,
+    send_email_change_notice,
+    send_email_changed_notice,
+    send_password_changed_notice,
+    send_recovery_email,
+    send_verification_email,
+    start_email_change,
+)
 from accounts.serializers import (
     OFFICIAL_PROFILE_FIELDS,
     ChangePasswordSerializer,
+    EmailChangeSerializer,
+    EmailVerifySerializer,
     LoginSerializer,
     MeSerializer,
     ProfileChangeRequestCreateSerializer,
     ProfileChangeRequestSerializer,
     ProfileUpdateSerializer,
+    RecoveryConfirmSerializer,
+    RecoveryRequestSerializer,
     RegisterSerializer,
     SISVerifySerializer,
     StudentPasswordResetConfirmSerializer,
 )
-from accounts.services import compute_access_expires_at, revoke_sessions
-from accounts.throttles import AuthRateThrottle
+from accounts.services import (
+    compute_access_expires_at,
+    revoke_sessions,
+    session_fingerprint,
+)
+from accounts.throttles import (
+    AuthRateThrottle,
+    EmailVerificationThrottle,
+    RecoveryAccountThrottle,
+    RecoveryCheckThrottle,
+    RecoveryConfirmThrottle,
+    RecoveryIpThrottle,
+)
 from accounts.tickets import issue_password_reset_ticket, issue_registration_ticket
 from audit.services import record
 from sis.providers import InvalidSISCredentials, get_sis_provider
@@ -151,6 +186,7 @@ def register(request):
     user = serializer.save()
 
     refresh = RefreshToken.for_user(user)
+    refresh["pwd"] = session_fingerprint(user)
     record(
         "auth.registered",
         actor=user,
@@ -210,7 +246,7 @@ def student_password_reset(request):
             {
                 "detail": (
                     "Your iCare access has ended, so the password cannot be reset "
-                    "here. Contact the Guidance Office."
+                    "here. Contact an iCare administrator."
                 ),
                 "code": "access_ended",
             },
@@ -257,13 +293,163 @@ def student_password_reset_confirm(request):
         title="Your iCare password was reset",
         body=(
             "Your password was changed from the sign-in screen after verifying "
-            "your Student ID. If this was not you, contact the Guidance Office "
+            "your Student ID. If this was not you, contact an iCare administrator "
             "immediately."
         ),
     )
     record("auth.password_reset_self", actor=user, target=user, request=request)
 
     return Response({"detail": "Password reset. Sign in with your new password."})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([RecoveryAccountThrottle, RecoveryIpThrottle])
+def email_recovery_request(request):
+    """
+    Staff/administrator recovery, step 1: ask for the registered email link.
+
+    Every request receives the same answer, whether the account exists, is a
+    student, has no email or has never verified one. Only an account that passes
+    every check is actually emailed.
+    """
+    serializer = RecoveryRequestSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    account_id = serializer.validated_data["account_id"].strip()
+
+    user = User.objects.filter(username__iexact=account_id).first()
+    eligible = recovery_eligible(user)
+    accepted = False
+    if eligible:
+        raw_token = issue_recovery_token(user, request)
+        accepted = send_recovery_email(user, raw_token)
+
+    # Tokens never enter the audit trail; only the outcome of the request does.
+    # "accepted" means the mail provider took the message, not that it reached an
+    # inbox. Historical entries may still use the older "delivered" key.
+    record(
+        "auth.recovery_requested",
+        request=request,
+        target=user if user is not None else None,
+        matched=user is not None,
+        eligible=eligible,
+        accepted=accepted,
+    )
+    return Response({"detail": RECOVERY_RESPONSE})
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([RecoveryCheckThrottle])
+def email_recovery_check(request):
+    """Say whether a reset link is still usable, without spending it.
+
+    The reset page asks this on load, so an expired or already-used link is
+    reported before the reader types a password. The answer says nothing about
+    any account: an unknown token and an expired one look the same.
+    """
+    token = recovery_token_state(request.query_params.get("token", ""))
+    if token is None:
+        return Response({"valid": False})
+    return Response({"valid": True, "expires_at": token.expires_at})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([RecoveryConfirmThrottle, AuthRateThrottle])
+def email_recovery_confirm(request):
+    """Staff/administrator recovery, step 2: redeem the link and set a password."""
+    serializer = RecoveryConfirmSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    user = serializer.save()
+
+    revoke_sessions(user)
+    Notification.objects.create(
+        user=user,
+        kind=Notification.Kind.SECURITY_ALERT,
+        title="Your iCare password was reset",
+        body=(
+            "Your password was changed from the password recovery page after "
+            "confirming your registered email address. If this was not you, reset "
+            "your password again immediately and contact the school administrator."
+        ),
+    )
+    record("auth.password_reset_email", actor=user, target=user, request=request)
+    send_password_changed_notice(user, sessions_revoked=True, source="recovery")
+
+    return Response({"detail": "Password reset. Sign in with your new password."})
+
+
+@api_view(["POST"])
+@throttle_classes([EmailVerificationThrottle])
+def email_change(request):
+    """Start verifying a new recovery email. The old verified one stays active."""
+    serializer = EmailChangeSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    email = serializer.validated_data["email"]
+    previous_email = request.user.contact_email if request.user.has_verified_email else ""
+
+    try:
+        raw_token = start_email_change(request.user, email, request)
+    except EmailVerificationError as exc:
+        return Response({"email": [str(exc)]}, status=status.HTTP_400_BAD_REQUEST)
+
+    accepted = send_verification_email(request.user, raw_token)
+    record(
+        "account.email_change_requested",
+        actor=request.user,
+        target=request.user,
+        request=request,
+        accepted=accepted,
+    )
+    if not accepted:
+        # A pending address that never reached an inbox would leave the Account
+        # page saying a message is on its way. Forget it so the screen matches
+        # reality; the person can enter the address again and retry.
+        clear_pending_email(request.user)
+        return Response(
+            {
+                "detail": (
+                    "The verification email could not be sent. Check the mail "
+                    "settings and try again."
+                )
+            },
+            status=status.HTTP_502_BAD_GATEWAY,
+        )
+
+    send_email_change_notice(previous_email)
+    return Response(MeSerializer(request.user, context={"request": request}).data)
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([EmailVerificationThrottle])
+def email_verify(request):
+    """Confirm a pending recovery email; the link works without a session."""
+    serializer = EmailVerifySerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    try:
+        user, previous_email = confirm_email(serializer.validated_data["token"])
+    except EmailVerificationError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    # The old address is told only after the change is committed. A delivery
+    # failure there is logged and does not undo a successful verification.
+    previous_notified = send_email_changed_notice(previous_email, user.contact_email)
+    record(
+        "account.email_verified",
+        actor=user,
+        target=user,
+        request=request,
+        previous_address_notified=previous_notified,
+    )
+    return Response(
+        {"detail": "Email verified. It can now be used for password recovery."}
+    )
 
 
 class LoginView(TokenObtainPairView):
@@ -309,7 +495,8 @@ def demo_accounts(request):
 # Never writable through the account endpoint, whatever the frontend sends.
 PROTECTED_PROFILE_FIELDS = {
     "username", "role", "is_active", "is_staff", "is_superuser",
-    "student_record", "deleted_at",
+    "student_record", "deleted_at", "contact_email_verified_at",
+    "pending_email", "pending_email_token_hash", "pending_email_expires_at",
 }
 
 
@@ -317,6 +504,17 @@ PROTECTED_PROFILE_FIELDS = {
 def me(request):
     """Read or update the signed-in account, or remove its profile picture."""
     if request.method == "PATCH":
+        if "contact_email" in request.data:
+            return Response(
+                {
+                    "detail": (
+                        "A new email address must be verified before it can be used. "
+                        "Send a verification link from Account Settings."
+                    ),
+                    "fields": ["contact_email"],
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         protected = PROTECTED_PROFILE_FIELDS.intersection(request.data)
         if protected:
             return Response(
@@ -451,4 +649,10 @@ def change_password(request):
     serializer.is_valid(raise_exception=True)
     serializer.save()
     record("auth.password_changed", actor=request.user, request=request)
+    # A password change ends other sessions, not just this tab. The frontend
+    # signs the current session out as well.
+    revoke_sessions(request.user)
+    # A verified address gets a security notice even when recovery mail is not
+    # involved. Delivery failure never undoes the password change.
+    send_password_changed_notice(request.user, sessions_revoked=True, source="settings")
     return Response({"detail": "Password updated."})

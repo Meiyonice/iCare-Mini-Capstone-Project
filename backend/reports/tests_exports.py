@@ -233,6 +233,42 @@ class ExportFileTests(APITestCase):
         self.assertEqual(old["X-Matching-Rows"], "0")
 
 
+class DepartmentExportTests(APITestCase):
+    """Department activity is a directory export, not a report list."""
+
+    def setUp(self):
+        self.student = make_user("2023-00101", Role.STUDENT)
+        self.guidance = make_user("STF-1", Role.PERSONNEL, "GUIDANCE")
+        self.admin = make_user("ADM-1", Role.ADMIN, "DEANS")
+        self.category = Category.objects.get(slug="bullying")
+        make_report(self.student, self.category)
+
+    def test_preview_lists_each_office_with_its_label(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.post(
+            "/api/exports/preview/",
+            {"kind": "departments", "period": "all_time"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["total"], 5)
+        offices = [row["office"] for row in body["sample"]]
+        self.assertEqual(len(offices), 5)
+        self.assertTrue(all(offices), "every office should carry its display name")
+        self.assertIn("Guidance Office", offices)
+
+    def test_department_activity_downloads_as_pdf_and_excel(self):
+        self.client.force_authenticate(self.admin)
+        for file_format in ("pdf", "xlsx"):
+            response = self.client.get(
+                "/api/exports/download/",
+                {"kind": "departments", "period": "all_time", "file_format": file_format},
+            )
+            self.assertEqual(response.status_code, 200, file_format)
+            self.assertEqual(response["X-Matching-Rows"], "5")
+
+
 class ExportTrendTests(APITestCase):
     def setUp(self):
         self.student = make_user("2023-00101", Role.STUDENT)

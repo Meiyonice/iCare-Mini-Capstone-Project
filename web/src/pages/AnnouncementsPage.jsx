@@ -6,9 +6,9 @@ import Icon from '../components/Icon';
 import { EmptyState, ErrorBanner, Modal, formatDateTime } from '../components/ui';
 
 const AUDIENCES = [
-  ['students', 'Students', 'Student accounts in the mobile app'],
-  ['staff', 'Department personnel', 'Personnel accounts, one office each'],
-  ['administrators', 'Administrators', 'Administrator accounts'],
+  ['students', 'Students'],
+  ['staff', 'Department personnel'],
+  ['administrators', 'Administrators'],
 ];
 
 const AUDIENCE_KEYS = AUDIENCES.map(([value]) => value);
@@ -231,6 +231,7 @@ export default function AnnouncementsPage() {
         : target.audiences.filter((key) => key !== value);
       setTarget({ ...target, audiences: next });
     };
+    const allSelected = AUDIENCE_KEYS.every((key) => target.audiences.includes(key));
 
     return (
       <>
@@ -259,17 +260,29 @@ export default function AnnouncementsPage() {
         <div className="field full">
           <label>Audience</label>
           <div className="check-list">
-            {AUDIENCES.map(([value, label, hint]) => (
+            <label className="check-row check-all">
+              <input
+                type="checkbox"
+                checked={allSelected}
+                onChange={(event) =>
+                  setTarget({
+                    ...target,
+                    audiences: event.target.checked ? [...AUDIENCE_KEYS] : [],
+                  })
+                }
+              />
+              <span>
+                <strong>All groups</strong>
+              </span>
+            </label>
+            {AUDIENCES.map(([value, label]) => (
               <label key={value} className="check-row">
                 <input
                   type="checkbox"
                   checked={target.audiences.includes(value)}
                   onChange={(event) => toggleAudience(value, event.target.checked)}
                 />
-                <span>
-                  {label}
-                  <span className="muted"> · {hint}</span>
-                </span>
+                <span>{label}</span>
               </label>
             ))}
           </div>

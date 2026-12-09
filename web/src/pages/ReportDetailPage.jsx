@@ -4,7 +4,9 @@ import { useNavigate, useParams } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import { downloadAttachment } from '../api/download';
 import { useAuth } from '../auth/AuthContext';
+import EvidencePreview from '../components/EvidencePreview';
 import Icon from '../components/Icon';
+import { usePageChrome } from '../components/PageChrome';
 import {
   EmptyState,
   ErrorBanner,
@@ -34,8 +36,10 @@ export default function ReportDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
   const { user } = useAuth();
+  const { setPageLabel } = usePageChrome();
 
   const [report, setReport] = useState(null);
+  const [preview, setPreview] = useState(null);
   const [coordination, setCoordination] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -68,6 +72,12 @@ export default function ReportDetailPage() {
   useEffect(() => {
     load();
   }, [load]);
+
+  // The topbar breadcrumb names the report by its real number, not its row id.
+  useEffect(() => {
+    if (report?.reference) setPageLabel(report.reference);
+    return () => setPageLabel('');
+  }, [report?.reference, setPageLabel]);
 
   const post = async (path, body, successMessage) => {
     setBusy(true);
@@ -184,14 +194,24 @@ export default function ReportDetailPage() {
             {report.attachments?.length ? (
               <div className="attachments">
                 {report.attachments.map((attachment) => (
-                  <button
-                    key={attachment.id}
-                    type="button"
-                    className="attachment"
-                    onClick={() => downloadAttachment(attachment.url, attachment.original_name)}
-                  >
-                    <Icon name="download" size={14} /> {attachment.original_name}
-                  </button>
+                  <span className="attachment" key={attachment.id}>
+                    <button
+                      type="button"
+                      className="attachment-open"
+                      onClick={() => setPreview(attachment)}
+                    >
+                      <Icon name="eye" size={14} /> {attachment.original_name}
+                    </button>
+                    <button
+                      type="button"
+                      className="attachment-download"
+                      title="Download"
+                      aria-label={`Download ${attachment.original_name}`}
+                      onClick={() => downloadAttachment(attachment.url, attachment.original_name)}
+                    >
+                      <Icon name="download" size={14} />
+                    </button>
+                  </span>
                 ))}
               </div>
             ) : null}
@@ -496,6 +516,10 @@ export default function ReportDetailPage() {
           </section>
         </div>
       </div>
+
+      {preview ? (
+        <EvidencePreview attachment={preview} onClose={() => setPreview(null)} />
+      ) : null}
     </>
   );
 }

@@ -172,7 +172,7 @@ export default function ForgotPasswordScreen() {
         <Text style={styles.note}>
           {step === 1
             ? 'Only a currently enrolled student with an active iCare account can reset here.'
-            : 'This signs you out everywhere else. If you did not ask for this, contact the Guidance Office.'}
+            : 'This signs you out everywhere else. If you did not ask for this, contact an iCare administrator.'}
         </Text>
       </ScrollView>
     </ScreenBackground>

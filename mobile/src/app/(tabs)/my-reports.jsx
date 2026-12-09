@@ -80,7 +80,7 @@ export default function MyReportsScreen() {
   };
 
   return (
-    <ScreenBackground variant="app2">
+    <ScreenBackground variant="compact">
       <View style={styles.header}>
         <Text style={styles.title}>My Reports</Text>
         <Ionicons name="options-outline" size={22} color={colors.brand700} />

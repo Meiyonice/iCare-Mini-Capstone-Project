@@ -35,6 +35,23 @@ class UserAdmin(DjangoUserAdmin):
             },
         ),
         (
+            "Recovery email",
+            {
+                "fields": (
+                    "contact_email",
+                    "contact_email_verified_at",
+                    "pending_email",
+                    "pending_email_token_hash",
+                    "pending_email_expires_at",
+                ),
+                "description": (
+                    "Only a verified address receives password recovery mail. A "
+                    "value changed here starts unverified; the account holder must "
+                    "confirm it from Account Settings."
+                ),
+            },
+        ),
+        (
             "Permissions",
             {
                 "fields": (
@@ -58,7 +75,24 @@ class UserAdmin(DjangoUserAdmin):
         ),
         ("iCare", {"fields": ("role", "full_name", "student_record", "department", "position")}),
     )
-    readonly_fields = ("access_expires_at", "access_disabled_at")
+    readonly_fields = (
+        "access_expires_at",
+        "access_disabled_at",
+        "contact_email_verified_at",
+        "pending_email_token_hash",
+        "pending_email_expires_at",
+    )
+
+    def save_model(self, request, obj, form, change):
+        # Editing the address here is not proof that its owner can read it.
+        # Drop any verification when the address changes, so recovery never
+        # trusts an administrator-typed value.
+        if change and "contact_email" in form.changed_data:
+            obj.contact_email_verified_at = None
+            obj.pending_email = ""
+            obj.pending_email_token_hash = ""
+            obj.pending_email_expires_at = None
+        super().save_model(request, obj, form, change)
 
     @admin.display(description="Access")
     def access_state_display(self, obj):

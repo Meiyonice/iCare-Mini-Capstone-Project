@@ -81,7 +81,9 @@ CATEGORY_CATALOG = (
 
 CATEGORY_SLUGS = tuple(entry[0] for entry in CATEGORY_CATALOG)
 
-# slug -> (name, icon, order, departments)
+# slug -> (name, icon, order, departments). The departments here are only the
+# initial routing: it is copied into CategoryDepartment on migrate and can then
+# be changed from the Departments page.
 CATEGORY_MAP = {
     slug: {"name": name, "icon": icon, "order": order, "departments": departments}
     for slug, name, icon, order, departments in CATEGORY_CATALOG
@@ -89,13 +91,26 @@ CATEGORY_MAP = {
 
 
 def departments_for_slugs(slugs):
-    """Every office a set of tags concerns, in a stable order."""
+    """Every office a set of tags concerns, in a stable order.
+
+    The stored routing wins, so an administrator's assignment is what routes a
+    new report. ``Category.departments`` falls back to the catalogue when a tag
+    has no stored rows yet.
+    """
+    from reports.models import Category
+
     ordered = []
+    found = {
+        category.slug: category
+        for category in Category.objects.filter(slug__in=list(slugs)).prefetch_related(
+            "routing"
+        )
+    }
     for slug in slugs:
-        spec = CATEGORY_MAP.get(slug)
-        if not spec:
+        category = found.get(slug)
+        if category is None:
             continue
-        for department in spec["departments"]:
+        for department in category.departments:
             if department not in ordered:
                 ordered.append(department)
     return ordered
@@ -105,12 +120,12 @@ def routing_for(slugs, staff_involved=False):
     """Resolve the owning office and the involved offices for a report.
 
     A report involving school personnel is a Dean's Office case whatever its
-    tags, so the Dean's Office owns it and the tagged offices work alongside.
+    tags. A case the Dean's Office owns goes to the Dean's Office alone: no
+    other office is involved, so no other office can read it.
     """
     tagged = departments_for_slugs(slugs)
-    if staff_involved:
-        involved = [Department.DEANS] + [code for code in tagged if code != Department.DEANS]
-        return Department.DEANS, involved
+    if staff_involved or (tagged and tagged[0] == Department.DEANS):
+        return Department.DEANS, [Department.DEANS]
     if not tagged:
         return Department.OSAS, [Department.OSAS]
     return tagged[0], tagged

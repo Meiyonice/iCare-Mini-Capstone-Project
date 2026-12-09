@@ -1,15 +1,25 @@
 import re
 
+from django.conf import settings
 from django.contrib.auth.password_validation import validate_password
 from accounts.password_policy import stamp
 from django.db import transaction
+from django.utils import timezone
 from rest_framework import serializers
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.serializers import TokenObtainPairSerializer
 
 from accounts.departments import DEPARTMENT_CODES
-from accounts.models import ProfileChangeRequest, Role, User
-from accounts.services import sync_student_access
+from accounts.models import PasswordRecoveryToken, ProfileChangeRequest, Role, User
+from accounts.recovery import (
+    RecoveryError,
+    confirm_recovery,
+    hash_token,
+    invalidate_recovery_tokens,
+    normalise_email,
+    recovery_eligible,
+)
+from accounts.services import session_fingerprint, sync_student_access
 from accounts.tickets import (
     TicketError,
     read_password_reset_ticket,
@@ -27,6 +37,10 @@ class MeSerializer(serializers.ModelSerializer):
     unread_notifications = serializers.SerializerMethodField()
     avatar_url = serializers.SerializerMethodField()
     department_name = serializers.CharField(source="department_label", read_only=True)
+    time_zone = serializers.SerializerMethodField()
+    contact_email_verified = serializers.BooleanField(
+        source="has_verified_email", read_only=True
+    )
 
     class Meta:
         model = User
@@ -34,9 +48,12 @@ class MeSerializer(serializers.ModelSerializer):
             "id", "username", "role", "role_label", "full_name",
             "access_state", "access_expires_at", "student", "department",
             "department_name", "position", "avatar_url", "must_change_password",
-            "unread_notifications", "contact_email", "contact_number",
-            "theme_preference",
+            "unread_notifications", "contact_email", "contact_email_verified",
+            "pending_email", "contact_number", "theme_preference", "time_zone",
         )
+
+    def get_time_zone(self, obj):
+        return settings.TIME_ZONE
 
     def get_student(self, obj):
         record = obj.student_record
@@ -72,7 +89,9 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = User
-        fields = ("contact_email", "contact_number", "theme_preference")
+        # Email is absent on purpose: a new address must be verified through
+        # /api/auth/email/change/ before it can be used for recovery.
+        fields = ("contact_number", "theme_preference")
 
     def validate_contact_number(self, value):
         value = (value or "").strip()
@@ -83,9 +102,6 @@ class ProfileUpdateSerializer(serializers.ModelSerializer):
                 "Enter a valid contact number, e.g. +63 917 123 4567."
             )
         return value
-
-    def validate_contact_email(self, value):
-        return (value or "").strip().lower()
 
 
 # Fields that require administrator approval before they take effect.
@@ -214,7 +230,7 @@ class RegisterSerializer(serializers.Serializer):
                 {
                     "ticket": (
                         "This Student ID cannot be issued as an Account ID because "
-                        "another account already uses it. Contact the Guidance Office."
+                        "another account already uses it. Contact an iCare administrator."
                     )
                 }
             )
@@ -258,6 +274,9 @@ class LoginSerializer(TokenObtainPairSerializer):
         # Read by accounts.authentication: a temporary password may only be
         # exchanged for access to the password-change endpoint.
         token["must_change_password"] = bool(user.must_change_password)
+        # Read by accounts.authentication: a later password change invalidates
+        # every access token issued under the old password.
+        token["pwd"] = session_fingerprint(user)
         return token
 
     def validate(self, attrs):
@@ -275,7 +294,7 @@ class LoginSerializer(TokenObtainPairSerializer):
                 message += f" (grace period finished {ended:%B %d, %Y})"
             message += (
                 ". Your account and report history are kept. If you believe this "
-                "is a mistake, contact the Guidance Office."
+                "is a mistake, contact an iCare administrator."
             )
             raise AuthenticationFailed(message, code="access_expired")
 
@@ -314,6 +333,8 @@ class ChangePasswordSerializer(serializers.Serializer):
                 "password", "must_change_password", "password_policy_version", "updated_at",
             ]
         )
+        # A reset link issued before this change must not keep working.
+        invalidate_recovery_tokens(user)
         return user
 
 
@@ -346,7 +367,7 @@ class StudentPasswordResetConfirmSerializer(serializers.Serializer):
                 {
                     "ticket": (
                         "Your iCare access has ended, so this password cannot be "
-                        "reset here. Contact the Guidance Office."
+                        "reset here. Contact an iCare administrator."
                     )
                 }
             )
@@ -370,4 +391,68 @@ class StudentPasswordResetConfirmSerializer(serializers.Serializer):
         )
         record.recovery_nonce = ""
         record.save(update_fields=["recovery_nonce", "updated_at"])
+        invalidate_recovery_tokens(user)
         return user
+
+
+class RecoveryRequestSerializer(serializers.Serializer):
+    """The only input the recovery request accepts: an Account ID."""
+
+    account_id = serializers.CharField(max_length=150)
+
+
+class RecoveryConfirmSerializer(serializers.Serializer):
+    """Redeem an emailed recovery token and choose a new password."""
+
+    token = serializers.CharField(write_only=True)
+    new_password = serializers.CharField(write_only=True, trim_whitespace=False)
+    new_password_confirm = serializers.CharField(write_only=True, trim_whitespace=False)
+
+    def validate(self, attrs):
+        if attrs["new_password"] != attrs["new_password_confirm"]:
+            raise serializers.ValidationError(
+                {"new_password_confirm": "The two passwords do not match."}
+            )
+
+        digest = hash_token(attrs["token"].strip())
+        token = (
+            PasswordRecoveryToken.objects.select_related("user")
+            .filter(token_hash=digest, used_at__isnull=True)
+            .first()
+        )
+        if token is None or token.expires_at <= timezone.now():
+            raise serializers.ValidationError(
+                {"token": "This reset link is invalid or has expired. Request a new one."}
+            )
+        if not recovery_eligible(token.user):
+            raise serializers.ValidationError(
+                {
+                    "token": (
+                        "This account cannot reset its password by email right now. "
+                        "Contact the school administrator."
+                    )
+                }
+            )
+
+        validate_password(attrs["new_password"], user=token.user)
+        attrs["user"] = token.user
+        return attrs
+
+    def save(self, **kwargs):
+        try:
+            return confirm_recovery(
+                self.validated_data["token"], self.validated_data["new_password"]
+            )
+        except RecoveryError as exc:
+            raise serializers.ValidationError({"token": str(exc)}) from exc
+
+
+class EmailChangeSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=254)
+
+    def validate_email(self, value):
+        return normalise_email(value)
+
+
+class EmailVerifySerializer(serializers.Serializer):
+    token = serializers.CharField(write_only=True)

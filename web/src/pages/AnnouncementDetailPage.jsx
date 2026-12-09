@@ -4,12 +4,13 @@ import { Link, useParams } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import Icon from '../components/Icon';
+import { usePageChrome } from '../components/PageChrome';
 import { EmptyState, ErrorBanner, Modal, formatDateTime } from '../components/ui';
 
 const AUDIENCE_OPTIONS = [
-  ['students', 'Students', 'Student accounts in the mobile app'],
-  ['staff', 'Department personnel', 'Personnel accounts, one office each'],
-  ['administrators', 'Administrators', 'Administrator accounts'],
+  ['students', 'Students'],
+  ['staff', 'Department personnel'],
+  ['administrators', 'Administrators'],
 ];
 
 const KIND_OPTIONS = [
@@ -59,6 +60,7 @@ function payloadFrom(form) {
 export default function AnnouncementDetailPage() {
   const { id } = useParams();
   const { isAdmin } = useAuth();
+  const { setPageLabel } = usePageChrome();
   const [item, setItem] = useState(null);
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
@@ -84,6 +86,11 @@ export default function AnnouncementDetailPage() {
       active = false;
     };
   }, [id]);
+
+  useEffect(() => {
+    if (item?.title) setPageLabel(item.title);
+    return () => setPageLabel('');
+  }, [item?.title, setPageLabel]);
 
   // Archived and revoked notices are terminal in the list page, so the detail
   // page offers the same actions rather than a different set.
@@ -280,17 +287,31 @@ export default function AnnouncementDetailPage() {
             <div className="field full">
               <label>Audience</label>
               <div className="check-list">
-                {AUDIENCE_OPTIONS.map(([value, label, hint]) => (
+                <label className="check-row check-all">
+                  <input
+                    type="checkbox"
+                    checked={editForm.audiences.length === AUDIENCE_OPTIONS.length}
+                    onChange={(event) =>
+                      setEditForm({
+                        ...editForm,
+                        audiences: event.target.checked
+                          ? AUDIENCE_OPTIONS.map(([value]) => value)
+                          : [],
+                      })
+                    }
+                  />
+                  <span>
+                    <strong>All groups</strong>
+                  </span>
+                </label>
+                {AUDIENCE_OPTIONS.map(([value, label]) => (
                   <label key={value} className="check-row">
                     <input
                       type="checkbox"
                       checked={editForm.audiences.includes(value)}
                       onChange={(event) => toggleEditAudience(value, event.target.checked)}
                     />
-                    <span>
-                      {label}
-                      <span className="muted"> · {hint}</span>
-                    </span>
+                    <span>{label}</span>
                   </label>
                 ))}
               </div>

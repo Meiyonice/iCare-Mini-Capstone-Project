@@ -73,8 +73,10 @@ export default function NotificationBell() {
       setUnread((value) => Math.max(value - 1, 0));
     }
     setOpen(false);
-    if (item.announcement_id) navigate(`/announcements/${item.announcement_id}`);
-    else if (item.report && item.can_open !== false) navigate(`/reports/${item.report}`);
+    if (item.report && item.can_open === false) return;
+    if (item.target) navigate(item.target);
+    else if (item.announcement_id) navigate(`/announcements/${item.announcement_id}`);
+    else if (item.report) navigate(`/reports/${item.report}`);
   };
 
   const markAll = async () => {

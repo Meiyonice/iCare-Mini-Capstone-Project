@@ -32,7 +32,8 @@ export default function HomeScreen() {
   const unread = user?.unread_notifications || 0;
 
   return (
-    <ScreenBackground>
+    // The greeting is white, so it needs the deeper cap of the hero look.
+    <ScreenBackground variant="hero">
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
         <View style={styles.hero}>
           <View style={styles.heroTop}>
@@ -126,11 +127,12 @@ const styles = StyleSheet.create({
     backgroundColor: '#FF7A7A',
   },
   // Tight to the greeting; both are lowered to clear the band.
+  // Light text: the deeper hero cap puts this line on the dark field too.
   heroSub: {
     marginTop: spacing.sm,
     fontSize: 15,
     fontFamily: fonts.medium,
-    color: colors.textSecondary,
+    color: colors.lav100,
   },
   body: { paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   submitCard: {

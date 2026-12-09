@@ -33,11 +33,19 @@ class ContactDetailTests(APITestCase):
         self.user.refresh_from_db()
         self.assertEqual(self.user.contact_email, "")
 
-    def test_contact_details_are_optional(self):
+    def test_contact_number_is_optional(self):
         response = self.client.patch(
-            "/api/auth/me/", {"contact_email": "", "contact_number": ""}, format="json"
+            "/api/auth/me/", {"contact_number": ""}, format="json"
         )
         self.assertEqual(response.status_code, 200)
+
+    def test_contact_email_cannot_be_set_without_verification(self):
+        response = self.client.patch(
+            "/api/auth/me/", {"contact_email": "new@school.edu.ph"}, format="json"
+        )
+        self.assertEqual(response.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.contact_email, "")
 
     def test_theme_preference_is_per_account(self):
         other = make_user("staff.other")

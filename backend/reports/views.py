@@ -32,6 +32,7 @@ from reports import coordination
 from reports.catalog import routing_for
 from reports.models import (
     CLOSED_REPORT_STATUSES,
+    AttachmentKind,
     InvolvementStatus,
     Report,
     ReportAttachment,
@@ -165,7 +166,19 @@ class DepartmentListView(APIView):
 
 
 class AttachmentDownloadView(APIView):
+    """One evidence file, for a reader allowed to see its report.
+
+    ``?inline=1`` asks for the file in the browser's own viewer instead of a
+    download. Only images and PDFs are served that way: anything else keeps the
+    attachment disposition, so an uploaded file can never be rendered as a page
+    on the API's origin. The permission check is the same either way, and an
+    unauthorised reader still gets a 404 rather than a hint that the report
+    exists.
+    """
+
     permission_classes = [IsAuthenticated]
+
+    INLINE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".pdf"}
 
     def get(self, request, pk):
         attachment = get_object_or_404(ReportAttachment.objects.select_related("report"), pk=pk)
@@ -177,13 +190,27 @@ class AttachmentDownloadView(APIView):
             record("attachment.downloaded", actor=request.user, target=attachment.report,
                    request=request, attachment_id=attachment.pk)
 
+        suffix = Path(attachment.file.name).suffix.lower()
         if attachment.report.report_type == ReportType.ANONYMOUS:
-            filename = f"evidence-{attachment.pk}{Path(attachment.file.name).suffix}"
+            filename = f"evidence-{attachment.pk}{suffix}"
         else:
             filename = attachment.original_name or Path(attachment.file.name).name
-        return FileResponse(
-            attachment.file.open("rb"), as_attachment=True, filename=filename
+
+        wants_inline = request.query_params.get("inline") in {"1", "true", "yes"}
+        inline = (
+            wants_inline
+            and suffix in self.INLINE_SUFFIXES
+            and (attachment.kind == AttachmentKind.IMAGE or suffix == ".pdf")
         )
+        response = FileResponse(
+            attachment.file.open("rb"), as_attachment=not inline, filename=filename
+        )
+        if inline:
+            # The browser must not second-guess the declared type, and the file
+            # must not run scripts even if it is opened directly.
+            response["X-Content-Type-Options"] = "nosniff"
+            response["Content-Security-Policy"] = "sandbox"
+        return response
 
 
 # --- student ----------------------------------------------------------------

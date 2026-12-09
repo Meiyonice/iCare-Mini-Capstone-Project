@@ -4,6 +4,12 @@ from django.urls import include, path, re_path
 
 from config.views import health, serve_media
 
+# The Django admin is iCare's own back office, so its pages name iCare instead
+# of using Django's default wording.
+admin.site.site_header = "iCare Administration"
+admin.site.site_title = "iCare Administration"
+admin.site.index_title = "iCare administration"
+
 urlpatterns = [
     path("admin/", admin.site.urls),
     path("api/health/", health, name="health"),

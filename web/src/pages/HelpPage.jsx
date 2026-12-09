@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 
 import Icon from '../components/Icon';
@@ -41,6 +42,8 @@ const FAQ = [
 
 export default function HelpPage() {
   const { isAdmin } = useAuth();
+  // One answer at a time: opening a question closes the one before it.
+  const [openFaq, setOpenFaq] = useState(null);
 
   return (
     <div className="help-page">
@@ -84,7 +87,7 @@ export default function HelpPage() {
 
         <section className="card">
           <h2>Anonymity, precisely</h2>
-          <ul className="plain-list">
+          <ul className="plain-list plain-list-icons">
             <li>
               <Icon name="lock" size={16} /> Anonymous reports carry no name, Account ID or
               Student ID to any staff screen.
@@ -112,21 +115,41 @@ export default function HelpPage() {
       <section className="card">
         <h2>Frequently asked questions</h2>
         <div className="help-faq">
-          {FAQ.map(([question, answer]) => (
-            <details key={question}>
-              <summary>{question}</summary>
-              <p>{answer}</p>
-            </details>
-          ))}
+          {FAQ.map(([question, answer], index) => {
+            const open = openFaq === index;
+            return (
+              <div key={question} className={`faq-item${open ? ' open' : ''}`}>
+                <button
+                  type="button"
+                  className="faq-question"
+                  aria-expanded={open}
+                  aria-controls={`faq-panel-${index}`}
+                  onClick={() => setOpenFaq(open ? null : index)}
+                >
+                  <span>{question}</span>
+                  <Icon name="chevron" size={18} className="faq-chevron" />
+                </button>
+                <div
+                  className="faq-panel"
+                  id={`faq-panel-${index}`}
+                  aria-hidden={!open}
+                >
+                  <div className="faq-panel-inner">
+                    <p>{answer}</p>
+                  </div>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
       <section className="card">
         <h2>Getting help</h2>
         <p>
-          For a problem with an account or a report, contact the Guidance Office — they hold the
-          iCare administrator contact for the school. Students can also reply inside the report’s
-          conversation, which reaches the office handling the case.
+          For a problem with a report, reply inside the report’s conversation, which reaches the
+          office handling the case. For an account problem, contact an iCare administrator — the
+          Guidance Office handles student reports, not account management.
         </p>
         <div className="help-links">
           {isAdmin ? (

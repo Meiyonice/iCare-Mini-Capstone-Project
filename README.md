@@ -187,6 +187,21 @@ sign in.
    account per office — plus the simulated SIS student records and their enrollment
    status.
 
+   Add realistic sample reports (one for every office, plus multi-tag and
+   staff-involved cases):
+
+   ```powershell
+   python manage.py seed_demo_reports
+   ```
+
+   The command is development-only and idempotent: it refuses to run with
+   `DEBUG=False` unless `--force` is passed, and a sample whose title already
+   exists is never duplicated. It uses the same routing helpers as the API, so
+   the offices shown on the dashboard are the offices the tags really select.
+   Two samples carry a generated image under `backend/media/demo/evidence/`
+   so the evidence download can be demonstrated; the image is labelled as
+   sample data and is not a real student's file.
+
 8. Start the API:
 
    ```powershell
@@ -293,7 +308,7 @@ These accounts are created by step 7 above. Use the **Account ID** and the passw
 
 | Role | Account ID | Password | Where to sign in | Sees |
 |---|---|---|---|---|
-| **Administrator** | `ADM-2026-001` | `iCare-Admin#2026` | Web dashboard | Everything |
+| **Administrator** | `ADM-2026-001` | `iCare-Admin#2026` | Web dashboard | Everything; profile shows BSIT / System Developer |
 | **Department personnel** | `STF-2026-0001` | `iCare-Staff#2026` | Web dashboard | Guidance Office reports |
 | | `STF-2026-0002` | `iCare-Staff#2026` | Web dashboard | Gender and Development (GAD) Office |
 | | `STF-2026-0003` | `iCare-Staff#2026` | Web dashboard | Registrar's Office |
@@ -301,11 +316,12 @@ These accounts are created by step 7 above. Use the **Account ID** and the passw
 | | `STF-2026-0005` | `iCare-Staff#2026` | Web dashboard | Dean's Office |
 | **Student** | `2023-00101` | `iCare-Student#2026` | Mobile app | Their own reports, messages and announcements |
 
-Both sign-in screens list these accounts themselves: the web login page shows them
-grouped by office, and the mobile login screen shows the student account plus one
-account per office. The list comes from `GET /api/auth/demo-accounts/`, which exists
-only while `DEMO_ACCOUNTS` is on (`DEBUG=True` by default), so a deployment never
-publishes credentials that are meant for a presentation.
+Both sign-in screens list these accounts themselves: the web login page shows the
+web accounts grouped by office (with the administrator first), and the mobile login
+screen shows only the student demo account. The list comes from
+`GET /api/auth/demo-accounts/`, which exists only while `DEMO_ACCOUNTS` is on
+(`DEBUG=True` by default), so a deployment never publishes credentials that are meant
+for a presentation.
 
 The demo student is linked to the simulated SIS record of Ana Reyes, and the seed command
 sets the password shown above. Registration sets the iCare Account ID to the Student ID,
@@ -366,8 +382,11 @@ whose hash predates the current policy are flagged `must_change_password` (migra
 enforced by the API — such a token may only reach the password-change endpoint — and by
 both frontends, which route the person to a change-password screen before the app.
 
-Administrator resets issue a random temporary password (`iCare-…-#9`) and set the same
-flag, so a reset can never become a permanent password someone else knows.
+Personnel and administrators recover with their Account ID: iCare emails a short-lived,
+single-use reset link to the address they have verified in Account Settings. Only a hash
+of the token is stored, the link expires after 15 minutes, and a password change or a
+newer request invalidates it. No administrator can reset or choose another person's
+password. Students keep the SIS-verified recovery described below.
 
 ---
 
@@ -389,7 +408,8 @@ flag, so a reset can never become a permanent password someone else knows.
 - **Submit** — choose Anonymous or Confidential, pick **one or more tags**, answer **Is
   there staff involved?**, then write a title and description and attach up to 10 files.
   The tags decide which office receives the report; the student never picks a person.
-  The **+** in the middle of the tab bar opens the same form from any tab.
+  The **+** in the middle of the tab bar opens the same form from any tab. The bar shows
+  icons only; the **+** circle sits on the same line as the icons.
 - **My reports** — every report, anonymous or confidential, is listed under **My
   reports** with its reference and status. Filters cover All, Active, Resolved and
   Closed; opening a report shows its tags, conversation and status history. Internal
@@ -400,6 +420,53 @@ flag, so a reset can never become a permanent password someone else knows.
   new iCare password. This also signs the account out on any other device.
 - **Profile** — shows the student's SIS details, access state and notification count,
   and offers **Change password** (current password required, then sign in again).
+
+#### Screen backgrounds
+
+Every screen sits on one code-drawn background, `mobile/src/components/background.jsx`.
+Wrap a screen with the helper in `components/ui.jsx`:
+
+```jsx
+<ScreenBackground variant="compact">{/* the screen */}</ScreenBackground>
+```
+
+- `splash` — dark field, the pale band across the top, the school illustration and the
+  waves at the foot. Used by `SplashArt` for the launch screen.
+- `auth` (default) — the deeper dark band at the top: welcome, sign-in, verification,
+  create account, home, profile, notifications, help.
+- `compact` — the shallow band: lists, forms and report screens.
+- `hero` — the deepest cap, for the home screen only, because its greeting and tagline
+  are written in light text on the dark band.
+
+The old names `app` and `app2` still work as aliases.
+
+Each wave is one object in `VARIANTS[variant].top` or `.bottom`:
+
+- `d` — the SVG path, drawn on a 390-wide box;
+- `fill` and `opacity` — the colour and how much of it shows;
+- `amp` — sideways travel, as a share of the screen width (0.055 is about 21 px on a
+  390-wide phone);
+- `dur` — milliseconds per pass;
+- `phase` — where in the loop the wave starts, so the layers do not move together.
+
+The rest of a look: `bgGradient` (the background stops), `topVbH` (how tall the top
+band is), `edgeVignette` (the soft purple edge on the light looks) and `school` (the
+school drawing on the splash). The drawing's size and place are in
+`SchoolIllustration`.
+
+The top and the foot are separate layers, so each stays pinned to its own edge on a
+small phone, a tablet or a landscape window, and the gradient fills the middle. Each
+layer is drawn 1.28 screens wide (`OVERSCAN`), so the sideways drift never shows an
+edge.
+
+The waves use `react-native-reanimated` (with `react-native-worklets`). The project has
+no `babel.config.js`: `babel-preset-expo` adds the worklets plugin on its own. Each
+`useAnimatedStyle` also passes its dependency array by hand, because on web the plugin
+can be skipped. Reanimated adds native code, so a dev client or an app build must be
+rebuilt after it is installed.
+
+The opening move plays once per app run (`introPlayed`), so navigating never replays
+it. Motion freezes when the device asks for less motion.
 
 ### Department personnel (web)
 
@@ -445,8 +512,9 @@ Everything personnel can do (an administrator may act on any office's report), p
 - **People & access** — tabs for **Staff**, **Student access**, **Change requests** and
   **Deleted**. Create personnel and administrator accounts, choose the office a person
   belongs to, edit details, disable or delete accounts (soft delete; reports and audit
-  history are preserved), restore them, reset a password, and monitor student access
-  (active, grace, expired, disabled). Account IDs are issued automatically in the school
+  history are preserved), restore them, and monitor student access (active, grace,
+  expired, disabled). Passwords are not reset from this screen: recovery goes through
+  the account holder's verified email. Account IDs are issued automatically in the school
   format (`STF-2026-0001` for personnel, `ADM-2026-001` for administrators). The
   **Change requests** tab reviews official name, department and position changes, and no
   administrator can approve their own.
@@ -461,15 +529,58 @@ Everything personnel can do (an administrator may act on any office's report), p
   request and decision, filterable by action, category, date and free text. Only
   administrators can read either log, and an anonymous report's entries never carry the
   reporter.
-- **System metrics** — real local measurements only: API/database health, database
-  round-trip latency, storage and media usage, record counts, runtime versions and
-  recent activity. Unavailable measurements are shown as unavailable, not invented.
+- **System metrics** — service health, activity, storage, security and backups, all
+  measured: API, database, mail sender, evidence storage and the newest database backup.
+  Unavailable measurements are shown as unavailable, not invented, and runtime versions
+  stay inside **Technical diagnostics**.
 - **Settings** — grace periods per enrollment status, access-expiration reminder
   offsets, and case targets (first response, follow-up).
 
-When an administrator resets a password, the account receives a temporary password and
-must choose a new one at the next sign-in. The API refuses every other endpoint until
-the password is changed, so the rule cannot be skipped by ignoring the UI.
+### System metrics and backups
+
+The **System metrics** page is the administrator's health board. It is read-only.
+
+- **System health** — one live check per service: the API, the database (with a
+  round-trip time and a SQLite integrity check), the mail sender and the evidence
+  folder. The mail check opens a connection and signs in without sending a message,
+  and it runs in the background: the page shows the last result at once and never
+  waits for the mail server. A result younger than ten minutes is served as is.
+- **System activity** — reports, accounts and notifications, with the last 24 hours
+  next to the 24 hours before.
+- **Storage monitoring** — total disk use, evidence size and file count, and database
+  size are reported separately. The page warns at 85% disk use and errors at 95%
+  (adjustable with `ICARE_STORAGE_WARNING_PERCENT` and `ICARE_STORAGE_ERROR_PERCENT`).
+- **Security monitoring** — failed sign-ins, repeated failures per address and per
+  Account ID, password recovery and account changes, with links to the Security log and
+  Audit log. It shows counts only, never the address or account that failed.
+- **Backup and maintenance** — the newest backup, its age and the next due time.
+- **Technical diagnostics** — Django, Python, engine, time zone and short folder labels.
+  Full filesystem paths, the sender address and the SMTP password are never sent to the
+  browser.
+
+The page names the environment from `ICARE_ENVIRONMENT` (`development`, `staging` or
+`production`) and lists unsafe production settings, such as `DEBUG` on or the
+development `DJANGO_SECRET_KEY`.
+
+#### Database backups
+
+`python manage.py backup_database` writes a complete copy into `ICARE_BACKUP_DIR`
+(default `backend/backups/`) and checks it. It uses SQLite's online backup API, so the
+copy is consistent while the server is writing; a plain file copy of `db.sqlite3` is
+not. Old copies are never deleted. Run it daily, for example from Task Scheduler on
+Windows or cron on Linux, and keep the folder on a different disk from the database.
+
+The command copies SQLite only. For PostgreSQL, use the server's own backup tool and
+place the copy in the backup folder so the page can show its date.
+
+The page reads `backup-state.json` in that folder to report a failed attempt. It never
+runs a backup, a restore or any destructive maintenance by itself.
+
+A new account still receives an initial password when it is created, and must choose its
+own password at first sign-in. The API refuses every other endpoint until that happens,
+so the rule cannot be skipped by ignoring the UI. After that point an administrator has
+no way to see, choose or change the person's password: a forgotten one is recovered from
+**Forgot password** with the Account ID, and the link goes only to the verified email.
 
 ### Announcements
 
@@ -499,7 +610,8 @@ publishing again never creates duplicates.
 
 | What | Can the account holder change it? |
 |---|---|
-| Profile picture, contact email, mobile number, password | Yes, immediately, after validation |
+| Profile picture, mobile number, password | Yes, immediately, after validation |
+| Contact email | Yes, but the new address must be verified. The previous verified address stays the recovery destination until it is |
 | Appearance (light / dark / system) | Yes, saved per account |
 | Full name, department, position | Only through a change request an administrator approves |
 | Account ID, role, permissions, account status | No — administrator only |
@@ -655,11 +767,20 @@ identity visibility for the owning office only, evidence sanitisation, coordinat
 status/priority permissions, notification creation, metrics access, announcement
 audiences and delivery, and audit privacy.
 
-Two suites cover the review work specifically:
+These suites cover the review work specifically:
 
+- `accounts/tests_system_metrics.py` — administrator-only access, measured storage
+  values, the console and incomplete mail states, environment warnings, backup status,
+  redaction of credentials and paths, and the backup command.
 - `accounts/tests_password_policy.py` — the rule list, the validator, the policy endpoint,
   the demo-account endpoint (present in demo mode, 404 without it), and that a reset
   stamps the policy version without touching the stored hash.
+- `accounts/tests_recovery.py` — staff and administrator email recovery, the identical
+  answer for unknown/student/unverified accounts, token expiry and single use, access- and
+  refresh-token revocation, verified-email changes, delivery failure, and rate limits.
+- `accounts/tests_email_delivery.py` — provider selection, redaction of the API key and
+  password, honest acceptance reporting, failed-delivery handling, and password-change
+  notices.
 - `reports/tests_exports.py` — option lists per role, permission and office scoping, the
   date-range and limit validation, column refusal, anonymous/confidential masking, the
   PDF and workbook structure, the analytics series and the audit entry written per
@@ -695,6 +816,10 @@ unless stated otherwise.
 | POST | `/api/auth/register/` | Ticket + password → iCare account (Account ID = Student ID) + tokens |
 | POST | `/api/auth/password/reset/` | Student ID + SIS password → 15-minute single-use reset ticket |
 | POST | `/api/auth/password/reset/confirm/` | Reset ticket + new password → new password, other sessions revoked |
+| POST | `/api/auth/recovery/request/` | Staff/admin Account ID → the same generic answer; a 15-minute link is emailed only to a verified address |
+| POST | `/api/auth/recovery/confirm/` | Recovery token + new password → new password, sessions and other links revoked |
+| POST | `/api/auth/email/change/` | Signed-in account asks to verify a new recovery email |
+| POST | `/api/auth/email/verify/` | Verification token → the pending address becomes the verified one |
 | POST | `/api/auth/login/` | Account ID + password → access/refresh tokens |
 | POST | `/api/auth/refresh/` | Rotate the access token |
 | POST | `/api/auth/logout/` | Blacklist the refresh token |
@@ -743,7 +868,6 @@ unless stated otherwise.
 | `GET/POST /api/manage/users/` | admin | Accounts; filters include `scope=staff`, `role`, `search`, `is_active`, `include_deleted` |
 | `PATCH/DELETE /api/manage/users/<id>/` | admin | Edit, disable, soft-delete |
 | `POST /api/manage/users/<id>/restore/` | admin | Restore a deleted account |
-| `POST /api/manage/users/<id>/reset-password/` | admin | Issue a temporary password and force a change |
 | `GET /api/manage/students/` | admin | Student access monitor (`access`, `search`) |
 | `GET/PATCH /api/manage/settings/` | admin | Grace periods, reminders and case-handling targets |
 | `GET /api/notifications/` | signed-in | Own notifications (`?unread=1`), plus `POST /api/notifications/<id>/read/` and `read-all/` |
@@ -757,7 +881,7 @@ unless stated otherwise.
 | `POST /api/announcements/<id>/revoke/` | admin | Withdraw a published notice; recipient notifications are removed |
 | `GET /api/audit/` | admin | Audit trail (`action`, `category`, `search`, date filters) |
 | `GET /api/security/` | admin | Security subset of the audit trail |
-| `GET /api/system/metrics/` | admin | Measured system health, storage, counts and activity |
+| `GET /api/system/metrics/` | admin | Measured health, activity, storage, security, backup and environment warnings |
 
 Notifications are refreshed by polling about once a minute; there is no WebSocket
 connection. Audience keys are `students`, `staff` and `administrators`.
@@ -786,6 +910,13 @@ Each app has its own git-ignored `.env` and a committed `.env.example`.
 | | `DJANGO_DEBUG` | `True` for development |
 | | `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost`; add the computer's LAN IP for a phone |
 | | `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Allowed dashboard/Expo origins |
+| | `EMAIL_PROVIDER` | `smtp` or `console`. Empty falls back to SMTP when the `EMAIL_*` values are set, otherwise the `DEBUG`-only console |
+| | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `EMAIL_USE_SSL`, `EMAIL_TIMEOUT` | SMTP account used when `EMAIL_PROVIDER=smtp`. Gmail uses `smtp.gmail.com`, port 587, TLS and an App Password |
+| | `DEFAULT_FROM_EMAIL` | Sender shown on recovery, verification and password-change mail. For Gmail it must equal `EMAIL_HOST_USER`; it defaults to that address when left empty |
+| | `FRONTEND_BASE_URL` | Web app used in email links (`/reset-password`, `/verify-email`); default `http://127.0.0.1:5173` |
+| | `ICARE_ENVIRONMENT` | `development`, `staging` or `production`; shown on System metrics, and unsafe production settings are flagged |
+| | `ICARE_BACKUP_DIR`, `ICARE_BACKUP_INTERVAL_HOURS` | Backup folder and how often a backup is due (default `backend/backups/`, 24 h) |
+| | `ICARE_STORAGE_WARNING_PERCENT`, `ICARE_STORAGE_ERROR_PERCENT` | Disk thresholds for the storage warnings (default 85 and 95) |
 | | `POSTGRES_DB` + user/password/host/port | Empty `POSTGRES_DB` means SQLite |
 | | `DJANGO_SECURE_SSL_REDIRECT`, `DJANGO_HSTS_SECONDS` | Applied only when `DJANGO_DEBUG=False`; TLS is terminated in front of Django |
 | `web/.env` | `VITE_API_URL` | API address, default `http://127.0.0.1:8000` |
@@ -793,6 +924,57 @@ Each app has its own git-ignored `.env` and a committed `.env.example`.
 
 Only `VITE_*` and `EXPO_PUBLIC_*` values reach the browser or phone, so never put a
 secret in those files.
+
+### Verifying email delivery
+
+`backend/.env` is loaded by `config/settings.py`. Pick the transport explicitly with
+`EMAIL_PROVIDER`:
+
+1. **`smtp`** — any SMTP account. Gmail and Google Workspace work without a custom domain:
+   use `smtp.gmail.com`, port `587`, `EMAIL_USE_TLS=True`, and an App Password. `EMAIL_HOST_USER`
+   and `DEFAULT_FROM_EMAIL` must be the same address; Gmail sends as the signed-in account (or a
+   verified **Send mail as** alias) and rejects or rewrites anything else.
+2. **`console`** — prints messages in the runserver terminal; allowed only with
+   `DJANGO_DEBUG=True`.
+
+Leaving `EMAIL_PROVIDER` empty falls back to SMTP when `EMAIL_*` values are set, otherwise the
+console in development. Contradictory values (for example `EMAIL_PROVIDER=smtp` with the console
+backend) still fail at startup.
+
+Gmail checklist:
+
+- Turn on 2-Step Verification, then create an **App Password** (Google Account → Security →
+  App passwords). Paste the 16 characters with the spaces removed; the normal account password
+  does not work for SMTP.
+- Gmail on port `587` uses STARTTLS (`EMAIL_USE_TLS=True`, `EMAIL_USE_SSL=False`). Port `465`
+  with SSL is the alternative.
+- A free Gmail account can send roughly 500 recipients per day (Workspace around 2,000). iCare's
+  recovery throttles are far below that, so a capstone demonstration fits comfortably, but a
+  Gmail address is not a long-term institutional sender.
+
+```powershell
+python manage.py check_email
+python manage.py check_email --to another-inbox@example.com
+```
+
+The first prints the redacted effective settings (provider, whether it was selected explicitly,
+host, masked username, whether the password is set) and exits non-zero when delivery is
+misconfigured. The second sends a test message through the same `_send()` path as recovery. Test
+with a **different** inbox, not the sending account's own address: some misconfigurations only
+reveal themselves on an external recipient. The command reports that the mail server **accepted**
+the message, not that it reached an inbox; check spam as well. The App Password, message bodies
+and tokens are never printed.
+
+The audit trail uses the same distinction: `accepted` means the provider took the message, not
+that it was opened. The recipient is always the verified email saved on the account, never a
+value supplied in the recovery request. `FRONTEND_BASE_URL` must be reachable from the device
+that opens the link, and the web build's `VITE_API_URL` must point at the same API, or a
+delivered reset link will fail on a phone even though SMTP worked.
+
+Treat the Gmail App Password as a password. Use a dedicated sending account, keep the secret
+only in the git-ignored `backend/.env`, and rotate it immediately if it is ever pasted into a
+chat, ticket, screenshot or commit. Revoking the old App Password in the Google Account is what
+makes the rotation effective; editing `.env` alone is not enough.
 
 ---
 
@@ -810,10 +992,12 @@ secret in those files.
 | Student rejects the login | Sign in with the Account ID, which is the Student ID chosen at registration |
 | A student cannot register | Only active enrollment records can register; use an unlinked record such as `2023-00102` / `Sis@2026` |
 | Login refused after graduating or dropping | The grace period expired by design; check **People & access → Student access** |
-| Dashboard is empty | Expected — no reports are seeded. Submit one from the mobile app |
+| Dashboard is empty | Run `python manage.py seed_demo_reports`, or submit a report from the mobile app |
 | Start over with a clean database | Delete `backend/db.sqlite3`, then run `migrate` and the seed command again |
 | Expo Go reports an SDK mismatch | `cd mobile`, run `npm install`, then `npx expo start -c` |
-| Password reset by an administrator | Sign in with the temporary password and choose a new one when prompted |
+| Forgot-password mail never arrives | Run `python manage.py check_email`; it shows the active provider and exits non-zero when delivery is incomplete. With `EMAIL_PROVIDER=smtp`, confirm the Gmail App Password (not the account password) and that `DEFAULT_FROM_EMAIL` matches `EMAIL_HOST_USER`; with nothing configured and `DJANGO_DEBUG=True`, messages only print in the runserver terminal. Confirm the account's email is verified under **Account → Profile**, check spam, and set `FRONTEND_BASE_URL` to an address the recipient's device can reach |
+| Recovery says the link is invalid | Links expire after 15 minutes and work once; request a new one from **Forgot password** |
+| Administrator cannot reset someone's password | By design. The account holder recovers through their verified email; an administrator can still disable or delete the account |
 
 ---
 
@@ -861,6 +1045,11 @@ with `must_change_password`. Their hashes are unchanged; each person sets a new 
 once at their next sign-in (the API only lets that session reach the change-password
 endpoint). Re-running the seed command stamps the demo accounts so they keep working.
 
+`accounts/0012_email_recovery` is additive: it adds the verified-email state and a table
+of hashed recovery tokens. It does not touch any password, report or audit record. Existing
+accounts start with no verified email, so the account holder must confirm an address in
+**Account → Profile** before email recovery becomes available.
+
 ## Notes and limitations
 
 - Development uses SQLite. Set `POSTGRES_DB` and install `psycopg[binary]` to switch to
@@ -868,15 +1057,18 @@ endpoint). Re-running the seed command stamps the demo accounts so they keep wor
 - Two offices accepting coordination at once is safe: the invitation is decided by one
   conditional update, and a losing decision is answered with `409 Conflict`.
 - Students reset their own password from the mobile sign-in screen by re-verifying their
-  Student ID with the school (SIS) password; no email is sent. An administrator can still
-  issue a temporary password for a personnel account from **People & access**.
+  Student ID with the school (SIS) password; no email is sent. Personnel and administrators
+  use the emailed link sent to their verified address, so recovery requires a configured
+  mail backend.
 - Evidence is limited to 10 files per report and 10 MB per file, and to images, video,
   audio and PDF. The mobile app can attach images and videos; audio and PDF are supported
   by the API but have no picker in the app yet. There is no app-passcode lock.
 - Profile pictures are supported for personnel and administrators; students keep an
   initials avatar.
 - System metrics report only values this process can measure locally. Metrics such as
-  CPU and RAM are intentionally omitted rather than estimated.
+  CPU and RAM are intentionally omitted rather than estimated. The mail check runs in a
+  background thread, so a page load returns in well under a second even when the mail
+  server is slow; a result younger than ten minutes is reused.
 - The audit log is append-only and account deletion is a soft delete, so reports,
   messages and history survive staff turnover.
 - Background animations are decoration: they are aria-hidden, ignore touches, animate
@@ -894,4 +1086,6 @@ endpoint). Re-running the seed command stamps the demo accounts so they keep wor
   screens simply show no demo block.
 - The backgrounds are drawn from measured SVG paths, not the original PNGs. They match the
   composition (arch, arc, folds, waves) and scale to any screen; the PNGs are no longer
-  used by either app.
+  used by either app. The splash bands are traced from the reference on its 390×780 frame
+  (edges within about 4 px), drawn as paths, and drift slowly on two layers. They freeze
+  when the device asks for less motion.

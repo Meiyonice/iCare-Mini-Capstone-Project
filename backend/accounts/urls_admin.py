@@ -8,7 +8,6 @@ urlpatterns = [
     path("manage/users/", views_admin.ManagedUserListView.as_view(), name="users"),
     path("manage/users/<int:pk>/", views_admin.ManagedUserDetailView.as_view(), name="user"),
     path("manage/users/<int:pk>/restore/", views_admin.ManagedUserRestoreView.as_view(), name="user-restore"),
-    path("manage/users/<int:pk>/reset-password/", views_admin.ManagedUserResetPasswordView.as_view(), name="user-reset-password"),
     path("manage/students/", views_admin.StudentAccessListView.as_view(), name="students"),
     path("manage/personnel/", views_admin.PersonnelListView.as_view(), name="personnel"),
     path("manage/departments/", views_admin.DepartmentDirectoryView.as_view(), name="departments"),

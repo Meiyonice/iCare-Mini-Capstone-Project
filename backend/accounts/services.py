@@ -14,8 +14,11 @@ hiding or showing a button.
 The grace days are editable by the administrator in SystemSettings.
 """
 
+import hashlib
+import hmac
 from datetime import datetime, time, timedelta
 
+from django.conf import settings
 from django.utils import timezone
 
 from accounts.models import Notification, Role, SystemSettings, User
@@ -27,6 +30,20 @@ ACCOUNT_ID_PREFIX = {
     Role.ADMIN: ("ADM", 3),
     Role.PERSONNEL: ("STF", 4),
 }
+
+
+def session_fingerprint(user):
+    """
+    A non-reversible fingerprint of the account's current password.
+
+    It is embedded in issued JWTs so a password change invalidates access
+    tokens immediately, not only the refresh tokens that ``revoke_sessions``
+    blacklists. Changing ``SECRET_KEY`` also invalidates every session, which
+    is the desired effect of rotating it.
+    """
+    secret = settings.SECRET_KEY.encode("utf-8")
+    password = (user.password or "").encode("utf-8")
+    return hmac.new(secret, password, hashlib.sha256).hexdigest()[:32]
 
 
 def revoke_sessions(user):
@@ -159,7 +176,7 @@ def create_access_notifications(user, today=None, settings_obj=None):
                     "Your grace period ended on "
                     f"{expires_on:%B %d, %Y} and sign-in is now disabled. "
                     "Your account and report history are kept. If you believe "
-                    "this is a mistake, contact the Guidance Office."
+                    "this is a mistake, contact an iCare administrator."
                 ),
             },
         )

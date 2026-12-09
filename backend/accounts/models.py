@@ -148,6 +148,22 @@ class User(AbstractUser):
         default="",
         help_text="Contact email (institutional preferred). Optional.",
     )
+    # A contact email is only trusted for password recovery after the account
+    # holder proves they can read it. A value typed by an administrator is never
+    # marked verified here.
+    contact_email_verified_at = models.DateTimeField(
+        null=True,
+        blank=True,
+        help_text="When the account holder confirmed this address. Recovery needs it.",
+    )
+
+    # A requested replacement address. It stays separate from contact_email so
+    # the previous, verified address remains the recovery destination until the
+    # new one is confirmed.
+    pending_email = models.EmailField(blank=True, default="")
+    pending_email_token_hash = models.CharField(max_length=64, blank=True, default="")
+    pending_email_expires_at = models.DateTimeField(null=True, blank=True)
+
     contact_number = models.CharField(
         max_length=32,
         blank=True,
@@ -199,6 +215,11 @@ class User(AbstractUser):
     @property
     def is_deleted(self):
         return self.deleted_at is not None
+
+    @property
+    def has_verified_email(self):
+        """Whether a recovery email has been proven to belong to this account."""
+        return bool(self.contact_email and self.contact_email_verified_at)
 
     @property
     def access_state(self):
@@ -388,3 +409,35 @@ class ProfileChangeRequest(models.Model):
     @property
     def field_label(self):
         return self.get_field_display()
+
+
+class PasswordRecoveryToken(models.Model):
+    """
+    A single-use staff/administrator password-recovery token.
+
+    Only the SHA-256 of the token is stored, so a database read cannot be turned
+    into a working reset link. The raw token exists only in the email that is
+    sent to the registered, verified address.
+    """
+
+    user = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.CASCADE,
+        related_name="password_recovery_tokens",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    requested_ip = models.GenericIPAddressField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "used_at"])]
+
+    def __str__(self):
+        return f"Recovery token for {self.user_id} ({'used' if self.used_at else 'open'})"
+
+    @property
+    def is_usable(self):
+        return self.used_at is None and self.expires_at > timezone.now()

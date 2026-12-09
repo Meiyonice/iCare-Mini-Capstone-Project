@@ -63,7 +63,9 @@ export default function ExportDialog({ open, onClose, defaultKind = 'reports' })
       Object.keys(next).forEach((key) => {
         if (!spec.filters.includes(key)) delete next[key];
       });
-      return next;
+      // Keep the same object when nothing was removed, so this effect does not
+      // trigger a second preview request just because the dialog opened.
+      return Object.keys(next).length === Object.keys(current).length ? current : next;
     });
   }, [spec]);
 
@@ -87,15 +89,34 @@ export default function ExportDialog({ open, onClose, defaultKind = 'reports' })
   // limit does not fire a request per keystroke.
   useEffect(() => {
     if (!open || !spec) return undefined;
+    // A half-filled custom range is not an error worth a request: wait until
+    // both dates are present, then count.
+    if (period === 'custom' && (!dateFrom || !dateTo)) {
+      setBusy(false);
+      setPreview(null);
+      setError('');
+      return undefined;
+    }
+    let cancelled = false;
     const timer = setTimeout(async () => {
       setBusy(true);
       const result = await api('/api/exports/preview/', { method: 'POST', body: params });
+      // A slower, older request must not overwrite the answer to a newer one.
+      if (cancelled) return;
       setBusy(false);
-      if (result.ok) setPreview(result.data);
-      else setPreview(null);
+      if (result.ok) {
+        setPreview(result.data);
+        setError('');
+      } else {
+        setPreview(null);
+        setError(errorMessage(result.data, 'Could not count the matching records.'));
+      }
     }, 260);
-    return () => clearTimeout(timer);
-  }, [open, spec, params]);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [open, spec, params, period, dateFrom, dateTo]);
 
   const toggleColumn = (key) => {
     setColumns((current) =>
@@ -255,15 +276,22 @@ export default function ExportDialog({ open, onClose, defaultKind = 'reports' })
                 </select>
               </label>
             </div>
-            <p className="export-count" aria-live="polite">
-              {busy || !preview ? (
-                'Counting matching records…'
-              ) : (
+            <p className="export-count" aria-live="polite" aria-busy={busy}>
+              {preview ? (
                 <>
                   <strong>{preview.total.toLocaleString()}</strong> matching ·{' '}
                   <strong>{preview.will_export.toLocaleString()}</strong> in the file
                   {preview.truncated ? ' (limited by the record count above)' : ''}
+                  {/* Keep the last count while a new one is pending, instead of
+                      replacing it with a loading sentence for a split second. */}
+                  {busy ? <span className="export-updating"> · updating…</span> : null}
                 </>
+              ) : period === 'custom' && (!dateFrom || !dateTo) ? (
+                'Choose a From and To date to count.'
+              ) : error ? (
+                'Count unavailable.'
+              ) : (
+                'Counting matching records…'
               )}
             </p>
           </section>
@@ -308,7 +336,7 @@ export default function ExportDialog({ open, onClose, defaultKind = 'reports' })
                       <option value="">All offices</option>
                       {options.departments.map((entry) => (
                         <option key={entry.code} value={entry.code}>
-                          {entry.label}
+                          {entry.name}
                         </option>
                       ))}
                     </select>
@@ -450,6 +478,11 @@ const LABELS = {
   ip_address: 'IP address',
   metric: 'Metric',
   value: 'Value',
+  personnel: 'Personnel',
+  total: 'Reports received',
+  open: 'Still open',
+  closed: 'Closed',
+  coordinating: 'Coordinating elsewhere',
 };
 
 function prefixKeys(row) {

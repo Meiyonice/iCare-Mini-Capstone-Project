@@ -1,9 +1,8 @@
 import { useEffect, useState } from 'react';
 import { Navigate, useNavigate } from 'react-router-dom';
 
-import logoPale from '../assets/brand/logo-pale.png';
 import { api } from '../api/client';
-import AnimatedWaves from '../components/AnimatedWaves';
+import AuthFrame from '../components/AuthFrame';
 import Icon from '../components/Icon';
 import { ErrorBanner } from '../components/ui';
 import { useAuth } from '../auth/AuthContext';
@@ -66,7 +65,6 @@ export default function LoginPage() {
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [remember, setRemember] = useState(true);
-  const [forgot, setForgot] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const passwordChanged = new URLSearchParams(window.location.search).get('changed') === '1';
@@ -117,51 +115,23 @@ export default function LoginPage() {
   if (user && user.role !== 'student') return <Navigate to="/" replace />;
 
   return (
-    <div className="login-shell">
-      <section className="login-art">
-        <AnimatedWaves />
-        <div className="login-brand">
-          <img src={logoPale} alt="" />
-          <div>
-            <strong>iCare</strong>
-            <span>You Share, I Care</span>
-          </div>
-        </div>
-
-        <div className="login-pitch">
-          <h2>A safer way to speak up.</h2>
-          <p>
-            iCare brings student concerns to the people who can act on them — with anonymity
-            intact and every step on record.
+    <AuthFrame
+      title="Welcome Back!"
+      subtitle="Please enter your login details below."
+      highlights={HIGHLIGHTS}
+      pitch={{
+        title: 'A safer way to speak up.',
+        body: 'iCare brings student concerns to the people who can act on them — with anonymity intact and every step on record.',
+      }}
+      onSubmit={onSubmit}
+      footer={
+        <>
+          <p className="login-legal">
+            Authorized staff only. Account credentials are issued by the school administrator.
           </p>
-
-          <ul className="login-points">
-            {HIGHLIGHTS.map((item) => (
-              <li key={item.title}>
-                <span className="login-point-icon" aria-hidden="true">
-                  {item.icon}
-                </span>
-                <span>
-                  <strong>{item.title}</strong>
-                  {item.body}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </div>
-
-        <p className="login-art-foot">Guidance Office · iCare concern reporting</p>
-      </section>
-
-      <section className="login-form">
-        <form className="login-card" onSubmit={onSubmit}>
-          <div className="login-mini-brand">
-            <img src={logoPale} alt="" />
-            <strong>iCare</strong>
-          </div>
-
-          <h1>Welcome Back!</h1>
-          <p className="sub">Please enter your login details below.</p>
+        </>
+      }
+    >
 
           {passwordChanged ? (
             <div className="success-banner">Password changed. Sign in with your new password.</div>
@@ -203,7 +173,7 @@ export default function LoginPage() {
                 aria-label={showPassword ? 'Hide password' : 'Show password'}
                 title={showPassword ? 'Hide password' : 'Show password'}
               >
-                <Icon name="eye" size={18} />
+                <Icon name={showPassword ? 'eye-off' : 'eye'} size={18} />
               </button>
             </div>
           </div>
@@ -220,18 +190,11 @@ export default function LoginPage() {
             <button
               type="button"
               className="login-link"
-              onClick={() => setForgot((value) => !value)}
+              onClick={() => navigate('/forgot-password')}
             >
               Forgot password?
             </button>
           </div>
-
-          {forgot ? (
-            <p className="login-hint">
-              Staff passwords are reset by an administrator under <strong>People &amp; access</strong>.
-              Contact the Guidance Office if you cannot sign in.
-            </p>
-          ) : null}
 
           <button className="btn login-submit" type="submit" disabled={busy}>
             {busy ? (
@@ -245,54 +208,45 @@ export default function LoginPage() {
           </button>
 
           {showDemo && demo ? (
-            <div className="login-demo">
-              <strong>Demo accounts</strong>
-              <div className="demo-row">
-                <span>
-                  Administrator
-                  <em>{demo.admin.department_name}</em>
-                </span>
-                <code>
-                  {demo.admin.username} · {demo.admin.password}
-                </code>
-              </div>
-              {demo.departments.map((group) => (
-                <div className="demo-office" key={group.code}>
-                  <span className="demo-office-name">{group.label}</span>
-                  {group.accounts.map((account) => (
-                    <div className="demo-row" key={account.username}>
-                      <span>
-                        {account.role_label}
-                        <em>{account.position}</em>
-                      </span>
-                      <code>
-                        {account.username} · {account.password}
-                      </code>
-                    </div>
-                  ))}
+            <details className="login-demo">
+              <summary>
+                <span>Demo accounts</span>
+                <em>Show web sign-ins</em>
+              </summary>
+              <div className="demo-body">
+                <div className="demo-office">
+                  <span className="demo-office-name">Administrator</span>
+                  <div className="demo-row">
+                    <span>
+                      {demo.admin.position}
+                      <em>{demo.admin.department_name}</em>
+                    </span>
+                    <code>
+                      {demo.admin.username} · {demo.admin.password}
+                    </code>
+                  </div>
                 </div>
-              ))}
-              <div className="demo-row">
-                <span>
-                  {demo.student.role_label}
-                  <em>{demo.student.full_name}</em>
-                </span>
-                <code>
-                  {demo.student.username} · {demo.student.password}
-                </code>
+                {demo.departments.map((group) => (
+                  <div className="demo-office" key={group.code}>
+                    <span className="demo-office-name">{group.label}</span>
+                    {group.accounts.map((account) => (
+                      <div className="demo-row" key={account.username}>
+                        <span>
+                          {account.role_label}
+                          <em>{account.position}</em>
+                        </span>
+                        <code>
+                          {account.username} · {account.password}
+                        </code>
+                      </div>
+                    ))}
+                  </div>
+                ))}
+                <p className="demo-warning">{demo.notice}</p>
               </div>
-              <p className="demo-warning">{demo.notice}</p>
-            </div>
+            </details>
           ) : null}
 
-          <div className="login-divider" aria-hidden="true" />
-
-          <p className="login-legal">
-            Authorized staff only. Account credentials are issued by the school administrator.
-          </p>
-          <p className="login-foot">Students sign in from the iCare mobile app.</p>
-        </form>
-      </section>
-    </div>
+    </AuthFrame>
   );
 }

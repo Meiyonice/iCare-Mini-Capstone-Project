@@ -126,8 +126,9 @@ KINDS = {
     "departments": {
         "label": "Department activity",
         "description": (
-            "Each office with its personnel, open and resolved caseload, and the "
-            "reports it coordinated on in the selected period."
+            "Each office with its personnel and the reports routed to it in the "
+            "selected period, split into still open, resolved and closed, plus "
+            "reports it is coordinating for another office."
         ),
         "date_field": "created_at",
         "date_label": "Submitted",
@@ -135,12 +136,15 @@ KINDS = {
         "columns": _columns(
             ("office", "Office"),
             ("personnel", "Personnel"),
-            ("open", "Open"),
+            ("total", "Reports received"),
+            ("open", "Still open"),
             ("resolved", "Resolved"),
-            ("coordinating", "Coordinating"),
-            ("total", "Total in period"),
+            ("closed", "Closed"),
+            ("coordinating", "Coordinating elsewhere"),
         ),
-        "default_columns": ["office", "personnel", "open", "resolved", "coordinating", "total"],
+        "default_columns": [
+            "office", "personnel", "total", "open", "resolved", "closed", "coordinating",
+        ],
         "filters": ("status",),
     },
     "dashboard": {
@@ -571,12 +575,13 @@ def _departments_dataset(config, user):
         office_reports = in_period.filter(owning_department=code)
         rows.append(
             {
-                "office": office["label"],
+                "office": office["name"],
                 "personnel": User.objects.filter(
                     role="personnel", department=code, deleted_at__isnull=True
                 ).count(),
                 "open": office_reports.exclude(status__in=["resolved", "closed"]).count(),
                 "resolved": office_reports.filter(status="resolved").count(),
+                "closed": office_reports.filter(status="closed").count(),
                 "coordinating": ReportDepartment.objects.filter(
                     department=code,
                     status="active",
@@ -596,8 +601,16 @@ def _departments_dataset(config, user):
 
     mapped = [[row[key] for key in config["columns"]] for row in rows]
     headers = [c for c in KINDS["departments"]["columns"] if c["key"] in config["columns"]]
-    return Dataset(config, headers, mapped, total,
-                   notes=["Counts cover the selected period only."])
+    return Dataset(
+        config,
+        headers,
+        mapped,
+        total,
+        notes=[
+            "Report counts cover the selected period; personnel counts current accounts.",
+            "Coordinating elsewhere means another office owns the report and this one joined it.",
+        ],
+    )
 
 
 def _dashboard_dataset(config, user):

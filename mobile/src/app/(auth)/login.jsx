@@ -127,10 +127,9 @@ export default function LoginScreen() {
         {demo ? (
           <Reveal delay={255}>
             <View style={styles.demoCard}>
-              <Text style={styles.demoTitle}>Demo accounts</Text>
-              <Text style={styles.demoHint}>Tap one to fill the form.</Text>
+              <Text style={styles.demoTitle}>Demo student account</Text>
+              <Text style={styles.demoHint}>Tap to fill the form.</Text>
 
-              <Text style={styles.demoGroup}>STUDENT</Text>
               <Pressable
                 onPress={() => fillDemo(demo.student)}
                 style={styles.demoRow}
@@ -139,43 +138,9 @@ export default function LoginScreen() {
               >
                 <Text style={styles.demoName}>{demo.student.full_name}</Text>
                 <Text style={styles.demoCreds}>
-                  {demo.student.username} · {demo.student.password}
+                  {demo.student.username} Â· {demo.student.password}
                 </Text>
               </Pressable>
-
-              <Text style={styles.demoGroup}>ADMINISTRATOR</Text>
-              <Pressable
-                onPress={() => fillDemo(demo.admin)}
-                style={styles.demoRow}
-                accessibilityRole="button"
-                accessibilityLabel={`Fill the administrator demo account ${demo.admin.username}`}
-              >
-                <Text style={styles.demoName}>{demo.admin.role_label}</Text>
-                <Text style={styles.demoCreds}>
-                  {demo.admin.username} · {demo.admin.password}
-                </Text>
-              </Pressable>
-
-              <Text style={styles.demoGroup}>DEPARTMENT PERSONNEL</Text>
-              {demo.departments.map((group) => (
-                <View key={group.code} style={styles.demoOffice}>
-                  <Text style={styles.demoOfficeName}>{group.label}</Text>
-                  {group.accounts.map((account) => (
-                    <Pressable
-                      key={account.username}
-                      onPress={() => fillDemo(account)}
-                      style={styles.demoRow}
-                      accessibilityRole="button"
-                      accessibilityLabel={`Fill the ${group.label} demo account ${account.username}`}
-                    >
-                      <Text style={styles.demoName}>{account.position}</Text>
-                      <Text style={styles.demoCreds}>
-                        {account.username} · {account.password}
-                      </Text>
-                    </Pressable>
-                  ))}
-                </View>
-              ))}
 
               <Text style={styles.demoNotice}>{demo.notice}</Text>
             </View>
@@ -244,19 +209,6 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     color: colors.textMuted,
     marginBottom: 2,
-  },
-  demoGroup: {
-    marginTop: 6,
-    fontSize: 9.5,
-    letterSpacing: 0.8,
-    fontFamily: fonts.semi,
-    color: colors.textMuted,
-  },
-  demoOffice: { gap: 2 },
-  demoOfficeName: {
-    fontSize: 11,
-    fontFamily: fonts.medium,
-    color: colors.textSecondary,
   },
   demoRow: { paddingVertical: 2 },
   demoName: {

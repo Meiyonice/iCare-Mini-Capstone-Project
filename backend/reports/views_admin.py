@@ -8,17 +8,23 @@ administrator's overview.
 
 from datetime import timedelta
 
+from django.db import transaction
 from django.db.models import Count, Q
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
+from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from accounts.departments import DEPARTMENT_CODES, label as department_label
+from accounts.departments import DEPARTMENT_CODES, Department, label as department_label
+from audit.services import record
 from accounts.models import Role, SystemSettings, User
 from accounts.permissions import has_permission
 from reports.models import (
     CLOSED_REPORT_STATUSES,
     OPEN_STATUSES,
+    Category,
+    CategoryDepartment,
     InvolvementStatus,
     Priority,
     Report,
@@ -253,3 +259,137 @@ class OversightOverviewView(APIView):
                 "generated_at": now,
             }
         )
+
+
+def _routing_row(category):
+    """One tag with its offices, in stored order (the first one owns)."""
+    departments = category.departments
+    counts = category.reports.aggregate(
+        total=Count("id"),
+        open=Count("id", filter=~Q(status__in=CLOSED_REPORT_STATUSES)),
+    )
+    return {
+        "slug": category.slug,
+        "name": category.name,
+        "icon": category.icon,
+        "departments": departments,
+        "department_names": [department_label(code) for code in departments],
+        "report_count": counts["total"],
+        "open_count": counts["open"],
+    }
+
+
+class TagRoutingView(APIView):
+    """Which offices each report tag routes to, for the administrator.
+
+    Routing is configuration, so only an administrator may read the editable
+    list; every other role keeps getting the resolved offices from the report
+    and category endpoints.
+    """
+
+    permission_classes = [IsAdministrator]
+
+    def get(self, request):
+        require_permission(
+            request.user,
+            "settings.manage",
+            "Your role cannot change report routing.",
+        )
+        categories = (
+            Category.objects.filter(is_active=True)
+            .prefetch_related("routing")
+            .order_by("order", "name")
+        )
+        return Response(
+            {
+                "departments": [
+                    {"code": code, "name": department_label(code)}
+                    for code in DEPARTMENT_CODES
+                ],
+                "categories": [_routing_row(category) for category in categories],
+            }
+        )
+
+
+class TagRoutingDetailView(APIView):
+    """Replace one tag's offices.
+
+    The body is ``{"departments": ["GUIDANCE", "OSAS"]}``: the first code owns
+    the report, the rest coordinate. Reports that already exist keep the
+    offices they were routed to, so an assignment change never rewrites
+    history; it applies to reports submitted afterwards.
+    """
+
+    permission_classes = [IsAdministrator]
+
+    def put(self, request, slug):
+        require_permission(
+            request.user,
+            "settings.manage",
+            "Your role cannot change report routing.",
+        )
+        category = get_object_or_404(Category, slug=slug)
+
+        submitted = request.data.get("departments")
+        if not isinstance(submitted, list):
+            return Response(
+                {"departments": ["Send a list of office codes."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        codes = []
+        for raw in submitted:
+            code = str(raw).strip().upper()
+            if code not in DEPARTMENT_CODES:
+                return Response(
+                    {"departments": [f"{raw} is not a known office."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if code in codes:
+                return Response(
+                    {"departments": ["Each office can appear only once."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            codes.append(code)
+        if not codes:
+            return Response(
+                {"departments": ["Choose at least one office."]},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        # A tag the Dean's Office leads reaches the Dean's Office alone, so a
+        # second office on it would be stored and then never used. Refuse the
+        # change instead of saving a row that does nothing.
+        if codes[0] == Department.DEANS and len(codes) > 1:
+            return Response(
+                {
+                    "departments": [
+                        "A tag the Dean's Office handles goes to the Dean's Office only. "
+                        "Remove the other offices."
+                    ]
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        previous = category.departments
+        with transaction.atomic():
+            category.routing.all().delete()
+            CategoryDepartment.objects.bulk_create(
+                [
+                    CategoryDepartment(
+                        category=category, department=code, position=index
+                    )
+                    for index, code in enumerate(codes)
+                ]
+            )
+        record(
+            "tag.routing_updated",
+            actor=request.user,
+            target=category,
+            request=request,
+            previous=previous,
+            current=codes,
+        )
+
+        category = (
+            Category.objects.filter(pk=category.pk).prefetch_related("routing").get()
+        )
+        return Response(_routing_row(category))

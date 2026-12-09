@@ -67,7 +67,7 @@ export default function ReportDetailScreen() {
   const token = getSession().access;
 
   return (
-    <ScreenBackground variant="app2">
+    <ScreenBackground variant="compact">
       <TopBar title="Report Details" onBack={() => router.back()} />
 
       {loading ? (

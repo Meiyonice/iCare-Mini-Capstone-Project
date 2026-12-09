@@ -147,7 +147,6 @@ class ProfileTests(APITestCase):
         ok = self.client.patch(
             "/api/auth/me/",
             {
-                "contact_email": "staff.one@school.edu.ph",
                 "contact_number": "+63 917 123 4567",
                 "theme_preference": "dark",
             },
@@ -155,10 +154,19 @@ class ProfileTests(APITestCase):
         )
         self.assertEqual(ok.status_code, 200)
         self.user.refresh_from_db()
-        self.assertEqual(self.user.contact_email, "staff.one@school.edu.ph")
         self.assertEqual(self.user.contact_number, "+63 917 123 4567")
         self.assertEqual(self.user.theme_preference, "dark")
         self.assertNotIn("email", ok.data)
+
+        # A new address only becomes usable after its owner verifies it.
+        direct = self.client.patch(
+            "/api/auth/me/",
+            {"contact_email": "staff.one@school.edu.ph"},
+            format="json",
+        )
+        self.assertEqual(direct.status_code, 400)
+        self.user.refresh_from_db()
+        self.assertEqual(self.user.contact_email, "")
         self.assertTrue(
             AuditLog.objects.filter(action="user.profile_updated", actor=self.user).exists()
         )
@@ -376,13 +384,49 @@ class AccountLifecycleTests(APITestCase):
         )
         self.assertEqual(unknown_office.status_code, 400)
 
-    def test_password_reset_returns_temporary_password_and_forces_change(self):
-        response = self.client.post(f"/api/manage/users/{self.staff.pk}/reset-password/")
-        self.assertEqual(response.status_code, 200)
-        temp = response.data["temporary_password"]
+    def test_administrator_may_carry_a_non_office_unit(self):
+        # The demonstration administrator records BSIT / System Developer, which
+        # is a unit rather than one of the routed offices. Only an administrator
+        # may hold such a value; personnel are still pinned to a real office.
+        response = self.client.post(
+            "/api/manage/users/",
+            {
+                "full_name": "Demo Administrator",
+                "role": "admin",
+                "department": "BSIT",
+                "position": "System Developer",
+                "password": "StrongPass!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201, response.data)
+        self.assertEqual(response.data["department"], "BSIT")
+
+    def test_administrator_cannot_reset_or_set_another_password(self):
+        self.staff.set_password("Original!2026")
+        self.staff.save(update_fields=["password"])
+        original_hash = self.staff.password
+
+        # The old temporary-password endpoint is gone.
+        reset = self.client.post(f"/api/manage/users/{self.staff.pk}/reset-password/")
+        self.assertEqual(reset.status_code, 404)
+
+        # A password sent to the ordinary update endpoint is ignored, not applied.
+        update = self.client.patch(
+            f"/api/manage/users/{self.staff.pk}/",
+            {
+                "password": "Hijacked!2026",
+                "contact_number": "+63 917 555 0000",
+                "role": self.staff.role,
+                "department": self.staff.department or "GUIDANCE",
+            },
+            format="json",
+        )
+        self.assertEqual(update.status_code, 200, update.data)
         self.staff.refresh_from_db()
-        self.assertTrue(self.staff.must_change_password)
-        self.assertTrue(self.staff.check_password(temp))
+        self.assertEqual(self.staff.password, original_hash)
+        self.assertFalse(self.staff.check_password("Hijacked!2026"))
+        self.assertEqual(self.staff.contact_number, "+63 917 555 0000")
 
 
 class SessionRuleTests(APITestCase):
@@ -631,3 +675,81 @@ class StudentAccountTests(APITestCase):
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.data.get("code"), "no_account")
+
+
+class NotificationTargetTests(TestCase):
+    """The bell must point at the exact object each notice is about.
+
+    These are the routes the web app navigates to, so a wrong value sends a
+    reader to an unrelated page instead of the report, thread or inbox entry.
+    """
+
+    def setUp(self):
+        self.student = make_user(
+            "student.target", role=Role.STUDENT, full_name="Student Target"
+        )
+        from reports.models import Report, ReportType
+
+        self.report = Report.objects.create(
+            report_type=ReportType.ANONYMOUS,
+            title="A concern for notification routing",
+            description="A detailed description of the concern for testing.",
+            submitted_by=self.student,
+            owning_department="OSAS",
+        )
+
+    def target_for(self, **fields):
+        from accounts.serializers_manage import NotificationSerializer
+
+        notification = Notification.objects.create(
+            user=self.student,
+            title=fields.pop("title", "Notice"),
+            **fields,
+        )
+        return NotificationSerializer(notification).data["target"]
+
+    def test_announcement_opens_its_own_page(self):
+        self.assertEqual(
+            self.target_for(
+                kind=Notification.Kind.ANNOUNCEMENT, announcement_id=42
+            ),
+            "/announcements/42",
+        )
+
+    def test_new_message_opens_the_conversation(self):
+        self.assertEqual(
+            self.target_for(
+                kind=Notification.Kind.NEW_MESSAGE, report=self.report
+            ),
+            f"/messages?report={self.report.pk}",
+        )
+
+    def test_coordination_request_opens_the_dashboard_inbox(self):
+        self.assertEqual(
+            self.target_for(
+                kind=Notification.Kind.COORDINATION_REQUESTED, report=self.report
+            ),
+            f"/dashboard?invite={self.report.pk}",
+        )
+
+    def test_report_notice_opens_the_report(self):
+        self.assertEqual(
+            self.target_for(
+                kind=Notification.Kind.COORDINATION_ACCEPTED, report=self.report
+            ),
+            f"/reports/{self.report.pk}",
+        )
+
+    def test_account_notices_open_the_account_page(self):
+        self.assertEqual(
+            self.target_for(kind=Notification.Kind.SECURITY_ALERT),
+            "/account?section=security",
+        )
+        self.assertEqual(
+            self.target_for(kind=Notification.Kind.SYSTEM),
+            "/account?section=profile",
+        )
+        self.assertEqual(
+            self.target_for(kind=Notification.Kind.ACCESS_EXPIRING),
+            "/account",
+        )

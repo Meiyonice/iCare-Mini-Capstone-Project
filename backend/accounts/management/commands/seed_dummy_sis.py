@@ -115,7 +115,8 @@ class Command(BaseCommand):
             admin.is_active = True
             admin.deleted_at = None
             admin.must_change_password = False
-            admin.department = "DEANS"
+            admin.department = demo_accounts.DEMO_ADMIN["department"]
+            admin.position = demo_accounts.DEMO_ADMIN["position"]
             admin.set_password(ADMIN_PASSWORD)
             stamp(admin)
             admin.save()

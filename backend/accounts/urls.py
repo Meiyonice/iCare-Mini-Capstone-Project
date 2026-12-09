@@ -13,6 +13,13 @@ urlpatterns = [
         views.student_password_reset_confirm,
         name="password-reset-confirm",
     ),
+    # Staff and administrator recovery: Account ID + a link to the registered,
+    # verified email. Students keep the SIS-verified flow above.
+    path("recovery/request/", views.email_recovery_request, name="recovery-request"),
+    path("recovery/check/", views.email_recovery_check, name="recovery-check"),
+    path("recovery/confirm/", views.email_recovery_confirm, name="recovery-confirm"),
+    path("email/change/", views.email_change, name="email-change"),
+    path("email/verify/", views.email_verify, name="email-verify"),
     path("login/", views.LoginView.as_view(), name="login"),
     path("password-policy/", views.password_policy, name="password-policy"),
     path("demo-accounts/", views.demo_accounts, name="demo-accounts"),

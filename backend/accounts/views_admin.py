@@ -1,13 +1,6 @@
-import os
-import platform
-import shutil
-import sys
-import time
-from datetime import timedelta
+"""Administrator-only endpoints: people, access, settings and system health."""
 
-import django
-from django.conf import settings
-from django.db import connection, transaction
+from django.db import transaction
 from django.db.models import Count, Q
 from django.shortcuts import get_object_or_404
 from django.utils import timezone
@@ -26,7 +19,6 @@ from accounts.models import (
     User,
 )
 from accounts.serializers import OFFICIAL_PROFILE_FIELDS, ProfileChangeRequestSerializer
-from accounts.password_policy import stamp
 from accounts.serializers_manage import (
     ManagedUserCreateSerializer,
     ManagedUserSerializer,
@@ -35,16 +27,11 @@ from accounts.serializers_manage import (
     StudentAccessSerializer,
     SystemSettingsSerializer,
 )
-from accounts.services import revoke_sessions, sync_student_access
-from audit.models import AuditCategory, AuditLog
+from accounts import system_metrics
+from accounts.services import sync_student_access
 from audit.services import record
 from reports.models import CLOSED_REPORT_STATUSES, Report, ReportStatus
 from reports.permissions import IsAdministrator, IsStaffMember
-
-# Rough process start; Django has no built-in boot timestamp. Labelled as an
-# estimate in the API response rather than presented as a precise figure.
-PROCESS_STARTED_AT = time.time()
-
 
 def paginate(request, queryset, serializer_class):
     paginator = PageNumberPagination()
@@ -244,38 +231,6 @@ class ManagedUserRestoreView(APIView):
         )
         record("user.restored", actor=request.user, target=user, request=request)
         return Response(ManagedUserSerializer(user, context={"request": request}).data)
-
-
-class ManagedUserResetPasswordView(APIView):
-    permission_classes = [IsAdministrator]
-
-    def post(self, request, pk):
-        import secrets
-
-        user = get_object_or_404(User, pk=pk)
-        # Long enough and mixed enough to satisfy the published policy, so the
-        # person is not asked to invent a temporary password themselves.
-        temp = "iCare-" + secrets.token_urlsafe(9) + "#9"
-        user.set_password(temp)
-        user.must_change_password = True
-        stamp(user)
-        user.save(
-            update_fields=[
-                "password", "must_change_password", "password_policy_version", "updated_at",
-            ]
-        )
-
-        # A reset must end every existing session, not only gate new API calls:
-        # otherwise a refresh token stolen before the reset keeps working.
-        revoke_sessions(user)
-
-        record("user.password_reset", actor=request.user, target=user, request=request)
-        return Response(
-            {
-                "detail": "Temporary password set. The account must change it at next sign-in.",
-                "temporary_password": temp,
-            }
-        )
 
 
 class ProfileChangeRequestListView(APIView):
@@ -515,141 +470,32 @@ class NotificationReadAllView(APIView):
         return Response({"updated": updated})
 
 
-def _dir_size(path):
-    total = files = 0
-    for root, _dirs, names in os.walk(path):
-        for name in names:
-            try:
-                info = os.stat(os.path.join(root, name))
-            except OSError:
-                continue
-            total += info.st_size
-            files += 1
-    return total, files
-
-
 class SystemMetricsView(APIView):
-    """
-    Real, locally measurable technical metrics.
+    """Health, activity, storage, security and backup for an administrator.
 
-    Nothing here is fabricated: missing values are returned as null and the
-    response states how each figure was obtained. Report analytics stay on
-    /api/reports/stats/ so the two are never confused.
+    Every figure comes from accounts.system_metrics, which measures the real
+    process, database, evidence storage and configured mail sender. Report
+    analytics stay on /api/reports/stats/ so the two are never confused.
     """
 
     permission_classes = [IsAdministrator]
 
     def get(self, request):
-        started = time.perf_counter()
-        db_status = "ok"
-        try:
-            with connection.cursor() as cursor:
-                cursor.execute("SELECT 1")
-                cursor.fetchone()
-        except Exception:
-            db_status = "error"
-        latency_ms = round((time.perf_counter() - started) * 1000, 1)
-
-        db_size = None
-        if connection.vendor == "sqlite":
-            db_path = connection.settings_dict.get("NAME")
-            try:
-                db_size = os.path.getsize(db_path)
-            except OSError:
-                db_size = None
-
-        media_size, media_files = _dir_size(settings.MEDIA_ROOT)
-        try:
-            disk = shutil.disk_usage(settings.MEDIA_ROOT)
-            disk_total, disk_free = disk.total, disk.free
-        except OSError:
-            disk_total = disk_free = None
-
-        since = timezone.now() - timedelta(hours=24)
-        recent_audit = AuditLog.objects.filter(created_at__gte=since)
-        recent_security = recent_audit.filter(category=AuditCategory.SECURITY)
-        recent_reports = Report.objects.filter(created_at__gte=since).count()
-
-        counts = {
-            "users_total": User.objects.count(),
-            "users_active": User.objects.filter(
-                is_active=True, deleted_at__isnull=True
-            ).count(),
-            "users_deleted": User.objects.filter(deleted_at__isnull=False).count(),
-            "students": User.objects.filter(
-                role=Role.STUDENT, deleted_at__isnull=True
-            ).count(),
-            "personnel": User.objects.filter(
-                role=Role.PERSONNEL, deleted_at__isnull=True
-            ).count(),
-            "administrators": User.objects.filter(
-                role=Role.ADMIN, deleted_at__isnull=True
-            ).count(),
-            "reports_total": Report.objects.count(),
-            "reports_open": Report.objects.exclude(
-                status__in=[ReportStatus.RESOLVED, ReportStatus.CLOSED]
-            ).count(),
-            "notifications_unread": Notification.objects.filter(
-                read_at__isnull=True
-            ).count(),
-            "audit_entries": AuditLog.objects.count(),
-        }
-
-        return Response(
-            {
-                "generated_at": timezone.now(),
-                "runtime": {
-                    "python": platform.python_version(),
-                    "django": django.get_version(),
-                    "database_engine": connection.vendor,
-                    "debug": settings.DEBUG,
-                    "time_zone": settings.TIME_ZONE,
-                    "server": platform.system(),
-                    "process_uptime_seconds": round(time.time() - PROCESS_STARTED_AT, 0),
-                    "process_uptime_note": "Approximate: measured from API process start.",
-                },
-                "database": {
-                    "status": db_status,
-                    "latency_ms": latency_ms,
-                    "size_bytes": db_size,
-                    "size_note": "Exact for SQLite; null when the database is remote.",
-                },
-                "storage": {
-                    "media_size_bytes": media_size,
-                    "media_files": media_files,
-                    "disk_total_bytes": disk_total,
-                    "disk_free_bytes": disk_free,
-                    "media_root": str(settings.MEDIA_ROOT),
-                },
-                "counts": counts,
-                "activity_24h": {
-                    "reports_created": recent_reports,
-                    "audit_events": recent_audit.count(),
-                    "security_events": recent_security.count(),
-                    "failed_logins": recent_security.filter(
-                        action="auth.login_failed"
-                    ).count(),
-                },
-                "notes": [
-                    "Values are measured from this API process and its local files.",
-                    "No CPU or RAM figures are shown because no monitoring agent is installed.",
-                ],
-            }
-        )
+        return Response(system_metrics.collect())
 
 
 class DepartmentDirectoryView(APIView):
-    """The school's offices, with the personnel count of each.
+    """The school's offices, with personnel, load and routed tags of each.
 
     Departments are defined in code (accounts.departments); this endpoint only
-    reports them, so a filter or an account form never hard-codes the list.
+    reports them, so a filter or an account form never hard-codes the list. The
+    tags are the stored routing, which an administrator may change.
     """
 
     permission_classes = [IsStaffMember]
 
     def get(self, request):
         from accounts.departments import payload
-        from reports.catalog import CATEGORY_CATALOG
 
         staff = (
             User.objects.filter(
@@ -686,10 +532,18 @@ class DepartmentDirectoryView(APIView):
             .annotate(count=Count("id"))
         }
 
+        # The offices stored per tag, not the catalogue in code: an
+        # administrator can change this from the Departments page.
+        from reports.models import Category
+
         tags = {}
-        for slug, name, _icon, _order, offices in CATEGORY_CATALOG:
-            for code in offices:
-                tags.setdefault(code, []).append({"slug": slug, "name": name})
+        for category in Category.objects.filter(is_active=True).prefetch_related(
+            "routing"
+        ):
+            for code in category.departments:
+                tags.setdefault(code, []).append(
+                    {"slug": category.slug, "name": category.name}
+                )
 
         return Response(
             [

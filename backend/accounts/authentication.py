@@ -1,5 +1,9 @@
+import hmac
+
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework_simplejwt.authentication import JWTAuthentication
+
+from accounts.services import session_fingerprint
 
 # The only endpoints a temporary-password session may call. Everything else is
 # refused until the password is changed, so "must change password" is a server
@@ -27,7 +31,7 @@ class AccessAwareJWTAuthentication(JWTAuthentication):
         if not user.has_active_access():
             raise AuthenticationFailed(
                 "Your iCare access has ended. Your account and report history are "
-                "kept. Contact the Guidance Office if you believe this is a mistake.",
+                "kept. Contact an iCare administrator if you believe this is a mistake.",
                 code="access_expired",
             )
         return user
@@ -38,11 +42,23 @@ class AccessAwareJWTAuthentication(JWTAuthentication):
             return None
         user, token = result
 
-        if token.get("must_change_password") and not user.is_superuser:
+        # Tokens carry a fingerprint of the password they were issued under.
+        # A password reset or change therefore ends access immediately instead
+        # of leaving a stolen access token valid for its full 30-minute life.
+        recorded = token.get("pwd")
+        if recorded and not hmac.compare_digest(recorded, session_fingerprint(user)):
+            raise AuthenticationFailed(
+                "Your password changed, so this session has ended. Sign in again.",
+                code="session_revoked",
+            )
+
+        # Applies to every role, including a superuser: the rule is about the
+        # password on this account, not about who may enter Django Admin. Django
+        # Admin keeps its own session and is deliberately untouched.
+        if token.get("must_change_password"):
             if request.path not in PASSWORD_CHANGE_ALLOWED_PATHS:
                 raise AuthenticationFailed(
-                    "Your password was reset by an administrator. Change it before "
-                    "continuing.",
+                    "Your password must be changed before continuing.",
                     code="password_change_required",
                 )
         return result

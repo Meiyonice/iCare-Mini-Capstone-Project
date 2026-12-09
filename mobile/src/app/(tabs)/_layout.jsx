@@ -19,7 +19,7 @@ const ICONS = {
  *
  * It is not a tab — it opens the report form, which lives outside the tab
  * navigator — but it sits between the tabs so a concern can be started from any
- * screen with one tap.
+ * screen with one tap. Its centre falls on the same line as the tab icons.
  */
 function SubmitTab() {
   const router = useRouter();
@@ -34,7 +34,6 @@ function SubmitTab() {
       <View style={styles.submitButton}>
         <Ionicons name="add" size={26} color={colors.white} />
       </View>
-      <Text style={styles.submitLabel}>Submit</Text>
     </Pressable>
   );
 }
@@ -98,7 +97,6 @@ function TabBar({ state, descriptors, navigation }) {
                     </View>
                   ) : null}
                 </View>
-                <Text style={[styles.label, focused && styles.labelActive]}>{label}</Text>
               </Pressable>
             </Fragment>
           );
@@ -143,7 +141,9 @@ const styles = StyleSheet.create({
     paddingTop: 10,
     paddingHorizontal: 8,
   },
-  tab: { flex: 1, alignItems: 'center', gap: 3 },
+  // Icons only: the label row is gone, so every slot is one icon tall and the
+  // raised submit circle can share that line.
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   iconWrap: {
     width: 44,
     height: 28,
@@ -152,13 +152,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   iconWrapActive: { backgroundColor: colors.lav300 },
-  // Lifted above the bar so it reads as the primary action rather than a fifth
-  // tab; the label below lines up with the tab labels beside it.
+  // A little taller than the icon slot and pulled level with it, so the circle
+  // breaks the bar edge above and below by the same amount.
   submitButton: {
-    width: 52,
-    height: 52,
-    borderRadius: 26,
-    marginTop: -24,
+    width: 46,
+    height: 46,
+    borderRadius: 23,
+    marginVertical: -9,
     backgroundColor: colors.brand700,
     alignItems: 'center',
     justifyContent: 'center',
@@ -168,14 +168,6 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
-  submitLabel: {
-    fontSize: 11,
-    fontFamily: fonts.regular,
-    color: colors.textMuted,
-    marginTop: 10,
-  },
-  label: { fontSize: 11, fontFamily: fonts.regular, color: colors.textMuted },
-  labelActive: { color: colors.brand700, fontFamily: fonts.semi },
   badge: {
     position: 'absolute',
     top: -2,

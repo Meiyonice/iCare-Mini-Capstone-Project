@@ -148,7 +148,7 @@ export default function SubmitConcernScreen() {
   };
 
   return (
-    <ScreenBackground variant="app2">
+    <ScreenBackground variant="compact">
       <TopBar
         title={step === 1 ? 'Submit a Concern' : 'Report Details'}
         onBack={() => (step === 1 ? router.back() : setStep(1))}

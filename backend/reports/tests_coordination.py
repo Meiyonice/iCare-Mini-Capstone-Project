@@ -248,12 +248,21 @@ class StaffInvolvedRoutingTests(APITestCase):
         report = Report.objects.get()
         self.assertEqual(report.owning_department, "DEANS")
         self.assertTrue(report.staff_involved)
-        self.assertIn("REGISTRAR", report.active_department_codes())
+        # The tagged office is not involved: the case goes straight to the Dean.
+        self.assertEqual(report.active_department_codes(), ["DEANS"])
 
         self.client.force_authenticate(user=self.deans)
         self.assertEqual(
             self.client.get(f"/api/reports/staff/{report.pk}/").status_code, 200
         )
+
+        # The registrar cannot read a case it was not routed to.
+        self.client.force_authenticate(user=self.registrar_staff)
+        self.assertEqual(
+            self.client.get(f"/api/reports/staff/{report.pk}/").status_code, 403
+        )
+        listed = self.client.get("/api/reports/staff/").data["results"]
+        self.assertEqual([row["id"] for row in listed], [])
 
     def test_a_report_without_staff_involvement_keeps_the_tagged_owner(self):
         self.client.post(

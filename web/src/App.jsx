@@ -10,8 +10,11 @@ import AnnouncementDetailPage from './pages/AnnouncementDetailPage';
 import AnnouncementsPage from './pages/AnnouncementsPage';
 import DashboardPage from './pages/DashboardPage';
 import DepartmentsPage from './pages/DepartmentsPage';
+import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import HelpPage from './pages/HelpPage';
 import LoginPage from './pages/LoginPage';
+import ResetPasswordPage from './pages/ResetPasswordPage';
+import VerifyEmailPage from './pages/VerifyEmailPage';
 import MessagesPage from './pages/MessagesPage';
 import NoticesPage from './pages/NoticesPage';
 import PeoplePage from './pages/PeoplePage';
@@ -43,6 +46,9 @@ export default function App() {
       <ErrorBoundary>
         <Routes>
         <Route path="/login" element={<LoginPage />} />
+        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+        <Route path="/reset-password" element={<ResetPasswordPage />} />
+        <Route path="/verify-email" element={<VerifyEmailPage />} />
 
         <Route
           path="/"

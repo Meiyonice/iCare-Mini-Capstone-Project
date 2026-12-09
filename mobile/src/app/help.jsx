@@ -118,9 +118,9 @@ export default function HelpScreen() {
         <View style={styles.card}>
           <Text style={styles.cardTitle}>Need more help?</Text>
           <Text style={styles.body}>
-            For problems with your account, contact the Guidance Office — they hold the iCare
-            administrator contact for the school. For a case, reply in the report’s
-            conversation so the message reaches the office handling it.
+            For a problem with a report, reply in the report’s conversation so the message
+            reaches the office handling it. For a problem with your account, contact an iCare
+            administrator.
           </Text>
         </View>
       </ScrollView>

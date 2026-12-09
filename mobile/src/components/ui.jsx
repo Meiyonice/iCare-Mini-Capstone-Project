@@ -17,7 +17,6 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import logoPale from '../../assets/brand/logo-pale.png';
 import logoPurple from '../../assets/brand/logo-purple.png';
-import schoolCampus from '../../assets/brand/school-campus.png';
 import { WaveBackdrop } from './background';
 import { colors, fonts, radii, spacing, status as statusTokens } from '../theme/tokens';
 
@@ -82,8 +81,11 @@ export function Reveal({ children, delay = 0, offset = 14, style }) {
 /**
  * Full-screen background behind a screen.
  *
- * `variant="app"`   — the deeper top band (auth screens, home).
- * `variant="app2"`  — the shallow top band (lists and report forms).
+ * `variant="auth"`    — the deeper top band (welcome, sign-in, verification, home).
+ * `variant="compact"` — the shallow top band (lists, forms, report screens).
+ * `variant="splash"`  — the dark launch screen; SplashArt below uses it.
+ *
+ * The older names `app` and `app2` still work as aliases.
  *
  * The background is drawn in code (see components/background.jsx): layered
  * waves and slowly drifting rings instead of a large PNG. It sits behind the
@@ -123,23 +125,10 @@ export function SplashArt() {
   return (
     <View style={styles.splash}>
       <StatusBar style="light" />
+      {/* The campus illustration is part of the splash backdrop now, where it
+          sits behind the foot waves as in the reference. */}
       <WaveBackdrop variant="splash" />
-      {/* The campus illustration is the one remaining image asset, and it is
-          transparent, so it blends into the drawn waves rather than sitting on
-          its own rectangle. It is decorative, hence accessible={false}. */}
       <View style={styles.splashContent}>
-        <Reveal style={styles.splashLockup} delay={40} offset={18}>
-          <Image
-            source={schoolCampus}
-            style={{
-              width: Math.round(210 * scale),
-              height: Math.round(127 * scale),
-              marginBottom: spacing.md,
-            }}
-            resizeMode="contain"
-            accessible={false}
-          />
-        </Reveal>
         {/* Centred on the background itself, with no inset padding: the lockup is
           decorative and never needs to clear the status or navigation bar. */}
         <Reveal style={styles.splashLockup} delay={60} offset={22}>
@@ -289,7 +278,7 @@ export function Field({
             accessibilityLabel={secure ? 'Show password' : 'Hide password'}
           >
             <Ionicons
-              name={secure ? 'eye-off-outline' : 'eye-outline'}
+              name={secure ? 'eye-outline' : 'eye-off-outline'}
               size={20}
               color={colors.brand600}
             />

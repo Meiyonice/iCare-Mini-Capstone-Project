@@ -302,9 +302,9 @@ export default function LogTable({
       <ErrorBanner message={error} />
       {restricted ? (
         <p className="muted tiny log-scope-note">
-          Showing report workflow events — report creation, status changes, assignment,
-          escalation and case communication. Account and security events remain with
-          administrators.
+          Showing report workflow events — report creation, status and priority changes,
+          routing, coordination and case communication. Account and security events
+          remain with administrators.
         </p>
       ) : null}
 

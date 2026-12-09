@@ -204,8 +204,8 @@ export default function MessagesPage() {
       <ErrorBanner message={error} />
       {notice ? <div className="success-banner">{notice}</div> : null}
 
-      <div className="messages-layout">
-        <section className="card">
+      <div className={`messages-layout${selectedId ? ' has-thread' : ''}`}>
+        <section className="card messages-list">
           <div className="row between" style={{ marginBottom: 10 }}>
             <h2 style={{ margin: 0 }}>Conversations</h2>
             <span className="muted tiny">
@@ -296,7 +296,16 @@ export default function MessagesPage() {
           )}
         </section>
 
-        <section className="card">
+        <section className="card messages-thread">
+          {selectedId ? (
+            <button
+              type="button"
+              className="btn ghost small messages-back"
+              onClick={() => setSearchParams({}, { replace: true })}
+            >
+              ← All conversations
+            </button>
+          ) : null}
           {!selectedId ? (
             <EmptyState>Select a conversation to read the thread and reply.</EmptyState>
           ) : threadLoading && !conversation ? (

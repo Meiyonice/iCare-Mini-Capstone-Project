@@ -7,6 +7,10 @@ app_name = "reports"
 urlpatterns = [
     # shared
     path("categories/", views.CategoryListView.as_view(), name="categories"),
+    # Administrator-only tag routing (before the lookups that take a slug).
+    path("categories/manage/", views_admin.TagRoutingView.as_view(), name="tag-routing"),
+    path("categories/manage/<slug:slug>/", views_admin.TagRoutingDetailView.as_view(),
+         name="tag-routing-detail"),
     path("departments/", views.DepartmentListView.as_view(), name="departments"),
     path("stats/", views_admin.ReportStatsView.as_view(), name="stats"),
     path("analytics/", views.StaffAnalyticsView.as_view(), name="analytics"),

@@ -63,33 +63,36 @@ export default function DataTable({
   }, [rows, groupByDate, dateField]);
 
   return (
-    <div className={`table-wrap table-scroll ${className}`} style={{ maxHeight }}>
-      <table style={{ minWidth }}>
-        <thead>
-          <tr>
-            {columns.map((column) => (
-              <th key={column.key} className={column.className || ''} style={column.style}>
-                {column.label}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {items.map((item, index) =>
-            item.day ? (
-              <tr className="date-row" key={`day-${item.key}`}>
-                <td colSpan={columns.length}>
-                  <span>{item.day}</span>
-                </td>
-              </tr>
-            ) : (
-              <Fragment key={item.row.id || `row-${index}`}>
-                {renderRow(item.row, index)}
-              </Fragment>
-            ),
-          )}
-        </tbody>
-      </table>
-    </div>
+    <>
+      <p className="table-scroll-hint">Swipe the table sideways to see every column →</p>
+      <div className={`table-wrap table-scroll ${className}`} style={{ maxHeight }}>
+        <table style={{ minWidth }}>
+          <thead>
+            <tr>
+              {columns.map((column) => (
+                <th key={column.key} className={column.className || ''} style={column.style}>
+                  {column.label}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {items.map((item, index) =>
+              item.day ? (
+                <tr className="date-row" key={`day-${item.key}`}>
+                  <td colSpan={columns.length}>
+                    <span>{item.day}</span>
+                  </td>
+                </tr>
+              ) : (
+                <Fragment key={item.row.id || `row-${index}`}>
+                  {renderRow(item.row, index)}
+                </Fragment>
+              ),
+            )}
+          </tbody>
+        </table>
+      </div>
+    </>
   );
 }

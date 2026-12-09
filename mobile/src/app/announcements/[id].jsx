@@ -38,7 +38,7 @@ export default function AnnouncementScreen() {
   const maintenance = item?.kind === 'maintenance';
 
   return (
-    <ScreenBackground variant="app2">
+    <ScreenBackground variant="compact">
       <TopBar title="Announcement" onBack={() => router.back()} />
 
       <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>

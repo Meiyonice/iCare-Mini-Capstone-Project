@@ -168,6 +168,15 @@ REST_FRAMEWORK = {
         "anon": "60/min",
         "user": "600/min",
         "auth": "10/min",
+        # Email recovery. Each window is short-lived, so a throttled person is
+        # delayed, never permanently locked out.
+        "recovery_account": "3/hour",
+        "recovery_ip": "10/hour",
+        "recovery_confirm": "10/hour",
+        # The reset page checks its link on every open, so this budget is
+        # separate from, and looser than, the one for redeeming it.
+        "recovery_check": "60/hour",
+        "email_verify": "5/hour",
     },
     "DATETIME_FORMAT": "iso-8601",
 }
@@ -180,6 +189,130 @@ SIMPLE_JWT = {
     "UPDATE_LAST_LOGIN": True,
     "AUTH_HEADER_TYPES": ("Bearer",),
 }
+
+# --- Email ------------------------------------------------------------------
+# Real delivery is selected explicitly with EMAIL_PROVIDER:
+#   * smtp    — any SMTP account (Gmail, Workspace, school mail);
+#   * console — prints messages in the runserver terminal, DEBUG only.
+# Leaving EMAIL_PROVIDER unset falls back to SMTP when EMAIL_* values are set,
+# otherwise the console when DEBUG is on. A half-configured mailer fails
+# loudly instead of printing links into the terminal.
+EMAIL_HOST = os.getenv("EMAIL_HOST", "").strip()
+EMAIL_PORT = int(os.getenv("EMAIL_PORT", "587"))
+EMAIL_HOST_USER = os.getenv("EMAIL_HOST_USER", "").strip()
+EMAIL_HOST_PASSWORD = os.getenv("EMAIL_HOST_PASSWORD", "")
+EMAIL_USE_TLS = env_bool("EMAIL_USE_TLS", True)
+EMAIL_USE_SSL = env_bool("EMAIL_USE_SSL", False)
+EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
+DEFAULT_FROM_EMAIL = os.getenv(
+    "DEFAULT_FROM_EMAIL", "iCare <no-reply@icare.local>"
+).strip()
+
+# Leftover Resend settings must not be silently ignored: that would leave an
+# install printing recovery links to the console without sending any mail.
+# Resend support was removed in favour of the SMTP account in EMAIL_*.
+if os.getenv("RESEND_API_KEY", "").strip() or os.getenv(
+    "RESEND_FROM_EMAIL", ""
+).strip():
+    raise ImproperlyConfigured(
+        "Resend is no longer supported. Delete RESEND_API_KEY and "
+        "RESEND_FROM_EMAIL from backend/.env and configure the EMAIL_* SMTP "
+        "values instead."
+    )
+
+# The explicit selector. Empty means "auto" for older .env files.
+EMAIL_PROVIDER_EXPLICIT = os.getenv("EMAIL_PROVIDER", "").strip().lower()
+if EMAIL_PROVIDER_EXPLICIT not in {"", "smtp", "console"}:
+    raise ImproperlyConfigured(
+        "EMAIL_PROVIDER must be one of: smtp, console (or left empty for "
+        f"automatic selection); got {EMAIL_PROVIDER_EXPLICIT!r}."
+    )
+
+# Any of these being set means the operator intends real delivery.
+EMAIL_SMTP_CONFIGURED = bool(EMAIL_HOST or EMAIL_HOST_USER or EMAIL_HOST_PASSWORD)
+EMAIL_BACKEND = os.getenv("EMAIL_BACKEND", "").strip()
+
+if EMAIL_PROVIDER_EXPLICIT == "smtp" and EMAIL_BACKEND and not EMAIL_BACKEND.endswith(
+    "smtp.EmailBackend"
+):
+    raise ImproperlyConfigured(
+        "EMAIL_PROVIDER=smtp requires the SMTP email backend; "
+        f"{EMAIL_BACKEND!r} would disable real delivery."
+    )
+
+if EMAIL_PROVIDER_EXPLICIT == "console" and EMAIL_BACKEND and not EMAIL_BACKEND.endswith(
+    "console.EmailBackend"
+):
+    raise ImproperlyConfigured(
+        "EMAIL_PROVIDER=console requires the console email backend; "
+        f"{EMAIL_BACKEND!r} would send real mail."
+    )
+
+if not EMAIL_BACKEND:
+    if EMAIL_PROVIDER_EXPLICIT == "console":
+        EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    elif EMAIL_PROVIDER_EXPLICIT == "smtp":
+        EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    elif EMAIL_SMTP_CONFIGURED:
+        EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+    elif DEBUG:
+        EMAIL_BACKEND = "django.core.mail.backends.console.EmailBackend"
+    else:
+        EMAIL_BACKEND = "django.core.mail.backends.smtp.EmailBackend"
+
+if EMAIL_USE_TLS and EMAIL_USE_SSL:
+    raise ImproperlyConfigured("EMAIL_USE_TLS and EMAIL_USE_SSL cannot both be enabled.")
+
+if EMAIL_BACKEND.endswith("smtp.EmailBackend") and not EMAIL_HOST:
+    raise ImproperlyConfigured(
+        "EMAIL_HOST is not set. Configure an SMTP account (EMAIL_PROVIDER=smtp "
+        "with the EMAIL_* values) in backend/.env, or explicitly choose the "
+        "console backend for development."
+    )
+
+# Gmail needs an authenticated account and an App Password; catching this at
+# startup is friendlier than a 502 on the first recovery request.
+if EMAIL_BACKEND.endswith("smtp.EmailBackend") and EMAIL_HOST.lower() == "smtp.gmail.com":
+    if not EMAIL_HOST_USER:
+        raise ImproperlyConfigured(
+            "Gmail requires EMAIL_HOST_USER, the full sending Gmail address."
+        )
+    if not EMAIL_HOST_PASSWORD:
+        raise ImproperlyConfigured(
+            "Gmail requires EMAIL_HOST_PASSWORD to hold a Google App Password "
+            "(16 characters, not the normal account password)."
+        )
+    # Gmail sends as the signed-in account (or a verified alias), so the
+    # placeholder sender would be rejected. Default to the account address.
+    if not os.getenv("DEFAULT_FROM_EMAIL", "").strip():
+        DEFAULT_FROM_EMAIL = f"iCare <{EMAIL_HOST_USER}>"
+
+if not DEBUG and EMAIL_BACKEND.endswith("console.EmailBackend"):
+    raise ImproperlyConfigured(
+        "The console email backend cannot be used when DEBUG is off. Configure "
+        "SMTP in backend/.env."
+    )
+
+if EMAIL_PROVIDER_EXPLICIT:
+    EMAIL_PROVIDER = EMAIL_PROVIDER_EXPLICIT
+elif EMAIL_BACKEND.endswith("smtp.EmailBackend"):
+    EMAIL_PROVIDER = "smtp"
+elif EMAIL_BACKEND.endswith("console.EmailBackend"):
+    EMAIL_PROVIDER = "console"
+else:
+    EMAIL_PROVIDER = "custom"
+
+# Where recovery and verification links open. It must be the web app that
+# serves /reset-password and /verify-email. An empty value would produce a
+# relative link in an email, so fall back to the development address instead.
+FRONTEND_BASE_URL = (
+    os.getenv("FRONTEND_BASE_URL", "").strip() or "http://127.0.0.1:5173"
+).rstrip("/")
+if not FRONTEND_BASE_URL.startswith(("http://", "https://")):
+    raise ImproperlyConfigured(
+        "FRONTEND_BASE_URL must be an absolute http:// or https:// address so "
+        "links in email are clickable."
+    )
 
 # --- CORS -------------------------------------------------------------------
 # Both frontends talk to this API over HTTP with a Bearer token, so cookies are
@@ -207,6 +340,27 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 # Evidence uploads (bare user input, validated later by serializers).
 MEDIA_URL = "/media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+# --- Deployment and maintenance --------------------------------------------
+# The System metrics page reads these. Development is the safe default; a
+# deployment sets ICARE_ENVIRONMENT=production so unsafe values are reported
+# as errors instead of silently accepted.
+DEPLOYMENT_ENV = (
+    os.getenv("ICARE_ENVIRONMENT", "").strip().lower()
+    or ("development" if DEBUG else "production")
+)
+
+# Database backups written by `manage.py backup_database`. The folder is kept
+# outside the database file so a damaged database cannot take its copies with it.
+# A deployment should point ICARE_BACKUP_DIR at its backup volume.
+BACKUP_DIR = Path(
+    os.getenv("ICARE_BACKUP_DIR", "").strip() or (BASE_DIR / "backups")
+)
+BACKUP_INTERVAL_HOURS = int(os.getenv("ICARE_BACKUP_INTERVAL_HOURS", "24"))
+
+# Disk thresholds shown on the storage panel.
+STORAGE_WARNING_PERCENT = float(os.getenv("ICARE_STORAGE_WARNING_PERCENT", "85"))
+STORAGE_ERROR_PERCENT = float(os.getenv("ICARE_STORAGE_ERROR_PERCENT", "95"))
 
 DATA_UPLOAD_MAX_MEMORY_SIZE = 25 * 1024 * 1024   # 25 MB request body
 FILE_UPLOAD_MAX_MEMORY_SIZE = 10 * 1024 * 1024   # 10 MB per file

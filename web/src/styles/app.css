@@ -186,13 +186,10 @@
   opacity: 0.55;
   padding: 2px 11px 3px;
   white-space: nowrap;
-  /* Collapsing folds the heading to zero height instead of removing it from the
-     flow, so the group never jumps while the rail is moving. */
-  max-height: 24px;
+  /* The heading keeps its height in both rail states. Collapsing only fades it,
+     so every row stays on the same line and the tabs never slide upwards. */
   overflow: hidden;
-  transition: opacity 0.16s ease 0.08s,
-    max-height 0.24s cubic-bezier(0.4, 0, 0.2, 1),
-    padding 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 0.16s ease 0.08s;
 }
 
 /* Groups sit the same distance apart in both rail states; only the hairline
@@ -386,16 +383,12 @@
     max-width 0.24s cubic-bezier(0.4, 0, 0.2, 1);
 }
 
-/* Section headings would otherwise eat vertical space in a 72px rail and make
-   the icons look unevenly spaced; they fold away instead of disappearing. */
+/* The heading fades out but keeps its box, so the icon rows hold their exact
+   position in both states. This is what makes the swap free of movement, with
+   or without animation. */
 .sidebar-collapsed .nav-section {
-  max-height: 0;
-  padding-top: 0;
-  padding-bottom: 0;
   opacity: 0;
-  transition: opacity 0.08s linear,
-    max-height 0.24s cubic-bezier(0.4, 0, 0.2, 1),
-    padding 0.24s cubic-bezier(0.4, 0, 0.2, 1);
+  transition: opacity 0.08s linear;
 }
 
 /* Row padding, gaps, row heights and the active marker are identical in both
@@ -644,6 +637,42 @@
   min-width: 720px;
 }
 
+/* Phones have no visible scrollbar, so a table wider than the screen can look
+   like it simply ends under the second column. */
+.table-scroll-hint {
+  display: none;
+  margin: -2px 0 8px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+@media (max-width: 700px) {
+  .table-scroll-hint {
+    display: block;
+  }
+
+  /* The first column names the row (reference, account, time), so it stays
+     put while the remaining columns scroll under the reader's finger. */
+  .table-wrap thead th:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    background: var(--surface-soft);
+  }
+
+  .table-wrap tbody tr:not(.date-row) td:first-child {
+    position: sticky;
+    left: 0;
+    z-index: 1;
+    background: var(--surface-card);
+    box-shadow: 1px 0 0 rgba(120, 90, 160, 0.16);
+  }
+
+  .table-wrap tbody tr:not(.date-row):hover td:first-child {
+    background: var(--surface-soft);
+  }
+}
+
 table {
   width: 100%;
   border-collapse: collapse;
@@ -798,7 +827,7 @@ tbody tr:last-child td {
 .login-shell {
   min-height: 100vh;
   display: grid;
-  grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
   background: var(--surface-page);
 }
 
@@ -810,7 +839,7 @@ tbody tr:last-child td {
   overflow: hidden;
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
+  justify-content: flex-start;
   gap: 40px;
   padding: 48px 56px;
   color: #fff;
@@ -840,33 +869,43 @@ tbody tr:last-child td {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(120% 70% at 18% 12%, rgba(126, 84, 187, 0.55) 0%, transparent 62%),
-    linear-gradient(180deg, #5b2d93 0%, #552a8b 55%, #4b2380 100%);
+    radial-gradient(120% 70% at 18% 12%, rgba(126, 84, 187, 0.4) 0%, transparent 62%),
+    linear-gradient(180deg, #5a3392 0%, #54308c 55%, #4e2a85 100%);
 }
 
-.login-waves .wave-corner {
+/* Each edge keeps its own SVG, so a wide, short pane never crops the waves
+   away and a tall one never stretches the bands out of proportion. */
+.login-waves .wave-top {
   position: absolute;
-  top: -12%;
-  left: -22%;
-  width: 66%;
-  height: 34%;
-  border-radius: 50%;
-  transform: rotate(-14deg);
-  background: radial-gradient(circle at 40% 55%, rgba(196, 168, 240, 0.5), transparent 66%);
-  filter: blur(3px);
-}
-
-.login-waves .wave-stage {
-  position: absolute;
-  inset: 0;
+  top: 0;
+  left: 0;
   width: 100%;
-  height: 100%;
+  height: 24%;
 }
 
-.login-waves .arc {
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: arc-drift 30s ease-in-out infinite alternate;
+.login-waves .wave-bottom {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  width: 100%;
+  height: 18%;
+}
+
+.login-waves .wave-campus {
+  position: absolute;
+  left: 58%;
+  bottom: 12%;
+  width: min(38%, 280px);
+  aspect-ratio: 210 / 127;
+  transform: translateX(-50%);
+  background: #b79ad8;
+  opacity: 0.5;
+  mask-repeat: no-repeat;
+  mask-position: center;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  -webkit-mask-size: contain;
 }
 
 .login-waves .arc-hair {
@@ -884,6 +923,10 @@ tbody tr:last-child td {
 
 .login-waves .wave-mid {
   animation: wave-drift 19s ease-in-out infinite alternate-reverse;
+}
+
+.login-waves .wave-front {
+  animation: wave-drift 23s ease-in-out infinite alternate;
 }
 
 .login-waves .wave-hair {
@@ -966,7 +1009,11 @@ tbody tr:last-child td {
   opacity: 0.78;
 }
 
+/* Centred in the space under the brand, so the campus drawing and the foot
+   waves stay clear of the text on a short window. */
 .login-pitch {
+  margin-top: auto;
+  margin-bottom: auto;
   max-width: 460px;
 }
 
@@ -1039,16 +1086,19 @@ tbody tr:last-child td {
   align-items: center;
   justify-content: center;
   padding: 48px 32px;
+  max-height: 100vh;
+  overflow-y: auto;
   background: radial-gradient(125% 120% at 100% 0%, #f8f1ff 0%, #efe2fd 46%, #e6d2fa 100%);
 }
 
-.login-card {
-  width: min(424px, 100%);
-  background: #fff;
-  border: 1px solid rgba(213, 184, 241, 0.7);
-  border-radius: 26px;
-  padding: 34px 32px 28px;
-  box-shadow: 0 28px 70px rgba(81, 45, 139, 0.18), 0 2px 6px rgba(81, 45, 139, 0.06);
+/* No card, border or shadow: the sign-in form sits directly on the pane. */
+.login-form-inner {
+  width: min(420px, 100%);
+  background: transparent;
+  border: 0;
+  border-radius: 0;
+  padding: 0;
+  box-shadow: none;
 }
 
 .login-mini-brand {
@@ -1090,7 +1140,7 @@ tbody tr:last-child td {
   background: var(--brand-600);
 }
 
-.login-card h1 {
+.login-form-inner h1 {
   margin-top: 14px;
   font-size: 28px;
   font-weight: 700;
@@ -1098,18 +1148,18 @@ tbody tr:last-child td {
   color: var(--brand-900);
 }
 
-.login-card .sub {
+.login-form-inner .sub {
   margin: 7px 0 22px;
   font-size: 13px;
   line-height: 1.6;
   color: var(--text-secondary);
 }
 
-.login-card .field {
+.login-form-inner .field {
   margin-bottom: 14px;
 }
 
-.login-card .field label {
+.login-form-inner .field label {
   font-size: 12px;
   font-weight: 600;
   color: var(--text-secondary);
@@ -1173,6 +1223,42 @@ tbody tr:last-child td {
   background: var(--lav-100);
 }
 
+/* Password fields outside the sign-in card use the standard .input box, so
+   the toggle only needs to reserve room inside it. */
+.password-input {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.password-input .input {
+  padding-right: 46px;
+}
+
+.password-toggle {
+  position: absolute;
+  right: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--brand-700);
+  cursor: pointer;
+}
+
+.password-toggle:hover {
+  background: var(--lav-100);
+}
+
+.password-toggle:focus-visible {
+  outline: 2px solid var(--brand-600);
+  outline-offset: 1px;
+}
+
 .login-row {
   display: flex;
   align-items: center;
@@ -1206,10 +1292,13 @@ tbody tr:last-child td {
   font-weight: 600;
   color: var(--brand-600);
   cursor: pointer;
+  /* Recovery links read as links by their colour and weight, not by a line. */
+  text-decoration: none;
 }
 
 .login-link:hover {
-  text-decoration: underline;
+  color: var(--brand-800);
+  text-decoration: none;
 }
 
 .login-hint {
@@ -1233,6 +1322,16 @@ tbody tr:last-child td {
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--text-muted);
+}
+
+/* Recovery screens carry two footer links. A flex row gives them a clear gap
+   (instead of a middot separator) and lets them wrap as a pair on a phone. */
+.login-legal-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  align-items: center;
+  gap: 6px 18px;
 }
 
 .login-submit {
@@ -1265,23 +1364,49 @@ tbody tr:last-child td {
 }
 
 .login-demo {
-  margin-top: 20px;
+  margin-top: 18px;
   border: 1px dashed var(--lav-400);
   border-radius: 14px;
   background: #faf6ff;
-  padding: 12px 14px;
+  padding: 0;
   font-size: 12px;
   color: var(--text-secondary);
 }
 
-.login-demo > strong {
-  display: block;
-  font-size: 10px;
+.login-demo > summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 11px;
   font-weight: 700;
   text-transform: uppercase;
-  letter-spacing: 0.9px;
+  letter-spacing: 0.8px;
   color: var(--text-muted);
-  margin-bottom: 7px;
+}
+
+.login-demo > summary::-webkit-details-marker {
+  display: none;
+}
+
+.login-demo > summary em {
+  font-style: normal;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.2px;
+  text-transform: none;
+  color: var(--brand-600);
+}
+
+.login-demo[open] > summary {
+  border-bottom: 1px dashed rgba(213, 184, 241, 0.75);
+}
+
+.login-demo .demo-body {
+  padding: 8px 14px 12px;
 }
 
 .login-demo .row {
@@ -1297,17 +1422,11 @@ tbody tr:last-child td {
   font-variant-numeric: tabular-nums;
 }
 
-.login-foot {
-  margin-top: 16px;
-  text-align: center;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
 /* Narrow windows (a laptop window snapped to the side, a tablet): the sidebar
    becomes an off-canvas drawer behind a scrim, and the topbar keeps a menu
-   button. The table wrappers scroll rather than forcing the page wider. */
-@media (max-width: 900px) {
+   button. Below 1100px the 232px rail leaves too little room for the wide
+   account table, so the drawer takes over sooner. */
+@media (max-width: 1100px) {
   .app-shell {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -1439,7 +1558,7 @@ tbody tr:last-child td {
   }
 }
 
-@media (min-width: 901px) {
+@media (min-width: 1101px) {
   .sidebar-scrim {
     display: none;
   }
@@ -1448,13 +1567,28 @@ tbody tr:last-child td {
 @media (max-width: 640px) {
   .topbar h1 {
     font-size: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .topbar p {
     display: none;
   }
 
-  .profile-trigger-name {
+  /* On a phone the page title already says where the reader is, and the
+     breadcrumb would push the title under the bell. */
+  .crumbs {
+    display: none;
+  }
+
+  .topbar-heading {
+    overflow: hidden;
+  }
+
+  /* The base rule for this class is declared later in the file, so the phone
+     rule needs the extra specificity to win. */
+  .topbar .profile-trigger-name {
     display: none;
   }
 }
@@ -1478,9 +1612,8 @@ tbody tr:last-child td {
 }
 
 @media (max-width: 480px) {
-  .login-card {
-    padding: 26px 20px 22px;
-    border-radius: 22px;
+  .login-form-inner {
+    padding: 0;
   }
 
   .login-demo code {
@@ -1551,9 +1684,26 @@ tbody tr:last-child td {
   align-items: start;
 }
 
+.messages-back {
+  display: none;
+}
+
 @media (max-width: 960px) {
   .messages-layout {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  /* A phone reads one pane at a time: the list, or the conversation it
+     opens. Showing both in one long column buried the reply box under every
+     thread in the list. */
+  .messages-layout:not(.has-thread) > .messages-thread,
+  .messages-layout.has-thread > .messages-list {
+    display: none;
+  }
+
+  .messages-back {
+    display: inline-flex;
+    margin-bottom: 12px;
   }
 }
 
@@ -1748,6 +1898,13 @@ tbody tr:last-child td {
   gap: 12px;
 }
 
+/* A phone cannot hold two comfortable form columns side by side. */
+@media (max-width: 560px) {
+  .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
 .form-grid .full {
   grid-column: 1 / -1;
 }
@@ -1797,20 +1954,127 @@ tbody tr:last-child td {
 }
 
 .attachment {
-  display: flex;
-  align-items: center;
-  gap: 6px;
+  display: inline-flex;
+  align-items: stretch;
   border: 1px solid var(--lav-400);
   border-radius: 10px;
-  padding: 6px 10px;
-  font-size: 12px;
-  color: var(--brand-700);
   background: #fff;
-  text-decoration: none;
+  overflow: hidden;
+  max-width: 100%;
 }
 
-.attachment:hover {
+.attachment-open,
+.attachment-download {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 0;
+  background: transparent;
+  color: var(--brand-700);
+  font: inherit;
+  font-size: 12px;
+  padding: 6px 10px;
+  cursor: pointer;
+}
+
+.attachment-open {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.attachment-download {
+  border-left: 1px solid var(--lav-300);
+  padding: 6px 8px;
+}
+
+.attachment-open:hover,
+.attachment-download:hover {
   background: var(--lav-100);
+}
+
+/* --- evidence preview ------------------------------------------------------ */
+.evidence-modal {
+  width: min(920px, 100%);
+  max-height: 92vh;
+  display: flex;
+  flex-direction: column;
+}
+
+.evidence-head {
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.evidence-title {
+  min-width: 0;
+}
+
+.evidence-title h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.evidence-body {
+  flex: 1;
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 12px 0;
+  background: #1d1030;
+  border-radius: 14px;
+  overflow: hidden;
+}
+
+.evidence-image-wrap {
+  width: 100%;
+  height: min(62vh, 560px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.evidence-image-wrap.zoomed {
+  cursor: grab;
+}
+
+.evidence-image-wrap img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  user-select: none;
+  transition: transform 0.12s ease-out;
+}
+
+.evidence-frame {
+  width: 100%;
+  height: min(70vh, 640px);
+  border: 0;
+  background: #fff;
+}
+
+.evidence-media {
+  max-width: 100%;
+  max-height: min(62vh, 560px);
+}
+
+.evidence-audio {
+  width: min(520px, 90%);
+}
+
+.evidence-actions {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.evidence-zoom {
+  min-width: 42px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
 /* --- shared shell additions ------------------------------------------------
@@ -1847,7 +2111,7 @@ tbody tr:last-child td {
 /* The drawer button only exists for narrow windows. Scoping the hide rule to
    wide screens keeps it from overriding the drawer media query above, which
    has the same specificity but appears earlier in the file. */
-@media (min-width: 901px) {
+@media (min-width: 1101px) {
   .icon-btn.menu-btn {
     display: none;
   }
@@ -1954,6 +2218,11 @@ tbody tr:last-child td {
 .queue-row:hover {
   border-color: var(--brand-400, #9b7ac9);
   background: #faf7ff;
+}
+
+.queue-row.queue-row-focus {
+  border-color: var(--brand-600);
+  box-shadow: 0 0 0 3px rgba(95, 56, 156, 0.16);
 }
 
 .queue-copy {
@@ -2442,6 +2711,67 @@ tbody tr:last-child td {
   font-size: 10.5px;
 }
 
+/* Last sign-in sits under the status pills so the table needs one column
+   fewer and the row still answers "when did this person last get in?". */
+.last-login {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  line-height: 1.35;
+}
+
+.last-login span {
+  display: block;
+  white-space: nowrap;
+}
+
+.last-login-label {
+  font-size: 10px;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+}
+
+/* A quiet second line under a value, used where two related facts belong in
+   one column rather than two nearly-empty ones. */
+.cell-note {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+}
+
+
+
+.person-name {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.person-cell .mono,
+.person-name + .mono {
+  display: block;
+  font-size: 10.5px;
+  white-space: nowrap;
+}
+
+.role-tag {
+  flex-shrink: 0;
+  border-radius: 999px;
+  padding: 1px 7px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  text-transform: uppercase;
+  color: var(--brand-700);
+  background: var(--surface-soft);
+  border: 1px solid var(--lav-300);
+}
+
+td .pending-pill {
+  margin-top: 4px;
+}
+
 .actions {
   flex-wrap: nowrap;
 }
@@ -2498,22 +2828,46 @@ tbody tr:last-child td {
   accent-color: var(--brand-700);
 }
 
-/* --- crop editor ----------------------------------------------------------- */
-.crop-modal {
-  width: min(420px, 100%);
+.check-row.check-all {
+  border-bottom: 1px solid var(--lav-300);
+  margin-bottom: 3px;
+  padding-bottom: 7px;
 }
 
+/* --- crop editor ----------------------------------------------------------- */
+.crop-modal {
+  width: min(460px, 100%);
+}
+
+.crop-hint {
+  font-size: 12px;
+  line-height: 1.55;
+  margin: 4px 0 14px;
+}
+
+/* The stage is the crop: whatever square it shows is what gets saved. Its size
+   follows the window, and the component measures it, so the maths and the
+   pixels agree on a phone as well as on a laptop. */
 .crop-stage {
   position: relative;
-  width: 320px;
-  height: 320px;
-  max-width: 100%;
+  width: 100%;
+  max-width: 320px;
+  aspect-ratio: 1 / 1;
   margin: 0 auto;
   overflow: hidden;
   border-radius: 16px;
   background: #1d1030;
   touch-action: none;
   cursor: grab;
+  outline: none;
+}
+
+.crop-stage:focus-visible {
+  box-shadow: 0 0 0 3px var(--lav-300);
+}
+
+.crop-stage:active {
+  cursor: grabbing;
 }
 
 .crop-stage img {
@@ -2527,19 +2881,6 @@ tbody tr:last-child td {
   pointer-events: none;
 }
 
-.crop-ring {
-  position: absolute;
-  left: 50%;
-  top: 50%;
-  width: 224px;
-  height: 224px;
-  transform: translate(-50%, -50%);
-  border: 2px solid rgba(255, 255, 255, 0.9);
-  border-radius: 50%;
-  box-shadow: 0 0 0 999px rgba(15, 6, 28, 0.52);
-  pointer-events: none;
-}
-
 .crop-controls {
   display: flex;
   align-items: center;
@@ -2550,7 +2891,50 @@ tbody tr:last-child td {
 
 .crop-controls input[type='range'] {
   flex: 1;
+  min-width: 0;
   accent-color: var(--brand-700);
+}
+
+.crop-step {
+  padding: 2px 9px;
+  font-size: 14px;
+  line-height: 1.2;
+}
+
+.crop-zoom {
+  min-width: 38px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* A live, round copy of the avatar: same scale and offset as the stage. */
+.crop-preview {
+  position: relative;
+  width: 64px;
+  height: 64px;
+  flex-shrink: 0;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #1d1030;
+  border: 2px solid var(--lav-300);
+}
+
+.crop-preview img {
+  position: absolute;
+  max-width: none;
+  max-height: none;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.crop-links {
+  margin-top: 10px;
+}
+
+.crop-actions {
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 16px;
 }
 
 /* --- system metrics -------------------------------------------------------- */
@@ -2689,14 +3073,13 @@ tbody tr:last-child td {
 }
 
 @media (max-width: 640px) {
-  .crop-stage {
-    width: 280px;
-    height: 280px;
+  .crop-controls {
+    flex-wrap: wrap;
   }
 
-  .crop-ring {
-    width: 196px;
-    height: 196px;
+  .crop-controls input[type='range'] {
+    order: 4;
+    flex-basis: 100%;
   }
 }
 
@@ -2750,16 +3133,107 @@ tbody tr:last-child td {
   align-items: center;
 }
 
+/* The three sections share one grid that fills the content column. A fixed
+   width left a wide empty strip on the right whenever the sidebar was
+   collapsed, because the column had grown and the grid had not. */
 .account-sections {
   display: grid;
   gap: 16px;
-  max-width: 980px;
+  align-items: start;
+}
+
+@media (min-width: 1100px) {
+  .account-sections {
+    grid-template-columns: repeat(12, minmax(0, 1fr));
+  }
+
+  /* Profile: the small picture card beside the contact form, and the official
+     record (which holds the request history) across the full width. */
+  .account-photo {
+    grid-column: span 4;
+  }
+
+  .account-contact {
+    grid-column: span 8;
+  }
+
+  .account-official {
+    grid-column: 1 / -1;
+  }
+
+  /* Personalization: the theme cards need the narrower column so their grid
+     keeps a sensible number of rows, while the switch rows use the wider one. */
+  .account-appearance {
+    grid-column: span 5;
+  }
+
+  .account-prefs {
+    grid-column: span 7;
+  }
+
+  /* Security: the password form is the longer sibling and gets the wide side. */
+  .account-password {
+    grid-column: span 7;
+  }
+
+  .account-access {
+    grid-column: span 5;
+  }
+}
+
+/* The picture card and the contact form sit in one row. Stretching the row
+   makes the two cards end on the same line instead of leaving the shorter
+   picture card visibly cut off. */
+.profile-sections {
+  align-items: stretch;
+}
+
+.account-photo {
+  display: flex;
+  flex-direction: column;
 }
 
 .account-hint {
   font-size: 12px;
   line-height: 1.6;
   margin: 6px 0 14px;
+  /* On a wide card the explanatory copy should not run the full width; a
+     readable measure keeps it from becoming a thin line of text. */
+  max-width: 72ch;
+}
+
+/* The picture preview and its hint are separate thoughts; a little space
+   stops the sentence from crowding the avatar and its buttons. */
+.account-photo .account-hint {
+  margin-top: 14px;
+}
+
+.contact-email-state {
+  display: grid;
+  gap: 3px;
+  margin-top: 6px;
+  line-height: 1.5;
+}
+
+.verified-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--status-resolved-fg);
+}
+
+.pending-email-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+}
+
+.pending-email-row .login-link {
+  font-size: 12px;
+  padding: 0;
 }
 
 .account-subhead {
@@ -2772,10 +3246,24 @@ tbody tr:last-child td {
   margin-bottom: 16px;
 }
 
+/* Two short columns on a wide card: the values stay near their labels instead
+   of being pushed to the far edge of a full-width row. */
+@media (min-width: 1100px) {
+  .official-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 40px;
+  }
+}
+
 .official-list dt {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  /* The hint may wrap; without this the label refuses to give up width and
+     the value beside it breaks into syllables (ADM-2026-001). */
+  flex-shrink: 1;
+  min-width: 0;
 }
 
 .official-hint {
@@ -2790,11 +3278,51 @@ tbody tr:last-child td {
   justify-content: flex-end;
 }
 
+.official-list dd.mono {
+  white-space: nowrap;
+}
+
 .pending-pill {
   background: var(--status-review-bg);
   color: var(--status-review-fg);
   font-size: 10px;
   letter-spacing: 0.1px;
+}
+
+/* The access card is short beside the password form; slightly roomier rows
+   keep its details from crowding the heading and the note. */
+.account-access .detail-list > div {
+  padding: 10px 0;
+}
+
+.account-access .account-hint {
+  margin-bottom: 0;
+}
+
+/* The save row needs to stack so the button keeps its label on one line. */
+@media (max-width: 520px) {
+  .account-sections .form-grid .row.between {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 10px;
+  }
+
+  .account-sections .form-grid .row.between .btn {
+    align-self: flex-end;
+    white-space: nowrap;
+  }
+
+  /* Official records read better stacked than squeezed into label/value pairs. */
+  .official-list > div {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+  }
+
+  .official-list dd {
+    justify-content: flex-start;
+    text-align: left;
+  }
 }
 
 .request-form {
@@ -2840,7 +3368,7 @@ tbody tr:last-child td {
 .theme-options {
   display: grid;
   gap: 10px;
-  max-width: 540px;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
 }
 
 .theme-option {
@@ -2914,7 +3442,6 @@ tbody tr:last-child td {
 .switch-list {
   display: grid;
   gap: 10px;
-  max-width: 540px;
 }
 
 .switch-row {
@@ -2988,8 +3515,13 @@ tbody tr:last-child td {
 [data-motion='reduced'] *::before,
 [data-motion='reduced'] *::after {
   animation-duration: 0.001ms !important;
+  animation-delay: 0s !important;
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
+  /* The sidebar labels fade in on a delay so the text is never half-clipped.
+     With motion off there is nothing to wait for, and keeping the delay made
+     the labels appear a moment after the rail had already opened. */
+  transition-delay: 0s !important;
   scroll-behavior: auto !important;
 }
 
@@ -3130,7 +3662,6 @@ tbody tr:last-child td {
 [data-theme='dark'] .table-wrap,
 [data-theme='dark'] .modal,
 [data-theme='dark'] .dropdown,
-[data-theme='dark'] .login-card,
 [data-theme='dark'] .icon-btn,
 [data-theme='dark'] .tab,
 [data-theme='dark'] .attachment,
@@ -3168,7 +3699,7 @@ tbody tr:last-child td {
 }
 
 [data-theme='dark'] .metric-value,
-[data-theme='dark'] .login-card h1,
+[data-theme='dark'] .login-form-inner h1,
 [data-theme='dark'] .login-mini-brand strong,
 [data-theme='dark'] .announcement-title {
   color: var(--text-primary);
@@ -3477,6 +4008,15 @@ html {
   scrollbar-color: var(--lav-400) transparent;
 }
 
+/* The sign-in screen is a full-height split pane and never scrolls the page
+   itself (its form pane scrolls internally), so the reserved gutter has no
+   scrollbar to hold. It would show as a 10px white stripe beside the lavender
+   form pane, so this route alone drops the reservation and lets the art reach
+   the viewport edge. */
+html:has(.login-shell) {
+  scrollbar-gutter: auto;
+}
+
 html::-webkit-scrollbar {
   width: 10px;
 }
@@ -3536,6 +4076,13 @@ html::-webkit-scrollbar-thumb:hover {
 /* Two fields per row inside each paired card, whatever the column width. */
 .settings-pair .form-grid {
   grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+/* The card rules above are more specific than the shared phone rule. */
+@media (max-width: 560px) {
+  .settings-pair .form-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (min-width: 900px) {
@@ -3872,12 +4419,125 @@ a.stat-card.attention:hover {
   border-color: var(--lav-300);
 }
 
+/* --- tag routing (administrator) ------------------------------------------- */
+/* The chips are edited inside each office card on the Departments page, so the
+   styles are shared by the chip row and the "add tag" select only. */
+/* One tag per row: the name on the left, then the office's part on the tag as
+   a small select. A select shows the current part as well as the other one,
+   so the card does not need a word such as "responsible" to explain it. */
+.routing-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.routing-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.routing-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--lav-100);
+  color: var(--brand-800);
+  font-size: 11.5px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.routing-tag.lead {
+  background: var(--brand-700);
+  color: #fff;
+}
+
+.routing-role {
+  flex: 0 0 auto;
+  width: auto;
+  max-width: 112px;
+  padding: 3px 6px;
+  font-size: 11px;
+  border-radius: 8px;
+}
+
+.routing-note {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.routing-remove {
+  flex: 0 0 auto;
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--brand-800);
+  cursor: pointer;
+  opacity: 0.6;
+}
+
+.routing-remove:hover {
+  opacity: 1;
+  background: var(--lav-200);
+}
+
+.routing-remove:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.routing-add {
+  width: auto;
+  flex: 0 1 210px;
+  min-width: 140px;
+  max-width: 210px;
+  padding: 4px 8px;
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+}
+
 /* --- departments directory ------------------------------------------------ */
 .dept-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
   gap: 16px;
-  align-items: start;
+}
+
+/* Five offices never divide evenly into four columns; the last card would sit
+   alone with three empty slots beside it. Three columns keeps the final row
+   balanced (3 + 2) on wide screens. */
+@media (min-width: 1250px) {
+  .dept-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.dept-card {
+  display: flex;
+  flex-direction: column;
+}
+
+.dept-card-link {
+  /* The reports link sits on the bottom edge so cards in one row agree, even
+     when their tag lists differ in length. */
+  margin-top: auto;
+  padding-top: 14px;
 }
 
 .dept-card h3 {
@@ -3890,7 +4550,9 @@ a.stat-card.attention:hover {
 
 .dept-stats {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  /* Two columns keep every label ("responsible", "coordinating") inside its
+     tile; four narrow tiles clipped those words in a normal-width card. */
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 8px;
   margin-top: 14px;
 }
@@ -3927,6 +4589,21 @@ a.stat-card.attention:hover {
   justify-content: space-between;
   gap: 10px;
   font-size: 12.5px;
+}
+
+/* Rows marked by an icon read as one line of text: the icon keeps its size
+   and the text starts in the same place on every row. */
+.plain-list.plain-list-icons li {
+  align-items: flex-start;
+  justify-content: flex-start;
+  gap: 9px;
+  line-height: 1.55;
+}
+
+.plain-list.plain-list-icons li > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+  color: var(--brand-600);
 }
 
 /* A checkbox that reads as one filter control in the filter bar. */
@@ -3970,3 +4647,416 @@ a.stat-card.attention:hover {
   }
 }
 
+
+/* --- system metrics dashboard --------------------------------------------- */
+.system-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.system-toolbar-info {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+
+.env-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--lav-300);
+  color: var(--brand-700);
+  background: #faf6ff;
+}
+
+.env-badge.prod {
+  color: #1f6b52;
+  background: #f0faf5;
+  border-color: #b9e0d1;
+}
+
+.env-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 14px;
+}
+
+.env-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 12px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  border: 1px solid transparent;
+}
+
+.env-warning.warning {
+  background: #fffaf0;
+  border-color: #f0dcb4;
+  color: #7a5715;
+}
+
+.env-warning.error {
+  background: #fff6f5;
+  border-color: #efc4bf;
+  color: #8d2f26;
+}
+
+.env-warning svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+.env-warning a {
+  color: inherit;
+  font-weight: 600;
+}
+
+.system-section {
+  margin-bottom: 16px;
+}
+
+.system-section-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.system-section-head h2 {
+  margin: 0;
+}
+
+.system-section-hint {
+  margin: 3px 0 0;
+  max-width: 70ch;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.system-links {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.health-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--lav-300);
+  border-left: 4px solid var(--lav-300);
+  border-radius: 14px;
+  background: #fff;
+}
+
+.health-card.good {
+  border-left-color: #5aa88a;
+}
+
+.health-card.warn {
+  border-left-color: #d9a441;
+}
+
+.health-card.bad {
+  border-left-color: #cf6a5c;
+}
+
+.health-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.health-name {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.health-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.health-status.good {
+  color: #1f6b52;
+  background: #eefaf4;
+}
+
+.health-status.warn {
+  color: #7a5715;
+  background: #fdf4e2;
+}
+
+.health-status.bad {
+  color: #8d2f26;
+  background: #fdeeec;
+}
+
+.health-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.health-summary {
+  margin: 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--brand-900);
+}
+
+.health-detail {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-muted);
+}
+
+.health-meta {
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
+.storage-warnings {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.storage-grid,
+.backup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px;
+}
+
+.storage-block {
+  padding: 13px 15px;
+  border: 1px solid var(--lav-300);
+  border-radius: 14px;
+  background: #faf6ff;
+}
+
+.storage-block h3 {
+  margin: 0 0 6px;
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.storage-figure {
+  margin: 0 0 8px;
+  font-size: 19px;
+  font-weight: 700;
+  color: var(--brand-900);
+}
+
+.storage-figure span {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+
+.storage-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: #eee6f8;
+  overflow: hidden;
+}
+
+.storage-bar span {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #5aa88a;
+}
+
+.storage-bar span.warn {
+  background: #d9a441;
+}
+
+.storage-bar span.bad {
+  background: #cf6a5c;
+}
+
+.storage-note {
+  margin: 6px 0 0;
+  font-size: 10.5px;
+  line-height: 1.55;
+  color: var(--text-muted);
+}
+
+.backup-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 2px 0 6px;
+}
+
+.mini-stats em {
+  font-style: normal;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+
+.diagnostics summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--brand-900);
+  list-style: none;
+}
+
+.diagnostics summary::-webkit-details-marker {
+  display: none;
+}
+
+.diagnostics[open] summary {
+  margin-bottom: 14px;
+}
+
+.diagnostics summary svg {
+  transition: transform 0.2s ease;
+}
+
+.diagnostics[open] summary svg {
+  transform: rotate(180deg);
+}
+
+.diagnostics .detail-list {
+  font-size: 11.5px;
+}
+
+[data-theme='dark'] .env-badge,
+[data-theme='dark'] .storage-block {
+  background: var(--surface-soft);
+  border-color: var(--lav-300);
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .env-badge.prod {
+  color: #8fd8ba;
+}
+
+[data-theme='dark'] .env-warning.warning {
+  background: #2a2113;
+  border-color: #5c4a22;
+  color: #e6c37a;
+}
+
+[data-theme='dark'] .env-warning.error {
+  background: #2f1716;
+  border-color: #8a4a44;
+  color: #f0a29a;
+}
+
+[data-theme='dark'] .health-card {
+  background: var(--surface-card);
+  border-color: var(--lav-300);
+}
+
+[data-theme='dark'] .health-summary,
+[data-theme='dark'] .storage-figure,
+[data-theme='dark'] .diagnostics summary {
+  color: var(--text-primary);
+}
+
+[data-theme='dark'] .health-status.good {
+  background: #173226;
+  color: #8fd8ba;
+}
+
+[data-theme='dark'] .health-status.warn {
+  background: #2f2716;
+  color: #e6c37a;
+}
+
+[data-theme='dark'] .health-status.bad {
+  background: #331b19;
+  color: #f0a29a;
+}
+
+[data-theme='dark'] .storage-bar {
+  background: #3a2a50;
+}
+
+.system-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 12px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.system-alerts li {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 9px 12px;
+  border: 1px solid #f0dcb4;
+  border-radius: 12px;
+  background: #fffaf0;
+  color: #7a5715;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.system-alerts svg {
+  flex-shrink: 0;
+  margin-top: 1px;
+}
+
+/* Links inside a plain notice keep the colour, never an underline. */
+.env-warning a,
+.system-alerts a {
+  color: inherit;
+  text-decoration: none;
+}
+
+[data-theme='dark'] .system-alerts li {
+  background: #2a2113;
+  border-color: #5c4a22;
+  color: #e6c37a;
+}

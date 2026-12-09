@@ -224,7 +224,8 @@ class ReportCreationTests(APITestCase):
         report = Report.objects.get()
         self.assertTrue(report.staff_involved)
         self.assertEqual(report.owning_department, "DEANS")
-        self.assertIn("GUIDANCE", report.active_department_codes())
+        # A Dean's Office case goes to the Dean's Office alone.
+        self.assertEqual(report.active_department_codes(), ["DEANS"])
 
     def test_only_routed_offices_are_notified(self):
         self.submit()
@@ -391,14 +392,54 @@ class AttachmentAccessTests(APITestCase):
             self.client.get(f"/api/reports/attachments/{attachment.pk}/").status_code, 404
         )
 
+    def test_an_image_can_be_served_inline_for_preview(self):
+        report = make_report(self.student, self.bullying)
+        attachment = self._attachment(report, "evidence.png")
+        self.client.force_authenticate(user=self.guidance)
+        response = self.client.get(
+            f"/api/reports/attachments/{attachment.pk}/?inline=1"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response["Content-Disposition"].startswith("inline"))
+        self.assertEqual(response["X-Content-Type-Options"], "nosniff")
+        self.assertEqual(response["Content-Security-Policy"], "sandbox")
+
+    def test_without_the_flag_the_file_is_still_a_download(self):
+        report = make_report(self.student, self.bullying)
+        attachment = self._attachment(report, "evidence.png")
+        self.client.force_authenticate(user=self.guidance)
+        response = self.client.get(f"/api/reports/attachments/{attachment.pk}/")
+        self.assertTrue(response["Content-Disposition"].startswith("attachment"))
+
+    def test_a_document_is_never_served_inline(self):
+        report = make_report(self.student, self.bullying)
+        attachment = self._attachment(report, "notes.docx", kind="document")
+        self.client.force_authenticate(user=self.guidance)
+        response = self.client.get(
+            f"/api/reports/attachments/{attachment.pk}/?inline=1"
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response["Content-Disposition"].startswith("attachment"))
+
+    def test_inline_preview_still_checks_the_report_scope(self):
+        report = make_report(self.student, self.bullying)
+        attachment = self._attachment(report, "evidence.png")
+        self.client.force_authenticate(user=self.other_student)
+        self.assertEqual(
+            self.client.get(
+                f"/api/reports/attachments/{attachment.pk}/?inline=1"
+            ).status_code,
+            404,
+        )
+
     @staticmethod
-    def _attachment(report, name):
+    def _attachment(report, name, kind="image"):
         from django.core.files.base import ContentFile
         from reports.models import ReportAttachment
 
         return ReportAttachment.objects.create(
             report=report,
-            kind="image",
+            kind=kind,
             original_name=name,
             file=ContentFile(b"\x89PNG\r\n\x1a\n", name=name),
             size_bytes=8,
