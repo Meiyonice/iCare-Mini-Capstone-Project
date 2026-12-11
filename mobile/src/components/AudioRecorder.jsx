@@ -11,7 +11,7 @@ import {
 import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { MAX_EVIDENCE_BYTES } from '../lib/evidence';
+import { MAX_EVIDENCE_BYTES, MAX_EVIDENCE_MB } from '../lib/evidence';
 import { colors, fonts, radii, spacing } from '../theme/tokens';
 
 const MAX_SECONDS = 300; // 5 minutes, well inside the backend size limit
@@ -98,7 +98,8 @@ function AudioPreview({ uri, fileName, onRemove }) {
  * The recorder asks for the microphone permission only when it is used, so a
  * student who uploads a file is never asked for it.
  */
-export default function AudioRecorder({ value, onChange, onError }) {
+export default function AudioRecorder({ values = [], onAdd, onRemove, onError }) {
+  const attached = Array.isArray(values) ? values : [];
   const recorder = useAudioRecorder(RecordingPresets.HIGH_QUALITY);
   const [recording, setRecording] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -155,7 +156,7 @@ export default function AudioRecorder({ value, onChange, onError }) {
         onError?.('The recording could not be saved. Please try again.');
         return;
       }
-      onChange?.({
+      onAdd?.({
         uri,
         name: `audio-${Date.now()}.m4a`,
         type: 'audio/m4a',
@@ -176,30 +177,32 @@ export default function AudioRecorder({ value, onChange, onError }) {
       const result = await DocumentPicker.getDocumentAsync({
         type: AUDIO_PICKER_TYPES,
         copyToCacheDirectory: true,
-        multiple: false,
+        // Several notes can belong to one concern, so the picker no longer
+        // limits the student to a single file.
+        multiple: true,
       });
       if (result.canceled) return;
-      const asset = result.assets?.[0];
-      if (!asset?.uri) {
-        onError?.('That file could not be read. Please choose it again.');
-        return;
-      }
-      const name = asset.name || `audio-${Date.now()}.mp3`;
-      if (!AUDIO_EXTENSIONS.includes(extensionOf(name))) {
-        onError?.('Choose an audio file: MP3, M4A, WAV, AAC or OGG.');
-        return;
-      }
-      if (Number.isFinite(asset.size) && asset.size > MAX_EVIDENCE_BYTES) {
-        onError?.('That file is larger than 10 MB. Choose a smaller recording.');
-        return;
-      }
-      onChange?.({
-        uri: asset.uri,
-        name,
-        type: asset.mimeType || 'audio/mpeg',
-        size: asset.size,
-        kind: 'audio',
+      let rejected = '';
+      (result.assets || []).forEach((asset) => {
+        if (!asset?.uri) return;
+        const name = asset.name || `audio-${Date.now()}.mp3`;
+        if (!AUDIO_EXTENSIONS.includes(extensionOf(name))) {
+          rejected = 'Choose audio files only: MP3, M4A, WAV, AAC or OGG.';
+          return;
+        }
+        if (Number.isFinite(asset.size) && asset.size > MAX_EVIDENCE_BYTES) {
+          rejected = `Each file must be ${MAX_EVIDENCE_MB} MB or smaller.`;
+          return;
+        }
+        onAdd?.({
+          uri: asset.uri,
+          name,
+          type: asset.mimeType || 'audio/mpeg',
+          size: asset.size,
+          kind: 'audio',
+        });
       });
+      if (rejected) onError?.(rejected);
     } catch {
       onError?.('The file picker could not open. Please try again.');
     } finally {
@@ -207,16 +210,28 @@ export default function AudioRecorder({ value, onChange, onError }) {
     }
   };
 
-  if (value) {
-    return <AudioPreview uri={value.uri} fileName={value.name} onRemove={() => onChange?.(null)} />;
-  }
-
   return (
     <View style={styles.panel}>
-      <Text style={styles.panelTitle}>Add audio evidence</Text>
+      {attached.length > 0 ? (
+        <View style={styles.previewList}>
+          {attached.map((asset, index) => (
+            <AudioPreview
+              key={`${asset.uri}-${index}`}
+              uri={asset.uri}
+              fileName={asset.name}
+              onRemove={() => onRemove?.(asset, index)}
+            />
+          ))}
+        </View>
+      ) : null}
+
+      <Text style={styles.panelTitle}>
+        {attached.length ? 'Add another audio note' : 'Add audio evidence'}
+      </Text>
       <Text style={styles.panelHint}>
-        Record a note now, or attach a recording you already have (MP3, M4A, WAV, AAC
-        or OGG, up to 10 MB).
+        Record a note now, or attach recordings you already have (MP3, M4A, WAV,
+        AAC or OGG, up to {MAX_EVIDENCE_MB} MB each). You can attach as many as
+        you need.
       </Text>
 
       {Platform.OS === 'web' ? (
@@ -284,6 +299,7 @@ export default function AudioRecorder({ value, onChange, onError }) {
 
 const styles = StyleSheet.create({
   panel: { gap: spacing.sm },
+  previewList: { gap: spacing.sm, marginBottom: spacing.xs },
   panelTitle: { fontSize: 13, fontFamily: fonts.semi, color: colors.textPrimary },
   panelHint: {
     fontSize: 11.5,

@@ -78,6 +78,34 @@ class RecoveryCheckThrottle(SimpleRateThrottle):
         }
 
 
+class InvitationCheckThrottle(SimpleRateThrottle):
+    """Limits link checks from one address.
+
+The activation page asks whether its link is still usable every time it
+    opens, so this has its own, looser budget than redeeming the link.
+    """
+
+    scope = "invitation_check"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
+class InvitationAcceptThrottle(SimpleRateThrottle):
+    """Limits password submissions on invitation links from one address."""
+
+    scope = "invitation_accept"
+
+    def get_cache_key(self, request, view):
+        return self.cache_format % {
+            "scope": self.scope,
+            "ident": self.get_ident(request),
+        }
+
+
 class EmailVerificationThrottle(SimpleRateThrottle):
     """Limits verification messages per signed-in account (IP when anonymous)."""
 

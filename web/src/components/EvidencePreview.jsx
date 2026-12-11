@@ -30,16 +30,16 @@ export default function EvidencePreview({ attachment, onClose }) {
   const [state, setState] = useState({ status: 'loading', url: '', error: '' });
   const [zoom, setZoom] = useState(1);
   const [pan, setPan] = useState({ x: 0, y: 0 });
+  // Size of the picture when it fits the frame. Zoom multiplies this size in
+  // layout instead of using a CSS transform: a transform makes the browser keep
+  // the enlarged picture in its own layer, and after zooming out that layer can
+  // leave a thin strip of the old picture behind, beside the new one.
+  const [base, setBase] = useState({ w: 0, h: 0 });
   const [downloading, setDownloading] = useState(false);
-  // `dragging` disables the CSS transition so the picture follows the pointer
-  // exactly; `animateZoom` turns it back on only for button/double-click zooms.
-  // A live transition while dragging is what left stale tiles and frames behind.
   const [dragging, setDragging] = useState(false);
-  const [animateZoom, setAnimateZoom] = useState(false);
   const drag = useRef(null);
   const wrapRef = useRef(null);
   const imgRef = useRef(null);
-  const zoomTimer = useRef(null);
 
   useEffect(() => {
     if (kind === 'other') {
@@ -82,18 +82,31 @@ export default function EvidencePreview({ attachment, onClose }) {
     return () => document.removeEventListener('keydown', onKey);
   }, [onClose]);
 
-  useEffect(() => () => {
-    if (zoomTimer.current) clearTimeout(zoomTimer.current);
-  }, []);
-
-  // Clamp the pan so the image cannot be dragged off into empty space, which
-  // also keeps the compositor from painting large transparent regions.
-  const clampPan = (next, level = zoom) => {
+  // Measure the size that makes the picture fit the frame, then keep it. Zoom
+  // and pan are applied to that size below, so every level is painted fresh.
+  const measureBase = () => {
     const wrap = wrapRef.current;
     const image = imgRef.current;
-    if (!wrap || !image) return next;
-    const maxX = Math.max(0, (image.offsetWidth * level - wrap.clientWidth) / 2);
-    const maxY = Math.max(0, (image.offsetHeight * level - wrap.clientHeight) / 2);
+    if (!wrap || !image || !image.naturalWidth || !image.naturalHeight) return;
+    const scale = Math.min(
+      wrap.clientWidth / image.naturalWidth,
+      wrap.clientHeight / image.naturalHeight,
+    );
+    setBase({ w: image.naturalWidth * scale, h: image.naturalHeight * scale });
+  };
+
+  useEffect(() => {
+    measureBase();
+    window.addEventListener('resize', measureBase);
+    return () => window.removeEventListener('resize', measureBase);
+  }, [state.url]);
+
+  // Clamp the pan so the picture cannot be dragged off into empty space.
+  const clampPan = (next, level = zoom) => {
+    const wrap = wrapRef.current;
+    if (!wrap || !base.w || !base.h) return next;
+    const maxX = Math.max(0, (base.w * level - wrap.clientWidth) / 2);
+    const maxY = Math.max(0, (base.h * level - wrap.clientHeight) / 2);
     return {
       x: Math.min(maxX, Math.max(-maxX, next.x)),
       y: Math.min(maxY, Math.max(-maxY, next.y)),
@@ -104,17 +117,12 @@ export default function EvidencePreview({ attachment, onClose }) {
     const value = Math.min(4, Math.max(1, next));
     setZoom(value);
     setPan((current) => (value === 1 ? { x: 0, y: 0 } : clampPan(current, value)));
-    // Animate only an explicit zoom, never a drag.
-    setAnimateZoom(true);
-    if (zoomTimer.current) clearTimeout(zoomTimer.current);
-    zoomTimer.current = setTimeout(() => setAnimateZoom(false), 160);
   };
 
   const onPointerDown = (event) => {
     if (zoom === 1) return;
     event.currentTarget.setPointerCapture?.(event.pointerId);
     drag.current = { x: event.clientX, y: event.clientY, origin: pan };
-    setAnimateZoom(false);
     setDragging(true);
   };
 
@@ -175,7 +183,7 @@ export default function EvidencePreview({ attachment, onClose }) {
               ref={wrapRef}
               className={`evidence-image-wrap${zoom > 1 ? ' zoomed' : ''}${
                 dragging ? ' dragging' : ''
-              }${animateZoom ? ' animate-zoom' : ''}`}
+              }`}
               onPointerDown={onPointerDown}
               onPointerMove={onPointerMove}
               onPointerUp={onPointerUp}
@@ -187,9 +195,24 @@ export default function EvidencePreview({ attachment, onClose }) {
                 src={state.url}
                 alt={attachment.original_name}
                 draggable={false}
-                style={{
-                  transform: `translate3d(${pan.x}px, ${pan.y}px, 0) scale(${zoom})`,
-                }}
+                onLoad={measureBase}
+                // Real width and height, offset with `left`/`top`: the browser
+                // repaints the picture at each zoom level instead of reusing a
+                // cached enlarged copy.
+                style={
+                  base.w
+                    ? {
+                        width: `${Math.round(base.w * zoom)}px`,
+                        height: `${Math.round(base.h * zoom)}px`,
+                        maxWidth: 'none',
+                        maxHeight: 'none',
+                        position: 'relative',
+                        left: `${pan.x}px`,
+                        top: `${pan.y}px`,
+                        flex: '0 0 auto',
+                      }
+                    : undefined
+                }
               />
             </div>
           ) : null}

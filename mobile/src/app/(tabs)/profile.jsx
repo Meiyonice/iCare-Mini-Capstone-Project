@@ -20,7 +20,7 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { user, signOut } = useAuth();
   const [busy, setBusy] = useState(false);
-  // One dialog at a time: null, 'logout' or 'settings'.
+  // The only dialog left is the log-out confirmation.
   const [dialog, setDialog] = useState(null);
 
   const accessState = user?.access_state || 'active';
@@ -35,15 +35,15 @@ export default function ProfileScreen() {
     router.replace('/(auth)/login');
   };
 
-  const onAccountSettings = () => setDialog('settings');
-
   // Help and About have their own screens: the alerts could not hold the
   // status meanings, the anonymity rules and the version details.
   const onHelp = () => router.push('/help');
   const onAbout = () => router.push('/about');
 
+  // Account Settings only opened a paragraph that repeated what the identity
+  // card and Change Password already say, so it was removed rather than kept
+  // as a dead end. Updates is a tab of its own and no longer repeats here.
   const rows = [
-    { key: 'settings', icon: 'settings-outline', label: 'Account Settings', onPress: onAccountSettings },
     {
       key: 'password',
       icon: 'lock-closed-outline',
@@ -51,12 +51,6 @@ export default function ProfileScreen() {
       // Signed in, so the current password is the proof; the SIS-verified reset
       // stays on the sign-in screen for students who cannot get in.
       onPress: () => router.push('/(auth)/change-password'),
-    },
-    {
-      key: 'notifications',
-      icon: 'notifications-outline',
-      label: 'Updates',
-      onPress: () => router.push('/(tabs)/messages'),
     },
     { key: 'help', icon: 'help-circle-outline', label: 'Help & Support', onPress: onHelp },
     { key: 'about', icon: 'information-circle-outline', label: 'About iCare', onPress: onAbout },
@@ -68,14 +62,15 @@ export default function ProfileScreen() {
           body is short enough that it does not scroll at all. */}
       <View style={styles.header}>
         <Text style={styles.title}>Profile</Text>
+        {/* The page's own icon from the tab bar, in the same top-right slot as
+            Updates. It opens Help & Support. */}
         <Pressable
-          style={styles.gear}
-          onPress={onAccountSettings}
+          onPress={onHelp}
           hitSlop={8}
           accessibilityRole="button"
-          accessibilityLabel="Account settings"
+          accessibilityLabel="Help and support"
         >
-          <Ionicons name="settings-outline" size={22} color={colors.white} />
+          <Ionicons name="person-outline" size={22} color={colors.white} />
         </Pressable>
       </View>
 
@@ -148,15 +143,6 @@ export default function ProfileScreen() {
         onConfirm={confirmSignOut}
       />
 
-      <AppDialog
-        visible={dialog === 'settings'}
-        icon="settings-outline"
-        title="Account settings"
-        message="Your iCare account comes from your school record. Contact your school staff to change your name or Student ID. To change your password, use Change Password."
-        confirmLabel="OK"
-        onConfirm={() => setDialog(null)}
-        onCancel={() => setDialog(null)}
-      />
     </ScreenBackground>
   );
 }
@@ -176,15 +162,7 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
     paddingBottom: spacing.sm,
   },
-  title: { fontSize: 24, fontFamily: fonts.bold, color: colors.white },
-  gear: {
-    width: 40,
-    height: 40,
-    borderRadius: 20,
-    backgroundColor: 'rgba(255,255,255,0.16)',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  title: { fontSize: 26, fontFamily: fonts.bold, color: colors.white },
   identity: { alignItems: 'center', marginTop: spacing.md, marginBottom: spacing.lg },
   avatarWrap: { width: 88, height: 88 },
   avatar: {

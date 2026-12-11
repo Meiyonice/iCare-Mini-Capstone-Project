@@ -2,6 +2,8 @@ import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { Ionicons } from '@expo/vector-icons';
+
 import PasswordChecklist from '../../components/PasswordChecklist';
 import { BrandMark, ErrorBanner, Field, PrimaryButton, ScreenBackground, TopBar } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
@@ -89,6 +91,16 @@ export default function CreateAccountScreen() {
           </View>
         ) : null}
 
+        {/* Said once, where the account is made: the session does not survive
+            a closed app, so the password is the only way back in. */}
+        <View style={styles.notice}>
+          <Ionicons name="information-circle-outline" size={18} color={colors.brand700} />
+          <Text style={styles.noticeText}>
+            iCare signs you out when you close the app. Keep your Student ID and password to
+            sign in again. The password is never saved on the phone.
+          </Text>
+        </View>
+
         <ErrorBanner message={error} />
 
         <View style={styles.form}>
@@ -175,6 +187,21 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     color: colors.textSecondary,
     textAlign: 'center',
+  },
+  notice: {
+    flexDirection: 'row',
+    gap: spacing.sm,
+    marginTop: spacing.lg,
+    padding: spacing.md,
+    borderRadius: radii.sm,
+    backgroundColor: 'rgba(255,255,255,0.55)',
+  },
+  noticeText: {
+    flex: 1,
+    fontSize: 12,
+    lineHeight: 18,
+    fontFamily: fonts.regular,
+    color: colors.textSecondary,
   },
   form: { gap: spacing.md, marginTop: spacing.lg, marginBottom: spacing.xl },
   footer: { alignItems: 'center', marginTop: spacing.lg },

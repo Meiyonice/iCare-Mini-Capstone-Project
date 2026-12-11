@@ -3,10 +3,12 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import FilterBar from '../../components/FilterBar';
 import { EmptyState, ScreenBackground } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
 import { formatDateTime } from '../../lib/format';
+import { useLiveRefresh } from '../../lib/poll';
 import { colors, fonts, layout, radii, shadow, spacing } from '../../theme/tokens';
 
 // Staff replies and report updates arrive here as notifications; the
@@ -22,13 +24,50 @@ const ICON_BY_KIND = {
   system: 'information-circle-outline',
 };
 
+// The chips at the top filter the same feed, like the tabs on My Reports.
+const FILTERS = [
+  { key: 'all', label: 'All' },
+  { key: 'unread', label: 'Unread' },
+  { key: 'reports', label: 'Reports' },
+  { key: 'announcements', label: 'Announcements' },
+  { key: 'account', label: 'Account' },
+];
+
+const REPORT_KINDS = new Set([
+  'new_report',
+  'report_update',
+  'new_message',
+  'coordination_requested',
+  'coordination_accepted',
+  'coordination_declined',
+  'report_overdue',
+  'critical_escalation',
+]);
+
+const EMPTY_COPY = {
+  all: 'Replies from school staff, updates about your reports and school notices appear here.',
+  unread: 'You have read every update. New ones will show up here.',
+  reports: 'Updates about your reports will appear here.',
+  announcements: 'School announcements and maintenance notices will appear here.',
+  account: 'Alerts about your iCare account will appear here.',
+};
+
+function categoryOf(item) {
+  if (item.announcement_id || ['announcement', 'maintenance'].includes(item.kind)) {
+    return 'announcements';
+  }
+  if (item.report || REPORT_KINDS.has(item.kind)) return 'reports';
+  return 'account';
+}
+
 export default function NotificationsScreen() {
   const router = useRouter();
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [items, setItems] = useState([]);
   const [nextPage, setNextPage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [filter, setFilter] = useState('all');
 
   const load = useCallback(async () => {
     const result = await api('/api/notifications/?page=1');
@@ -49,6 +88,9 @@ export default function NotificationsScreen() {
       load();
     }, [load]),
   );
+
+  // A new update should appear while the student is looking at the list.
+  useLiveRefresh(load);
 
   const loadMore = async () => {
     if (!nextPage || loadingMore) return;
@@ -71,8 +113,21 @@ export default function NotificationsScreen() {
       );
       refreshUser();
     }
-    if (item.announcement_id) router.push(`/announcements/${item.announcement_id}`);
-    else if (item.report) router.push(`/reports/${item.report}`);
+
+    // Each notice opens the page it is about: an announcement its own page, a
+    // reply the report's conversation, any other report update the report.
+    if (item.announcement_id) {
+      router.push(`/announcements/${item.announcement_id}`);
+      return;
+    }
+    if (item.report && item.can_open !== false) {
+      if (item.kind === 'new_message') router.push(`/reports/${item.report}?tab=chat`);
+      else router.push(`/reports/${item.report}`);
+      return;
+    }
+    if (['access_expiring', 'access_expired', 'security_alert'].includes(item.kind)) {
+      router.push('/(tabs)/profile');
+    }
   };
 
   // Opening every notice one by one was the only way to clear the badge.
@@ -86,7 +141,15 @@ export default function NotificationsScreen() {
     }
   };
 
-  const unreadCount = items.filter((entry) => !entry.is_read).length;
+  const unreadCount =
+    user?.unread_notifications ?? items.filter((entry) => !entry.is_read).length;
+
+  const visible =
+    filter === 'all'
+      ? items
+      : filter === 'unread'
+        ? items.filter((entry) => !entry.is_read)
+        : items.filter((entry) => categoryOf(entry) === filter);
 
   return (
     <ScreenBackground>
@@ -106,17 +169,19 @@ export default function NotificationsScreen() {
         )}
       </View>
 
+      <FilterBar items={FILTERS} value={filter} onChange={setFilter} />
+
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {loading ? (
           <ActivityIndicator color={colors.brand700} style={{ marginTop: spacing.xxl }} />
-        ) : items.length === 0 ? (
+        ) : visible.length === 0 ? (
           <EmptyState
             icon="notifications-outline"
-            title="No updates yet"
-            message="Replies from school staff, updates about your reports and school notices appear here."
+            title={filter === 'unread' ? 'All caught up' : 'Nothing here yet'}
+            message={EMPTY_COPY[filter]}
           />
         ) : (
-          items.map((item) => (
+          visible.map((item) => (
             <Pressable
               key={item.id}
               onPress={() => open(item)}
@@ -164,9 +229,9 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
-    // On the artwork's purple band, like the greeting on Home.
+    // On the artwork's purple band, like the greeting on Home. The filter row
+    // below adds the vertical breathing room, exactly as on My Reports.
     paddingTop: spacing.lg,
-    paddingBottom: spacing.md,
   },
   title: { fontSize: 26, fontFamily: fonts.bold, color: colors.white },
   markAll: { fontSize: 13, fontFamily: fonts.semi, color: colors.white },

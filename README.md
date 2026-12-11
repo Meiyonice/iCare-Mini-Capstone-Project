@@ -580,11 +580,26 @@ place the copy in the backup folder so the page can show its date.
 The page reads `backup-state.json` in that folder to report a failed attempt. It never
 runs a backup, a restore or any destructive maintenance by itself.
 
-A new account still receives an initial password when it is created, and must choose its
-own password at first sign-in. The API refuses every other endpoint until that happens,
-so the rule cannot be skipped by ignoring the UI. After that point an administrator has
-no way to see, choose or change the person's password: a forgotten one is recovered from
-**Forgot password** with the Account ID, and the link goes only to the verified email.
+A new staff account is created **without a password**. The administrator enters the
+person's email address, and iCare emails a single-use invitation link. The account stays
+inactive until the invited person opens `/staff-invitation` and chooses a password that
+meets the policy; only then can they sign in. An administrator never sees, chooses or
+knows that password: a forgotten one is recovered from **Forgot password** with the
+Account ID, and the link goes only to the verified email.
+
+Invitation rules (`accounts/invitations.py`):
+
+- The link lives for `STAFF_INVITATION_TTL_DAYS` (default **7 days**, set in
+  `backend/.env`), so a busy staff member has time to act.
+- Only a SHA-256 hash of the token is stored.
+- A token is single-use. Expired, used, cancelled and unknown links never activate an
+  account, and the page says which of these happened.
+- **Resend** issues a new token and cancels the previous link; a pending account never has
+  two usable invitations. **Cancel invite** revokes the link without deleting the account.
+- Opening the link activates nothing: the account becomes active only when a valid
+  password is submitted.
+- When activation succeeds, every administrator gets one in-app notification that opens
+  the staff list, so a pending row and a finished one are easy to tell apart.
 
 ### Announcements
 

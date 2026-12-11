@@ -52,6 +52,13 @@
   --status-closed-bg: #ded7e6;
   --status-closed-fg: #4a4354;
 
+  /* The headline "Total in scope" card. A filled deep purple, so it never
+     looks like the pale lavender Open card, in either theme. */
+  --total-bg: #4b2a7f;
+  --total-fg: #ffffff;
+  --total-border: #3b2065;
+  --total-accent: #d5b8f1;
+
   /* Feedback */
   --danger: #b3261e;
   --danger-bg: #fbe2e0;
@@ -145,6 +152,13 @@
   --status-resolved-fg: #93d8c2;
   --status-closed-bg: #2a2434;
   --status-closed-fg: #cfc4dd;
+
+  /* Still the darkest card in the strip on a dark page, so the total reads as
+     the headline without turning into a bright block. */
+  --total-bg: #6b45ab;
+  --total-fg: #ffffff;
+  --total-border: #8b62c9;
+  --total-accent: #e7d6fb;
 
   --danger: #ff8f86;
   --danger-bg: #43201f;

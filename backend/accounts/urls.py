@@ -20,6 +20,14 @@ urlpatterns = [
     path("recovery/confirm/", views.email_recovery_confirm, name="recovery-confirm"),
     path("email/change/", views.email_change, name="email-change"),
     path("email/verify/", views.email_verify, name="email-verify"),
+    # Staff invitations: the link works without a session, and the account is
+    # activated only when a password is submitted.
+    path("invitation/", views.staff_invitation, name="staff-invitation"),
+    path(
+        "invitation/accept/",
+        views.staff_invitation_accept,
+        name="staff-invitation-accept",
+    ),
     path("login/", views.LoginView.as_view(), name="login"),
     path("password-policy/", views.password_policy, name="password-policy"),
     path("demo-accounts/", views.demo_accounts, name="demo-accounts"),

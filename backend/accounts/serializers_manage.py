@@ -1,8 +1,13 @@
-from django.contrib.auth.password_validation import validate_password
+from django.utils import timezone
 from rest_framework import serializers
 
 from accounts.departments import DEPARTMENT_CODES
-from accounts.models import Notification, Role, SystemSettings, User
+from accounts.invitations import (
+    is_pending_account,
+    latest_invitation,
+    revoke_open_invitations,
+)
+from accounts.models import Notification, Role, StaffInvitation, SystemSettings, User
 from accounts.password_policy import stamp
 from accounts.services import next_account_id
 
@@ -14,6 +19,8 @@ class ManagedUserSerializer(serializers.ModelSerializer):
     avatar_url = serializers.SerializerMethodField()
     is_deleted = serializers.BooleanField(read_only=True)
     department_name = serializers.CharField(source="department_label", read_only=True)
+    is_pending = serializers.SerializerMethodField()
+    invitation = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -23,8 +30,26 @@ class ManagedUserSerializer(serializers.ModelSerializer):
             "access_expires_at", "student_id", "date_joined", "last_login",
             "avatar_url", "is_deleted", "deleted_at", "deletion_reason",
             "must_change_password", "contact_email", "contact_email_verified_at",
-            "pending_email", "contact_number",
+            "pending_email", "contact_number", "is_pending", "invitation",
         )
+
+    def get_is_pending(self, obj):
+        """Created for a staff member who has not set a password yet."""
+        return is_pending_account(obj)
+
+    def get_invitation(self, obj):
+        """Enough for the list to show and act on a pending invitation."""
+        invitation = latest_invitation(obj)
+        if invitation is None:
+            return None
+        return {
+            "status": invitation.status,
+            "status_label": StaffInvitation.Status(invitation.status).label,
+            "sent_at": invitation.sent_at,
+            "created_at": invitation.created_at,
+            "expires_at": invitation.expires_at,
+            "expired": invitation.status == StaffInvitation.Status.EXPIRED,
+        }
 
     def get_student_id(self, obj):
         return obj.student_record.student_id if obj.student_record else None
@@ -38,9 +63,16 @@ class ManagedUserSerializer(serializers.ModelSerializer):
 
 
 class ManagedUserCreateSerializer(serializers.ModelSerializer):
-    password = serializers.CharField(write_only=True, trim_whitespace=False)
+    """Create a staff account to be activated through an emailed invitation.
+
+    No password is accepted, stored or shown here: the account holder chooses
+    their own when they open the invitation link.
+    """
+
     # Optional: leaving it blank makes the server issue the next Account ID.
     username = serializers.CharField(max_length=150, required=False, allow_blank=True)
+    # Required: it is where the invitation goes.
+    contact_email = serializers.EmailField()
     # The model carries the office choices, but an administrator may hold a
     # plain unit name, so the picked value is checked in validate_department.
     department = serializers.CharField(
@@ -50,7 +82,7 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
         fields = (
-            "username", "full_name", "role", "department", "position", "password",
+            "username", "full_name", "role", "department", "position",
             "contact_email", "contact_number",
         )
 
@@ -68,7 +100,23 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_contact_email(self, value):
-        return (value or "").strip().lower()
+        email = (value or "").strip().lower()
+        if not email:
+            raise serializers.ValidationError(
+                "An email address is required: the invitation is sent to it."
+            )
+        # One address, one account: two invitations to the same inbox would be
+        # indistinguishable, and recovery would point at the wrong person.
+        clash = (
+            User.objects.filter(contact_email__iexact=email, deleted_at__isnull=True)
+            .exclude(pk=getattr(self.instance, "pk", None))
+            .first()
+        )
+        if clash is not None:
+            raise serializers.ValidationError(
+                "That email address already belongs to another iCare account."
+            )
+        return email
 
     def validate_department(self, value):
         # Administrators are not tied to a routed office, so they may carry a
@@ -76,10 +124,6 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
         role = self.initial_data.get("role")
         if value and value not in DEPARTMENT_CODES and role != Role.ADMIN:
             raise serializers.ValidationError("Choose one of the school's offices.")
-        return value
-
-    def validate_password(self, value):
-        validate_password(value)
         return value
 
     def validate(self, attrs):
@@ -97,11 +141,12 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        password = validated_data.pop("password")
         user = User(**validated_data)
-        user.set_password(password)
-        user.must_change_password = True
-        stamp(user)
+        # Inactive and password-less until the invitation is accepted. There is
+        # no temporary password an administrator could know.
+        user.set_unusable_password()
+        user.is_active = False
+        user.must_change_password = False
         if user.role == Role.ADMIN:
             user.is_staff = True
         user.save()
@@ -137,7 +182,17 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
         return value
 
     def validate_contact_email(self, value):
-        return (value or "").strip().lower()
+        email = (value or "").strip().lower()
+        clash = (
+            User.objects.filter(contact_email__iexact=email, deleted_at__isnull=True)
+            .exclude(pk=self.instance.pk)
+            .first()
+        )
+        if clash is not None:
+            raise serializers.ValidationError(
+                "That email address already belongs to another iCare account."
+            )
+        return email
 
     def validate(self, attrs):
         role = attrs.get("role", self.instance.role if self.instance else Role.PERSONNEL)
@@ -166,6 +221,11 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
                 instance.pending_email = ""
                 instance.pending_email_token_hash = ""
                 instance.pending_email_expires_at = None
+                # A pending account's link went to the old address. Cancel it so
+                # the administrator can send one to the corrected address and
+                # the old inbox cannot finish the setup.
+                if not instance.is_active:
+                    revoke_open_invitations(instance, when=timezone.now())
 
         # Role and Django-admin rights must never drift apart: a demoted
         # administrator keeps no /admin/ access.
@@ -296,6 +356,10 @@ class NotificationSerializer(serializers.ModelSerializer):
             Notification.Kind.CRITICAL_ESCALATION,
         }:
             return ""
+        if obj.kind == Notification.Kind.STAFF_ACTIVATED:
+            # The staff list is where a pending invitation and a finished one
+            # are told apart.
+            return "/people"
         if obj.kind == Notification.Kind.SECURITY_ALERT:
             return "/account?section=security"
         if obj.kind == Notification.Kind.SYSTEM:

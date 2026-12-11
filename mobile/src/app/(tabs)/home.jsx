@@ -7,6 +7,7 @@ import ReportCard from '../../components/ReportCard';
 import { EmptyState, ScreenBackground, SectionHeader } from '../../components/ui';
 import { api } from '../../lib/api';
 import { useAuth } from '../../lib/auth';
+import { useLiveRefresh } from '../../lib/poll';
 import { colors, fonts, layout, radii, shadow, spacing } from '../../theme/tokens';
 
 export default function HomeScreen() {
@@ -28,6 +29,9 @@ export default function HomeScreen() {
     }, [load]),
   );
 
+  // A staff reply can arrive while the home screen is open.
+  useLiveRefresh(load);
+
   const firstName = (user?.full_name || user?.username || 'there').split(' ')[0];
   const unread = user?.unread_notifications || 0;
 
@@ -44,7 +48,11 @@ export default function HomeScreen() {
               accessibilityLabel={`Updates${unread ? `, ${unread} unread` : ''}`}
             >
               <Ionicons name="notifications-outline" size={20} color={colors.white} />
-              {unread > 0 ? <View style={styles.bellDot} /> : null}
+              {unread > 0 ? (
+                <View style={styles.bellBadge}>
+                  <Text style={styles.bellBadgeText}>{unread > 9 ? '9+' : unread}</Text>
+                </View>
+              ) : null}
             </Pressable>
           </View>
           <Text style={styles.heroSub}>You&apos;re not alone. We&apos;re here to listen.</Text>
@@ -120,15 +128,21 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  bellDot: {
+  bellBadge: {
     position: 'absolute',
-    top: 9,
-    right: 10,
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-    backgroundColor: '#FF7A7A',
+    top: -2,
+    right: -2,
+    minWidth: 18,
+    height: 18,
+    borderRadius: 9,
+    paddingHorizontal: 4,
+    backgroundColor: '#E0403F',
+    borderWidth: 1.5,
+    borderColor: 'rgba(255,255,255,0.9)',
+    alignItems: 'center',
+    justifyContent: 'center',
   },
+  bellBadgeText: { color: colors.white, fontSize: 10, fontFamily: fonts.bold },
   // The tagline sits below the arch on the pale field, so it takes a mid
   // purple: light text there would disappear into the field.
   heroSub: {

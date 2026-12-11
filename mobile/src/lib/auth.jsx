@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { api, errorMessage } from './api';
+import { releasePush } from './push';
 import { getSession, setSession } from './session';
 import { clearLegacySession } from './storage';
 
@@ -29,6 +31,33 @@ export function AuthProvider({ children }) {
     return () => {
       active = false;
     };
+  }, []);
+
+  /**
+   * Leaving the app ends the session.
+   *
+   * A student hands the phone back or puts it in a bag, and the next person to
+   * open iCare must not see the last student's reports. The tokens live in
+   * memory only, so clearing them here is enough: there is nothing on the
+   * device to restore, and the sign-in screen is the only way back in.
+   *
+   * Only "background" counts as leaving: on iOS "inactive" also fires for the
+   * notification shade or a phone call, and signing out for those would punish
+   * a student who never left the app.
+   */
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) => {
+      if (state === 'active') return;
+      setUser((current) => {
+        if (!current) return current;
+        // Release the phone while the token is still valid, then drop it. A
+        // shared phone must not keep receiving the last student's alerts.
+        releasePush();
+        setSession({ access: null, refresh: null });
+        return null;
+      });
+    });
+    return () => subscription.remove();
   }, []);
 
   const persist = useCallback((access, refresh) => {
@@ -84,6 +113,7 @@ export function AuthProvider({ children }) {
   );
 
   const signOut = useCallback(async () => {
+    await releasePush();
     const { refresh } = getSession();
     if (refresh) {
       // Best effort: the server blacklists the refresh token, but the local

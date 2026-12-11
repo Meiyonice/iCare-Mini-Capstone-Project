@@ -309,6 +309,7 @@ class Notification(models.Model):
         MAINTENANCE = "maintenance", "Maintenance notice"
         REPORT_OVERDUE = "report_overdue", "Report overdue"
         CRITICAL_ESCALATION = "critical_escalation", "Critical escalation"
+        STAFF_ACTIVATED = "staff_activated", "Invited staff account activated"
 
     user = models.ForeignKey(
         "accounts.User", on_delete=models.CASCADE, related_name="notifications"
@@ -441,3 +442,99 @@ class PasswordRecoveryToken(models.Model):
     @property
     def is_usable(self):
         return self.used_at is None and self.expires_at > timezone.now()
+
+
+class StaffInvitation(models.Model):
+    """
+    An invitation for a newly created staff account to choose its own password.
+
+    Only the SHA-256 of the token is stored, so a database read cannot be turned
+    into a working invitation. The raw token exists only in the email sent to
+    the address the administrator entered. A resend revokes the earlier row and
+    creates a new one, so a pending account never has two usable invitations.
+    """
+
+    class Status(models.TextChoices):
+        PENDING = "pending", "Awaiting activation"
+        EXPIRED = "expired", "Expired"
+        USED = "used", "Activated"
+        REVOKED = "revoked", "Cancelled"
+
+    user = models.ForeignKey(
+        "accounts.User",
+        on_delete=models.CASCADE,
+        related_name="staff_invitations",
+    )
+    token_hash = models.CharField(max_length=64, unique=True)
+    invited_by = models.ForeignKey(
+        "accounts.User",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name="sent_staff_invitations",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField(db_index=True)
+    # Set only when the mail backend accepted the message. An invitation whose
+    # address never received anything is not reported as sent.
+    sent_at = models.DateTimeField(null=True, blank=True)
+    used_at = models.DateTimeField(null=True, blank=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["user", "used_at"])]
+
+    def __str__(self):
+        return f"Invitation for {self.user_id} ({self.status})"
+
+    @property
+    def status(self):
+        if self.used_at is not None:
+            return self.Status.USED
+        if self.revoked_at is not None:
+            return self.Status.REVOKED
+        if self.expires_at <= timezone.now():
+            return self.Status.EXPIRED
+        return self.Status.PENDING
+
+    @property
+    def is_usable(self):
+        return self.status == self.Status.PENDING
+
+
+class PushDevice(models.Model):
+    """One phone that wants an alert when something happens in iCare.
+
+    The token is the Expo push token for the installation. Two rules keep it
+    safe on a shared classroom phone:
+
+    * it is bound to the account that registered it, and the next account to
+      sign in on the same phone takes it over (the token is unique);
+    * the phone is unbound when the person signs out.
+
+    Nothing in the table is personal data: a push token cannot be read back as
+    a message, and the message itself is always the same general sentence (see
+    accounts/push.py).
+    """
+
+    class Platform(models.TextChoices):
+        ANDROID = "android", "Android"
+        IOS = "ios", "iOS"
+
+    user = models.ForeignKey(
+        "accounts.User", on_delete=models.CASCADE, related_name="push_devices"
+    )
+    token = models.CharField(max_length=200, unique=True)
+    platform = models.CharField(
+        max_length=16, choices=Platform.choices, default=Platform.ANDROID
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-updated_at"]
+        indexes = [models.Index(fields=["user"])]
+
+    def __str__(self):
+        return f"{self.platform} push device of {self.user_id}"

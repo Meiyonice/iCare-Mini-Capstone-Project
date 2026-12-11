@@ -1,29 +1,44 @@
+import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useState } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useCallback, useRef, useState } from 'react';
+import {
+  ActivityIndicator,
+  Pressable,
+  RefreshControl,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 
+import FilterBar from '../../components/FilterBar';
 import ReportCard from '../../components/ReportCard';
 import { EmptyState, ErrorBanner, ScreenBackground } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
+import { useLiveRefresh } from '../../lib/poll';
+import { clearReportsDirty, reportsNeedRefresh } from '../../lib/refresh';
 import { colors, fonts, layout, radii, spacing } from '../../theme/tokens';
 
-// The API filters on any comma-separated status list, so each chip matches
-// exactly what its label promises: a closed case is not "resolved", and every
-// status still awaiting staff work counts as active.
+// One chip per status the Help page explains, so every status a report can
+// carry can also be found here. The API filters on a comma-separated status
+// list, so each chip asks for exactly one status; a closed case is not shown
+// as resolved.
 const FILTERS = [
   { key: 'all', label: 'All', statuses: '' },
-  {
-    key: 'active',
-    label: 'Active',
-    statuses: 'submitted,under_review,in_progress,awaiting_info',
-  },
+  { key: 'submitted', label: 'Submitted', statuses: 'submitted' },
+  { key: 'under_review', label: 'In Review', statuses: 'under_review' },
+  { key: 'in_progress', label: 'In Progress', statuses: 'in_progress' },
+  { key: 'awaiting_info', label: 'Awaiting Info', statuses: 'awaiting_info' },
   { key: 'resolved', label: 'Resolved', statuses: 'resolved' },
   { key: 'closed', label: 'Closed', statuses: 'closed' },
 ];
 
 const EMPTY_COPY = {
   all: 'Reports you submit will appear here with their status.',
-  active: 'No report is still being worked on.',
+  submitted: 'No report is waiting to be opened.',
+  under_review: 'No report is under review right now.',
+  in_progress: 'No report is being worked on right now.',
+  awaiting_info: 'No report is waiting for more detail from you.',
   resolved: 'No report has been resolved yet.',
   closed: 'No report has been closed yet.',
 };
@@ -36,6 +51,7 @@ export default function MyReportsScreen() {
   const [nextPage, setNextPage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState('');
 
   const fetchPage = useCallback(async (activeFilter, page) => {
@@ -47,8 +63,8 @@ export default function MyReportsScreen() {
   }, []);
 
   const load = useCallback(
-    async (activeFilter) => {
-      setLoading(true);
+    async (activeFilter, { quiet = false } = {}) => {
+      if (!quiet) setLoading(true);
       const result = await fetchPage(activeFilter, 1);
       if (result.ok) {
         setReports(result.data.results);
@@ -60,15 +76,38 @@ export default function MyReportsScreen() {
         setError(errorMessage(result.data, 'Could not load your reports.'));
       }
       setLoading(false);
+      setRefreshing(false);
     },
     [fetchPage],
   );
 
+  // Load on arrival and when the chip changes. Switching tabs no longer throws
+  // the list away and fetches it again; it keeps the scroll position and the
+  // already-loaded reports.
+  const loadedFilter = useRef(null);
   useFocusEffect(
     useCallback(() => {
-      load(filter);
+      if (reportsNeedRefresh() || loadedFilter.current !== filter) {
+        clearReportsDirty();
+        loadedFilter.current = filter;
+        load(filter);
+      }
     }, [filter, load]),
   );
+
+  // New replies and status changes reach this list without a pull-to-refresh.
+  useLiveRefresh(
+    useCallback(() => {
+      clearReportsDirty();
+      load(filter, { quiet: true });
+    }, [filter, load]),
+  );
+
+  const refresh = () => {
+    setRefreshing(true);
+    clearReportsDirty();
+    load(filter, { quiet: true });
+  };
 
   const loadMore = async () => {
     if (!nextPage || loadingMore) return;
@@ -85,29 +124,41 @@ export default function MyReportsScreen() {
   };
 
   return (
-    <ScreenBackground variant="compact">
+    <ScreenBackground>
       <View style={styles.header}>
         <Text style={styles.title}>My Reports</Text>
+        {/* The page's own icon from the tab bar, in the same top-right slot as
+            Updates. Tap it to reload the list; the spinner shows that the tap
+            was taken, so a refresh with no new report does not look broken. */}
+        <Pressable
+          onPress={refresh}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Refresh your reports"
+          style={styles.refresh}
+        >
+          {refreshing ? (
+            <ActivityIndicator size="small" color={colors.white} />
+          ) : (
+            <Ionicons name="document-text-outline" size={22} color={colors.white} />
+          )}
+        </Pressable>
       </View>
 
-      <View style={styles.chips}>
-        {FILTERS.map((item) => {
-          const active = filter === item.key;
-          return (
-            <Pressable
-              key={item.key}
-              onPress={() => setFilter(item.key)}
-              style={[styles.chip, active && styles.chipActive]}
-            >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {item.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      <FilterBar items={FILTERS} value={filter} onChange={setFilter} />
 
-      <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
+      <ScrollView
+        contentContainerStyle={styles.list}
+        showsVerticalScrollIndicator={false}
+        refreshControl={
+          <RefreshControl
+            refreshing={refreshing}
+            onRefresh={refresh}
+            tintColor={colors.brand700}
+            colors={[colors.brand700]}
+          />
+        }
+      >
         {loading ? (
           <ActivityIndicator color={colors.brand700} style={{ marginTop: spacing.xxl }} />
         ) : (
@@ -146,25 +197,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
-    // The shallow top band ends just above this, so the title stays on light art.
-    paddingTop: spacing.xxxl,
+    // On the artwork's purple band, like Home, Updates and Profile.
+    paddingTop: spacing.lg,
   },
-  title: { fontSize: 26, fontFamily: fonts.bold, color: colors.textPrimary },
-  chips: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.xl,
-    paddingVertical: spacing.lg,
-  },
-  chip: {
-    paddingHorizontal: spacing.lg,
-    paddingVertical: 10,
-    borderRadius: radii.pill,
-    backgroundColor: 'rgba(255,255,255,0.6)',
-  },
-  chipActive: { backgroundColor: colors.brand600 },
-  chipText: { fontSize: 13, fontFamily: fonts.medium, color: colors.textPrimary },
-  chipTextActive: { color: colors.white },
+  title: { fontSize: 26, fontFamily: fonts.bold, color: colors.white },
+  refresh: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   list: {
     paddingHorizontal: spacing.xl,
     paddingBottom: layout.tabBarHeight + spacing.lg,

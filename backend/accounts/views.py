@@ -17,6 +17,16 @@ from rest_framework_simplejwt.views import TokenObtainPairView, TokenRefreshView
 
 from accounts.avatars import AvatarError, delete_avatar_file, process_avatar
 from accounts import demo
+from accounts.invitations import (
+    MESSAGE_INVALID,
+    MESSAGE_MISSING,
+    InvitationActivateSerializer,
+    InvitationError,
+    accept_invitation,
+    describe,
+    find_invitation,
+    invitation_message,
+)
 from accounts.models import Notification, ProfileChangeRequest, User
 from accounts.password_policy import policy_payload
 from accounts.recovery import (
@@ -58,6 +68,8 @@ from accounts.services import (
 from accounts.throttles import (
     AuthRateThrottle,
     EmailVerificationThrottle,
+    InvitationAcceptThrottle,
+    InvitationCheckThrottle,
     RecoveryAccountThrottle,
     RecoveryCheckThrottle,
     RecoveryConfirmThrottle,
@@ -656,3 +668,59 @@ def change_password(request):
     # involved. Delivery failure never undoes the password change.
     send_password_changed_notice(request.user, sessions_revoked=True, source="settings")
     return Response({"detail": "Password updated."})
+
+
+@api_view(["GET"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([InvitationCheckThrottle])
+def staff_invitation(request):
+    """Read the invitation behind a link. No session, and nothing is activated.
+
+    Reports why a link cannot be used (expired, used, cancelled) before the
+    invitee types a password.
+    """
+    token = (request.query_params.get("token") or "").strip()
+    if not token:
+        return Response(
+            {"valid": False, "message": MESSAGE_MISSING},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    invitation = find_invitation(token)
+    if invitation is None:
+        return Response(
+            {"valid": False, "message": MESSAGE_INVALID},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    if not invitation.is_usable:
+        return Response(
+            {"valid": False, "message": invitation_message(invitation)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    return Response({"valid": True, **describe(invitation)})
+
+
+@api_view(["POST"])
+@authentication_classes([])
+@permission_classes([AllowAny])
+@throttle_classes([InvitationAcceptThrottle])
+def staff_invitation_accept(request):
+    """Set the invited person's password and activate the account."""
+    serializer = InvitationActivateSerializer(data=request.data)
+    serializer.is_valid(raise_exception=True)
+    token = serializer.validated_data["token"].strip()
+    password = serializer.validated_data["new_password"]
+    try:
+        user = accept_invitation(token, password)
+    except InvitationError as exc:
+        return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+    record("user.activated", actor=user, target=user, request=request)
+    return Response(
+        {
+            "detail": (
+                "Your iCare account is ready. Sign in with your Account ID and the "
+                "password you just chose."
+            ),
+            "account_id": user.username,
+        }
+    )

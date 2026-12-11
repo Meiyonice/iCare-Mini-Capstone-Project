@@ -13,6 +13,7 @@ from rest_framework.views import APIView
 from accounts.models import (
     Notification,
     ProfileChangeRequest,
+    PushDevice,
     Role,
     STAFF_ROLES,
     SystemSettings,
@@ -28,6 +29,7 @@ from accounts.serializers_manage import (
     SystemSettingsSerializer,
 )
 from accounts import system_metrics
+from accounts.invitations import invite, revoke_open_invitations
 from accounts.services import sync_student_access
 from audit.services import record
 from reports.models import CLOSED_REPORT_STATUSES, Report, ReportStatus
@@ -80,15 +82,121 @@ class ManagedUserListView(APIView):
         return paginate(request, queryset, ManagedUserSerializer)
 
     def post(self, request):
+        """Create the account inactive, then email the invitation.
+
+        No password crosses this endpoint: the account holder sets their own
+        through the link. If delivery fails the account is kept, and the
+        administrator can resend from the staff list.
+        """
         serializer = ManagedUserCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         user = serializer.save()
         record("user.created", actor=request.user, target=user, request=request,
                role=user.role)
+        sent = invite(user, actor=request.user, request=request)
+        data = ManagedUserSerializer(user, context={"request": request}).data
+        data["invitation_sent"] = sent
+        if not sent:
+            return Response(
+                {
+                    **data,
+                    "detail": (
+                        "The account was created but the invitation email could not "
+                        "be delivered. Check the mail settings, then resend the "
+                        "invitation from the staff list."
+                    ),
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
         return Response(
-            ManagedUserSerializer(user, context={"request": request}).data,
+            {
+                **data,
+                "detail": (
+                    f"Invitation sent to {user.contact_email}. "
+                    f"{user.full_name or user.username} can set a password from the link."
+                ),
+            },
             status=status.HTTP_201_CREATED,
         )
+
+
+class ManagedUserInvitationView(APIView):
+    """Resend or cancel the invitation for a pending staff account."""
+
+    permission_classes = [IsAdministrator]
+
+    def get_object(self, pk):
+        return get_object_or_404(User, pk=pk)
+
+    def post(self, request, pk):
+        user = self.get_object(pk)
+        blocked = self._blocked(user)
+        if blocked:
+            return Response(blocked, status=status.HTTP_400_BAD_REQUEST)
+        sent = invite(
+            user, actor=request.user, request=request, action="user.invitation_resent"
+        )
+        data = ManagedUserSerializer(user, context={"request": request}).data
+        if not sent:
+            return Response(
+                {
+                    **data,
+                    "detail": (
+                        "The invitation email could not be delivered. Check the mail "
+                        "settings, then try again."
+                    ),
+                },
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
+        return Response(
+            {
+                **data,
+                "invitation_sent": True,
+                "detail": (
+                    f"A new invitation was sent to {user.contact_email}. The previous "
+                    "link no longer works."
+                ),
+            }
+        )
+
+    def delete(self, request, pk):
+        user = self.get_object(pk)
+        blocked = self._blocked(user)
+        if blocked:
+            return Response(blocked, status=status.HTTP_400_BAD_REQUEST)
+        cancelled = revoke_open_invitations(user)
+        if not cancelled:
+            return Response(
+                {"detail": "There is no open invitation to cancel."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        record("user.invitation_revoked", actor=request.user, target=user, request=request)
+        data = ManagedUserSerializer(user, context={"request": request}).data
+        return Response(
+            {
+                **data,
+                "detail": "The invitation was cancelled. The link no longer works.",
+            }
+        )
+
+    @staticmethod
+    def _blocked(user):
+        if user.deleted_at is not None:
+            return {"detail": "That account is deleted."}
+        if user.role == Role.STUDENT:
+            return {"detail": "Student accounts do not use staff invitations."}
+        if user.is_active:
+            return {
+                "detail": (
+                    "That account is already active and signs in with its own "
+                    "password."
+                )
+            }
+        if not user.contact_email:
+            return {
+                "detail": "Add an email address to the account before sending an invitation."
+            }
+        return None
 
 
 class ManagedUserDetailView(APIView):
@@ -468,6 +576,51 @@ class NotificationReadAllView(APIView):
             read_at=timezone.now()
         )
         return Response({"updated": updated})
+
+
+class PushDeviceView(APIView):
+    """Bind or release this phone for push alerts.
+
+    The token is the Expo push token of the installation. Registering it for
+    another account (a shared classroom phone) moves it to that account, so the
+    previous student stops receiving alerts on this device.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        token = str(request.data.get("token") or "").strip()
+        if not token or len(token) > 200:
+            return Response(
+                {"detail": "A push token is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        platform = str(request.data.get("platform") or "").strip().lower()
+        if platform not in PushDevice.Platform.values:
+            platform = PushDevice.Platform.ANDROID
+        PushDevice.objects.update_or_create(
+            token=token,
+            defaults={"user": request.user, "platform": platform},
+        )
+        # A person may sign in on more than one phone; old rows are pruned so a
+        # phone that was never seen again does not collect alerts forever.
+        stale = list(
+            PushDevice.objects.filter(user=request.user)
+            .exclude(token=token)
+            .order_by("-updated_at")
+            .values_list("id", flat=True)[3:]
+        )
+        if stale:
+            PushDevice.objects.filter(id__in=stale).delete()
+        return Response({"detail": "This phone will receive iCare alerts."})
+
+    def delete(self, request):
+        token = str(request.data.get("token") or "").strip()
+        queryset = PushDevice.objects.filter(user=request.user)
+        if token:
+            queryset = queryset.filter(token=token)
+        queryset.delete()
+        return Response({"detail": "This phone will no longer receive iCare alerts."})
 
 
 class SystemMetricsView(APIView):

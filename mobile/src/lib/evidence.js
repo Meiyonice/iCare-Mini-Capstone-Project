@@ -6,8 +6,9 @@
  * the name is rebuilt here with an extension that matches its MIME type —
  * otherwise the upload came back as "unsupported file type".
  *
- * The 10 MB limit is the same one the backend enforces, checked before the
+ * The 100 MB limit is the same one the backend enforces, checked before the
  * upload so the student gets an answer at once instead of after a long upload.
+ * It is generous enough for a five-minute phone video.
  *
  * The file is handed to the request as an expo-file-system `File` object. The
  * standard browser `fetch` cannot send a picked file on Android and fails with
@@ -17,7 +18,8 @@
 import { File } from 'expo-file-system';
 import { cacheDirectory, copyAsync } from 'expo-file-system/legacy';
 
-export const MAX_EVIDENCE_BYTES = 10 * 1024 * 1024;
+export const MAX_EVIDENCE_BYTES = 100 * 1024 * 1024;
+export const MAX_EVIDENCE_MB = MAX_EVIDENCE_BYTES / 1024 / 1024;
 
 const EXTENSION_BY_MIME = {
   'image/jpeg': '.jpg',
@@ -95,7 +97,8 @@ export async function prepareUpload(asset) {
   }
   if (tooLarge(asset)) {
     throw new Error(
-      `"${asset.name || 'That file'}" is larger than 10 MB. Choose a smaller file.`,
+      `"${asset.name || 'That file'}" is larger than ${MAX_EVIDENCE_MB} MB. ` +
+        'Choose a smaller file.',
     );
   }
 

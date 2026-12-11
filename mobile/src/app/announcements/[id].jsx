@@ -56,8 +56,10 @@ export default function AnnouncementScreen() {
             </Text>
             <Text style={styles.title}>{item.title}</Text>
             <Text style={styles.meta}>
-              {item.created_by_name ? `From ${item.created_by_name} · ` : ''}
-              {formatDateTime(item.published_at || item.created_at)}
+              {/* School notices are published by the office, not by the person
+                  who happened to press send. A staff member's name here read as
+                  if the announcement came from them personally. */}
+              From Admin · {formatDateTime(item.published_at || item.created_at)}
             </Text>
 
             {maintenance ? (

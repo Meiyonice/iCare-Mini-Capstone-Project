@@ -1,47 +1,15 @@
 import { Redirect } from 'expo-router';
-import { useEffect, useState } from 'react';
 
-import { SplashArt } from '../components/ui';
-import { useAuth } from '../lib/auth';
-import { hasSeenWelcome } from '../lib/storage';
-
-// The brand screen is part of the experience: it plays its opening move
-// (waves drifting in, the campus drawing fading up) before the app hands off,
-// so the first screen is not a flash the student cannot see.
-const SPLASH_MS = 4000;
+import { getStartDestination } from '../lib/boot';
 
 /**
- * Launch screen.
+ * The route the app opens on.
  *
- * No session is restored on launch — tokens are memory-only, so closing the app
- * signs the student out — which leaves one question: where a signed-out person
- * starts. A fresh install gets the one-time welcome screen, every launch after
- * that goes straight to sign-in.
- *
- * The hand-off is a declarative <Redirect> rather than router.replace() inside a
- * timer: on Android the imperative call could run before the router had a route
- * to replace, and the timer had nothing to recover with, which left the splash
- * on screen with no way forward. Rendering <Redirect> also means the navigation
- * is retried automatically by the router if it is not ready yet.
+ * The root layout keeps the launch screen up until the fonts are ready, the
+ * welcome flag has been read and the brand move has played; it records where
+ * to go in lib/boot.js. This route only forwards that decision, so the splash
+ * is drawn once and never restarts on the way to sign-in.
  */
 export default function SplashScreen() {
-  const { loading } = useAuth();
-  const [elapsed, setElapsed] = useState(false);
-  const [destination, setDestination] = useState(null);
-
-  useEffect(() => {
-    if (loading) return undefined;
-    let active = true;
-    hasSeenWelcome().then((seen) => {
-      if (active) setDestination(seen ? '/(auth)/login' : '/(auth)/welcome');
-    });
-    const timer = setTimeout(() => setElapsed(true), SPLASH_MS);
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [loading]);
-
-  if (elapsed && destination) return <Redirect href={destination} />;
-  return <SplashArt />;
+  return <Redirect href={getStartDestination()} />;
 }

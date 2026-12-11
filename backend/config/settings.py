@@ -206,6 +206,10 @@ REST_FRAMEWORK = {
         # separate from, and looser than, the one for redeeming it.
         "recovery_check": "60/hour",
         "email_verify": "5/hour",
+        # Staff invitation links are opened often (the page re-checks the link),
+        # but redeeming one is a password attempt and stays tight.
+        "invitation_check": "60/hour",
+        "invitation_accept": "10/hour",
     },
     "DATETIME_FORMAT": "iso-8601",
 }
@@ -236,6 +240,29 @@ EMAIL_TIMEOUT = int(os.getenv("EMAIL_TIMEOUT", "10"))
 DEFAULT_FROM_EMAIL = os.getenv(
     "DEFAULT_FROM_EMAIL", "iCare <no-reply@icare.local>"
 ).strip()
+
+# How long a staff invitation link stays usable. School staff can be slow to
+# read email, so the default is a week; it is a setting, not a constant in the
+# invitation code, so it can be changed without a code change.
+def _positive_int_env(name, default):
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise ImproperlyConfigured(f"{name} must be a whole number of days.") from exc
+    if value < 1:
+        raise ImproperlyConfigured(f"{name} must be at least 1 day.")
+    return value
+
+
+STAFF_INVITATION_TTL_DAYS = _positive_int_env("STAFF_INVITATION_TTL_DAYS", 7)
+
+# Phone alerts. The message is always the same general sentence (see
+# accounts/push.py): a lock screen must not say who wrote, about what, or which
+# report. Set PUSH_NOTIFICATIONS_ENABLED=0 to stop sending without a deploy.
+PUSH_NOTIFICATIONS_ENABLED = env_bool("PUSH_NOTIFICATIONS_ENABLED", True)
 
 # Leftover Resend settings must not be silently ignored: that would leave an
 # install printing recovery links to the console without sending any mail.

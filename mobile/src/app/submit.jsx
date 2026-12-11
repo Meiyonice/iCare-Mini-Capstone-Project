@@ -1,9 +1,12 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -16,24 +19,25 @@ import AudioRecorder from '../components/AudioRecorder';
 import { AppDialog } from '../components/dialog';
 import { ErrorBanner, PrimaryButton, ScreenBackground, StatusPill, TopBar } from '../components/ui';
 import { api, errorMessage } from '../lib/api';
-import { prepareUpload } from '../lib/evidence';
+import { MAX_EVIDENCE_BYTES, MAX_EVIDENCE_MB, prepareUpload } from '../lib/evidence';
 import { formatDate } from '../lib/format';
+import { markReportsDirty } from '../lib/refresh';
 import { colors, fonts, radii, shadow, spacing } from '../theme/tokens';
 
 const TYPES = [
-  {
-    key: 'confidential',
-    icon: 'lock-closed-outline',
-    title: 'Confidential',
-    description:
-      'Your name is shared with the office that handles your report, so they can reach you.',
-  },
   {
     key: 'anonymous',
     icon: 'happy-outline',
     title: 'Anonymous',
     description:
       'Nobody can see your name, your Account ID or your Student ID — not the office, not an administrator.',
+  },
+  {
+    key: 'confidential',
+    icon: 'lock-closed-outline',
+    title: 'Confidential',
+    description:
+      'Your name is shared with the office that handles your report, so they can reach you.',
   },
 ];
 
@@ -42,11 +46,32 @@ const TYPES = [
 // asked the student the same thing twice.
 const PERSONNEL_SLUG = 'personnel-concerns';
 
+// Matches the backend's per-report cap, so the limit is explained before the
+// upload instead of coming back as a validation error.
+const MAX_ATTACHMENTS = 10;
+
 const KIND_ICON = {
   image: 'image-outline',
   video: 'videocam-outline',
   audio: 'mic-outline',
 };
+
+// A video the student just picked, shown before it is uploaded. The player is
+// local, so no network request or token is involved.
+function VideoPreview({ uri, style }) {
+  const player = useVideoPlayer(uri);
+  return (
+    <VideoView
+      style={style}
+      player={player}
+      nativeControls
+      contentFit="contain"
+      surfaceType="textureView"
+      playsInline
+      accessibilityLabel="Video evidence preview"
+    />
+  );
+}
 
 /**
  * Submit a concern.
@@ -61,7 +86,7 @@ export default function SubmitConcernScreen() {
   const router = useRouter();
   const params = useLocalSearchParams();
   const [step, setStep] = useState(1);
-  const [reportType, setReportType] = useState('confidential');
+  const [reportType, setReportType] = useState('anonymous');
   const [categories, setCategories] = useState([]);
   const [selected, setSelected] = useState([]);
   const [title, setTitle] = useState('');
@@ -74,9 +99,12 @@ export default function SubmitConcernScreen() {
   const [previous, setPrevious] = useState([]);
   const [related, setRelated] = useState(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  // The image picked for a report, opened in full.
+  const [fullImage, setFullImage] = useState(null);
 
   const [busy, setBusy] = useState(false);
   const [done, setDone] = useState(null);
+  const scrollRef = useRef(null);
 
   useEffect(() => {
     (async () => {
@@ -104,6 +132,13 @@ export default function SubmitConcernScreen() {
 
   const staffInvolved = selected.some((tag) => tag.slug === PERSONNEL_SLUG);
 
+  // Step 1 is long, so Next used to leave the second step scrolled to the
+  // bottom: "Describe your concern…" was already above the screen. Each step
+  // now begins at its own top.
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [step]);
+
   const toggleTag = (tag) =>
     setSelected((current) =>
       current.some((entry) => entry.id === tag.id)
@@ -124,22 +159,38 @@ export default function SubmitConcernScreen() {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: kind === 'image' ? ['images'] : ['videos'],
       quality: 0.7,
-      videoMaxDuration: 120,
+      // A concern can have several photos or clips. The old picker closed after
+      // one file, so a second upload meant opening it again.
+      allowsMultipleSelection: true,
+      selectionLimit: 10,
+      videoMaxDuration: 300,
     });
-    if (!result.canceled && result.assets?.length) {
-      const asset = result.assets[0];
-      setError('');
-      setAttachments((current) => [
-        ...current,
-        {
-          uri: asset.uri,
-          name: asset.fileName || `${kind}-${Date.now()}`,
-          type: asset.mimeType || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
-          size: asset.fileSize,
-          kind,
-        },
-      ]);
+    if (result.canceled || !result.assets?.length) return;
+
+    const room = MAX_ATTACHMENTS - attachments.length;
+    if (room <= 0) {
+      setError(`A report can carry at most ${MAX_ATTACHMENTS} files.`);
+      return;
     }
+
+    const picked = result.assets.slice(0, room).map((asset, index) => ({
+      uri: asset.uri,
+      name: asset.fileName || `${kind}-${Date.now()}-${index}`,
+      type: asset.mimeType || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
+      size: asset.fileSize,
+      kind,
+    }));
+    const oversized = picked.find(
+      (asset) => Number.isFinite(asset.size) && asset.size > MAX_EVIDENCE_BYTES,
+    );
+    if (oversized) {
+      setError(
+        `"${oversized.name}" is larger than ${MAX_EVIDENCE_MB} MB. Choose a smaller file.`,
+      );
+      return;
+    }
+    setError('');
+    setAttachments((current) => [...current, ...picked]);
   };
 
   const goNext = () => {
@@ -192,13 +243,21 @@ export default function SubmitConcernScreen() {
     uploads.forEach(({ cleanup }) => cleanup());
 
     if (result.ok) {
+      // My Reports is cached between tab switches; tell it this one is new.
+      markReportsDirty();
       setDone(result.data);
       return;
     }
     setError(errorMessage(result.data, 'Could not submit the report. Please try again.'));
   };
 
-  const closeDone = () => {
+  const viewSubmitted = () => {
+    const submitted = done;
+    setDone(null);
+    if (submitted) router.replace(`/reports/${submitted.id}`);
+  };
+
+  const backToReports = () => {
     setDone(null);
     router.replace('/(tabs)/my-reports');
   };
@@ -211,6 +270,7 @@ export default function SubmitConcernScreen() {
       />
 
       <ScrollView
+        ref={scrollRef}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
         keyboardDismissMode="on-drag"
@@ -229,7 +289,7 @@ export default function SubmitConcernScreen() {
                   key={type.key}
                   onPress={() => setReportType(type.key)}
                   accessibilityRole="radio"
-                  accessibilityState={{ selected: active }}
+                  accessibilityState={{ checked: active }}
                   style={[styles.typeCard, active ? styles.typeCardActive : styles.typeCardIdle]}
                 >
                   <View style={styles.typeIcon}>
@@ -239,11 +299,13 @@ export default function SubmitConcernScreen() {
                     <Text style={styles.typeTitle}>{type.title}</Text>
                     <Text style={styles.typeDescription}>{type.description}</Text>
                   </View>
-                  <Ionicons
-                    name={active ? 'checkmark' : 'ellipse-outline'}
-                    size={20}
-                    color={colors.brand700}
-                  />
+                  <View style={styles.typeCheck}>
+                    <Ionicons
+                      name={active ? 'checkmark' : 'ellipse-outline'}
+                      size={20}
+                      color={colors.brand700}
+                    />
+                  </View>
                 </Pressable>
               );
             })}
@@ -347,11 +409,6 @@ export default function SubmitConcernScreen() {
                   <Text style={styles.summaryTagText}>{tag.name}</Text>
                 </View>
               ))}
-              {staffInvolved ? (
-                <View style={[styles.summaryTag, styles.summaryTagStaff]}>
-                  <Text style={styles.summaryTagText}>Staff involved</Text>
-                </View>
-              ) : null}
             </View>
 
             <Text style={styles.fieldLabel}>Report title</Text>
@@ -383,6 +440,10 @@ export default function SubmitConcernScreen() {
             </View>
 
             <Text style={styles.sectionLabel}>Attach Evidence (Optional)</Text>
+            <Text style={styles.sectionHelper}>
+              Photos, videos and audio, up to {MAX_EVIDENCE_MB} MB each. You can
+              add more than one of each.
+            </Text>
             <View style={styles.attachRow}>
               {[
                 { key: 'image', icon: 'image-outline', label: 'Image' },
@@ -404,43 +465,79 @@ export default function SubmitConcernScreen() {
 
             {audioOpen ? (
               <View style={{ marginTop: spacing.md }}>
+                {/* Audio keeps its own playback row, which is the only place an
+                    audio file is listed. Before, the same file also appeared in
+                    the generic attachment list with a second delete control. */}
                 <AudioRecorder
-                  value={attachments.find((asset) => asset.kind === 'audio')}
-                  onChange={(asset) => {
+                  values={attachments.filter((asset) => asset.kind === 'audio')}
+                  onAdd={(asset) => {
+                    if (attachments.length >= MAX_ATTACHMENTS) {
+                      setError(`A report can carry at most ${MAX_ATTACHMENTS} files.`);
+                      return;
+                    }
                     setError('');
-                    setAttachments((current) => {
-                      const others = current.filter((entry) => entry.kind !== 'audio');
-                      return asset ? [...others, asset] : others;
-                    });
+                    // The picker can add several files in one tick, when the
+                    // render-time count above is already stale. Cap again
+                    // against the latest list so the limit still holds.
+                    setAttachments((current) =>
+                      current.length >= MAX_ATTACHMENTS ? current : [...current, asset],
+                    );
                   }}
+                  onRemove={(asset) =>
+                    setAttachments((current) => current.filter((entry) => entry !== asset))
+                  }
                   onError={(message) => setError(message)}
                 />
               </View>
             ) : null}
 
-            {attachments.length > 0 ? (
+            {attachments.some((asset) => asset.kind !== 'audio') ? (
               <View style={styles.attachedList}>
-                {attachments.map((asset, index) => (
-                  <View key={`${asset.uri}-${index}`} style={styles.attachedRow}>
-                    <Ionicons
-                      name={KIND_ICON[asset.kind] || 'document-attach-outline'}
-                      size={16}
-                      color={colors.brand700}
-                    />
-                    <Text style={styles.attachedName} numberOfLines={1}>
-                      {asset.name}
-                    </Text>
-                    <Pressable
-                      onPress={() => {
-                        setAttachments((current) => current.filter((_, i) => i !== index));
-                        if (asset.kind === 'audio') setAudioOpen(false);
-                      }}
-                      accessibilityLabel={`Remove ${asset.name}`}
-                    >
-                      <Ionicons name="close-circle-outline" size={18} color={colors.danger} />
-                    </Pressable>
-                  </View>
-                ))}
+                {attachments
+                  .filter((asset) => asset.kind !== 'audio')
+                  .map((asset, index) => (
+                    <View key={`${asset.uri}-${index}`} style={styles.mediaCard}>
+                      {asset.kind === 'image' ? (
+                        <Pressable
+                          onPress={() => setFullImage(asset)}
+                          style={styles.mediaPreview}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Open ${asset.name} in full`}
+                        >
+                          <Image
+                            source={{ uri: asset.uri }}
+                            style={styles.mediaPreview}
+                            resizeMode="contain"
+                            accessibilityLabel={`Preview of ${asset.name}`}
+                          />
+                        </Pressable>
+                      ) : (
+                        <VideoPreview uri={asset.uri} style={styles.mediaPreview} />
+                      )}
+                      <View style={styles.mediaMeta}>
+                        <Ionicons
+                          name={KIND_ICON[asset.kind] || 'document-attach-outline'}
+                          size={16}
+                          color={colors.brand700}
+                        />
+                        <Text style={styles.attachedName} numberOfLines={1}>
+                          {asset.name}
+                        </Text>
+                        <Pressable
+                          onPress={() =>
+                            setAttachments((current) =>
+                              current.filter((entry) => entry !== asset),
+                            )
+                          }
+                          hitSlop={8}
+                          accessibilityRole="button"
+                          accessibilityLabel={`Remove ${asset.name}`}
+                        >
+                          <Ionicons name="trash-outline" size={18} color={colors.danger} />
+                        </Pressable>
+                      </View>
+                    </View>
+                  ))}
               </View>
             ) : null}
 
@@ -540,18 +637,51 @@ export default function SubmitConcernScreen() {
         title="Report submitted"
         message={
           done
-            ? `Your report ${done.reference} was submitted.\n\nYou can follow its progress, and reply, in My Reports.`
+            ? `Your report ${done.reference} was submitted.\n\nOpen it now to follow its progress, or find it any time in My Reports.`
             : ''
         }
-        confirmLabel="Go to My Reports"
-        onConfirm={closeDone}
-        onCancel={closeDone}
+        confirmLabel="View my report"
+        cancelLabel="My Reports"
+        onConfirm={viewSubmitted}
+        onCancel={backToReports}
       />
+
+      {fullImage ? (
+        <Modal
+          visible
+          transparent
+          animationType="fade"
+          onRequestClose={() => setFullImage(null)}
+          style={styles.modal}
+        >
+          <Pressable style={styles.modalOverlay} onPress={() => setFullImage(null)}>
+            <Ionicons name="close" size={24} color={colors.white} style={styles.modalClose} />
+            <View style={styles.modalContent}>
+              <Image
+                source={{ uri: fullImage.uri }}
+                style={styles.modalImage}
+                resizeMode="contain"
+                accessibilityLabel="Evidence image at full size"
+              />
+            </View>
+          </Pressable>
+        </Modal>
+      ) : null}
     </ScreenBackground>
   );
 }
 
 const styles = StyleSheet.create({
+  modal: { backgroundColor: 'rgba(0,0,0,0.85)' },
+  modalOverlay: { flex: 1 },
+  modalClose: { position: 'absolute', top: spacing.xl, right: spacing.xl },
+  modalContent: {
+    flex: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingHorizontal: spacing.lg,
+  },
+  modalImage: { width: '100%', height: '100%' },
   content: { paddingHorizontal: spacing.xl, paddingBottom: spacing.xxxl },
   helper: {
     fontSize: 15,
@@ -567,10 +697,13 @@ const styles = StyleSheet.create({
     borderRadius: radii.card,
     padding: spacing.lg,
     marginBottom: spacing.md,
+    // The selected card draws a border; keeping the same width on the idle
+    // card means the icon and the text do not jump sideways when it is picked.
+    borderWidth: 1.5,
+    borderColor: 'transparent',
   },
   typeCardActive: {
     backgroundColor: 'rgba(255,255,255,0.28)',
-    borderWidth: 1.5,
     borderColor: colors.brand700,
   },
   typeCardIdle: { backgroundColor: colors.surfaceLight },
@@ -579,6 +712,15 @@ const styles = StyleSheet.create({
     height: 40,
     borderRadius: 20,
     backgroundColor: 'rgba(92,53,152,0.12)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  // A fixed box for the selected/unselected glyph: the check mark and the
+  // empty circle have different shapes, and without this the row's text
+  // nudges sideways the moment the card is picked.
+  typeCheck: {
+    width: 22,
+    height: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },
@@ -630,7 +772,9 @@ const styles = StyleSheet.create({
     marginTop: spacing.lg,
     padding: spacing.lg,
     borderRadius: radii.card,
-    backgroundColor: 'rgba(255,255,255,0.6)',
+    // Opaque: an elevated Android view with a translucent background drew a
+    // pale rectangle behind the rounded corners.
+    backgroundColor: colors.surfaceRaised,
     borderWidth: 1,
     borderColor: colors.lav400,
     ...shadow.card,
@@ -647,7 +791,6 @@ const styles = StyleSheet.create({
     borderRadius: radii.pill,
     backgroundColor: 'rgba(92,53,152,0.12)',
   },
-  summaryTagStaff: { backgroundColor: 'rgba(92,53,152,0.22)' },
   summaryTagText: { fontSize: 11.5, fontFamily: fonts.medium, color: colors.brand700 },
   followBanner: {
     flexDirection: 'row',
@@ -719,15 +862,25 @@ const styles = StyleSheet.create({
   },
   attachCardActive: { borderColor: colors.brand700, backgroundColor: 'rgba(255,255,255,0.85)' },
   attachLabel: { fontSize: 11.5, fontFamily: fonts.medium, color: colors.textSecondary },
-  attachedList: { marginTop: spacing.md, gap: spacing.sm },
-  attachedRow: {
+  attachedList: { marginTop: spacing.md, gap: spacing.md },
+  mediaCard: {
+    borderRadius: radii.sm,
+    overflow: 'hidden',
+    backgroundColor: colors.surfaceRaised,
+    borderWidth: 1,
+    borderColor: colors.lav400,
+  },
+  mediaPreview: {
+    width: '100%',
+    height: 180,
+    backgroundColor: colors.lav100,
+  },
+  mediaMeta: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: spacing.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    borderRadius: radii.sm,
-    backgroundColor: 'rgba(255,255,255,0.7)',
   },
   attachedName: {
     flex: 1,

@@ -1,10 +1,11 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useCallback, useRef, useState } from 'react';
+import { useVideoPlayer, VideoView } from 'expo-video';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
-  Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -13,6 +14,7 @@ import {
   View,
 } from 'react-native';
 
+import AuthImage from '../../components/AuthImage';
 import { AppDialog } from '../../components/dialog';
 import { EmptyState, ErrorBanner, ScreenBackground, StatusPill, TopBar } from '../../components/ui';
 import { api, errorMessage } from '../../lib/api';
@@ -28,29 +30,187 @@ const KIND_ICON = {
   document: 'document-attach-outline',
 };
 
-/** Play one audio attachment with the token this screen already holds. */
-function AudioEvidence({ attachment, token }) {
-  const player = useAudioPlayer({
+function clock(seconds) {
+  const total = Math.max(0, Math.round(seconds || 0));
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
+/**
+ * Load one authenticated attachment for a browser media element.
+ *
+ * A browser <video> or <audio> cannot send an Authorization header, and
+ * expo-audio's web player ignores the source's `headers` entirely. So on web the
+ * bytes are fetched with the token and handed to the player as an object URL.
+ * Native players do take headers, so there the remote URL is used directly and
+ * this hook does nothing.
+ */
+function useWebMediaUrl(attachment, token) {
+  const [uri, setUri] = useState(null);
+  const [failed, setFailed] = useState(false);
+  const path = attachment?.url;
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || !path) return undefined;
+    let active = true;
+    let objectUrl = null;
+    (async () => {
+      try {
+        const response = await fetch(`${API_URL}${path}`, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
+        if (!response.ok) throw new Error('Could not load this file.');
+        objectUrl = URL.createObjectURL(await response.blob());
+        if (active) setUri(objectUrl);
+        else URL.revokeObjectURL(objectUrl);
+      } catch {
+        if (active) setFailed(true);
+      }
+    })();
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [path, token]);
+
+  return { uri, failed };
+}
+
+function nativeSource(attachment, token) {
+  return {
     uri: `${API_URL}${attachment.url}`,
     headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-  });
+  };
+}
+
+/** Play one audio attachment with the token this screen already holds. */
+function AudioEvidence({ attachment, token }) {
+  const { uri: webUri, failed } = useWebMediaUrl(attachment, token);
+
+  if (Platform.OS === 'web' && failed) {
+    return (
+      <View style={styles.audioChip}>
+        <Ionicons name="mic-off-outline" size={16} color={colors.brand700} />
+        <Text style={[styles.audioName, { flex: 1 }]} numberOfLines={1}>
+          {attachment.original_name} · could not load
+        </Text>
+      </View>
+    );
+  }
+
+  if (Platform.OS === 'web' && !webUri) {
+    return (
+      <View style={styles.audioChip}>
+        <View style={styles.audioPlay}>
+          <ActivityIndicator color={colors.white} size="small" />
+        </View>
+        <Text style={[styles.audioName, { flex: 1 }]} numberOfLines={1}>
+          {attachment.original_name}
+        </Text>
+      </View>
+    );
+  }
+
+  return (
+    <AudioEvidencePlayer
+      attachment={attachment}
+      source={Platform.OS === 'web' ? webUri : nativeSource(attachment, token)}
+    />
+  );
+}
+
+// Split out so the player is only created once the web blob exists;
+// useAudioPlayer reads its source on mount.
+function AudioEvidencePlayer({ attachment, source }) {
+  const player = useAudioPlayer(source);
   const status = useAudioPlayerStatus(player);
   const playing = Boolean(status?.playing);
+  const duration = status?.duration || 0;
+  const progress = duration ? Math.min(1, (status?.currentTime || 0) / duration) : 0;
+
+  const toggle = () => {
+    if (playing) {
+      player.pause();
+      return;
+    }
+    if (duration && (status?.currentTime || 0) >= duration - 0.2) player.seekTo(0);
+    player.play();
+  };
 
   return (
     <Pressable
-      onPress={() => (playing ? player.pause() : player.play())}
+      onPress={toggle}
       style={styles.audioChip}
       accessibilityRole="button"
-      accessibilityLabel={playing ? 'Pause audio evidence' : 'Play audio evidence'}
+      accessibilityLabel={`${playing ? 'Pause' : 'Play'} audio evidence ${attachment.original_name}`}
     >
       <View style={styles.audioPlay}>
         <Ionicons name={playing ? 'pause' : 'play'} size={14} color={colors.white} />
       </View>
-      <Text style={styles.attachmentName} numberOfLines={1}>
-        {attachment.original_name}
+      <View style={styles.audioBody}>
+        <Text style={styles.audioName} numberOfLines={1}>
+          {attachment.original_name}
+        </Text>
+        <View style={styles.audioTrack}>
+          <View style={[styles.audioProgress, { width: `${Math.round(progress * 100)}%` }]} />
+        </View>
+      </View>
+      <Text style={styles.audioTime}>
+        {clock(status?.currentTime)} / {clock(duration)}
       </Text>
     </Pressable>
+  );
+}
+
+/**
+ * A video attachment with the browser's/native player controls. The same
+ * bearer-token problem as audio: on web the bytes come back as a blob URL.
+ */
+function VideoEvidence({ attachment, token, style }) {
+  const { uri: webUri, failed } = useWebMediaUrl(attachment, token);
+
+  if (Platform.OS === 'web' && failed) {
+    return (
+      <View style={[styles.attachmentChip, style]}>
+        <Ionicons name="videocam-off-outline" size={16} color={colors.brand700} />
+        <Text style={styles.attachmentName} numberOfLines={1}>
+          {attachment.original_name} · could not load
+        </Text>
+      </View>
+    );
+  }
+
+  if (Platform.OS === 'web' && !webUri) {
+    return (
+      <View style={[styles.videoLoading, style]}>
+        <ActivityIndicator color={colors.brand700} size="small" />
+      </View>
+    );
+  }
+
+  return (
+    <VideoPlayerView
+      style={style}
+      source={Platform.OS === 'web' ? webUri : nativeSource(attachment, token)}
+    />
+  );
+}
+
+// Split out so the player is only created once the web blob (or the native
+// remote source) exists; useVideoPlayer reads its source on mount.
+function VideoPlayerView({ source, style }) {
+  const player = useVideoPlayer(source);
+  return (
+    <VideoView
+      style={style}
+      player={player}
+      nativeControls
+      contentFit="contain"
+      // textureView keeps the video clipped inside its rounded card while it
+      // scrolls; the default Android surface can float above neighbouring cards.
+      surfaceType="textureView"
+      playsInline
+      accessibilityLabel="Video evidence"
+    />
   );
 }
 
@@ -63,7 +223,8 @@ function AudioEvidence({ attachment, token }) {
  * wanting to reply does not want to be.
  */
 export default function ReportDetailScreen() {
-  const { id } = useLocalSearchParams();
+  const params = useLocalSearchParams();
+  const { id } = params;
   const router = useRouter();
 
   const [report, setReport] = useState(null);
@@ -72,9 +233,11 @@ export default function ReportDetailScreen() {
   const [body, setBody] = useState('');
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
-  const [tab, setTab] = useState('details');
+  // Updates about a reply open straight into the conversation.
+  const [tab, setTab] = useState(params.tab === 'chat' ? 'chat' : 'details');
   const [followOpen, setFollowOpen] = useState(false);
   const scrollRef = useRef(null);
+  const detailsRef = useRef(null);
 
   const load = useCallback(async () => {
     setError('');
@@ -95,6 +258,15 @@ export default function ReportDetailScreen() {
       load();
     }, [load]),
   );
+
+  // A report opens at the top of its details. Without this the screen could
+  // keep the scroll offset of the screen it came from, so the title and the
+  // report description were already above the fold when it opened. The report
+  // id is in the deps as well: the scroll view only exists once the report has
+  // loaded, so the first run (while loading) has no ref to reset.
+  useEffect(() => {
+    if (tab === 'details') detailsRef.current?.scrollTo({ y: 0, animated: false });
+  }, [id, tab, report?.id]);
 
   const send = async () => {
     if (!body.trim()) return;
@@ -171,6 +343,7 @@ export default function ReportDetailScreen() {
 
           {tab === 'details' ? (
             <ScrollView
+              ref={detailsRef}
               contentContainerStyle={styles.content}
               showsVerticalScrollIndicator={false}
             >
@@ -241,13 +414,18 @@ export default function ReportDetailScreen() {
                   <View style={styles.attachments}>
                     {report.attachments.map((attachment) =>
                       attachment.kind === 'image' ? (
-                        <Image
+                        <AuthImage
                           key={attachment.id}
-                          source={{
-                            uri: `${API_URL}${attachment.url}`,
-                            headers: token ? { Authorization: `Bearer ${token}` } : {},
-                          }}
+                          attachment={attachment}
+                          token={token}
                           style={styles.attachmentImage}
+                        />
+                      ) : attachment.kind === 'video' ? (
+                        <VideoEvidence
+                          key={attachment.id}
+                          attachment={attachment}
+                          token={token}
+                          style={styles.attachmentVideo}
                         />
                       ) : attachment.kind === 'audio' ? (
                         <AudioEvidence key={attachment.id} attachment={attachment} token={token} />
@@ -467,7 +645,9 @@ const styles = StyleSheet.create({
   reference: { fontSize: 18, fontFamily: fonts.bold, color: colors.textPrimary },
   card: {
     marginTop: spacing.md,
-    backgroundColor: 'rgba(255,255,255,0.6)',
+    // Opaque so Android's elevation shadow does not draw a pale rectangle
+    // behind the rounded corners.
+    backgroundColor: colors.surfaceRaised,
     borderRadius: radii.card,
     padding: spacing.lg,
     gap: spacing.sm,
@@ -501,37 +681,67 @@ const styles = StyleSheet.create({
   department: { fontSize: 11.5, fontFamily: fonts.medium, color: colors.textMuted },
   linkRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingVertical: 4 },
   linkText: { flex: 1, fontSize: 12.5, fontFamily: fonts.medium, color: colors.brand700 },
-  attachments: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
-  attachmentImage: { width: 96, height: 96, borderRadius: radii.sm },
+  attachments: { gap: spacing.md },
+  // Evidence now gets the full card width instead of a 96px square: a tall
+  // phone screenshot was cropped to its middle and read as a broken preview.
+  attachmentImage: {
+    width: '100%',
+    height: 210,
+    borderRadius: radii.sm,
+    backgroundColor: colors.lav100,
+  },
+  attachmentVideo: {
+    width: '100%',
+    height: 210,
+    borderRadius: radii.sm,
+    backgroundColor: '#2A1240',
+  },
+  videoLoading: {
+    width: '100%',
+    height: 210,
+    borderRadius: radii.sm,
+    backgroundColor: colors.lav100,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   attachmentChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 6,
     backgroundColor: 'rgba(255,255,255,0.7)',
     borderRadius: radii.sm,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
-    maxWidth: 220,
   },
   audioChip: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
+    gap: 10,
     backgroundColor: 'rgba(255,255,255,0.8)',
     borderRadius: radii.sm,
     paddingRight: spacing.md,
-    paddingVertical: 6,
-    paddingLeft: 6,
-    maxWidth: 230,
+    paddingVertical: 8,
+    paddingLeft: 8,
   },
   audioPlay: {
-    width: 28,
-    height: 28,
-    borderRadius: 14,
+    width: 32,
+    height: 32,
+    borderRadius: 16,
     backgroundColor: colors.brand700,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  audioBody: { flex: 1, gap: 5 },
+  audioName: { fontSize: 12, fontFamily: fonts.regular, color: colors.textPrimary },
+  audioTrack: {
+    height: 3,
+    borderRadius: 2,
+    backgroundColor: colors.lav400,
+    overflow: 'hidden',
+  },
+  audioProgress: { height: 3, backgroundColor: colors.brand700 },
+  audioTime: { fontSize: 10.5, fontFamily: fonts.regular, color: colors.textMuted },
   attachmentName: { flex: 1, fontSize: 12, fontFamily: fonts.regular, color: colors.textSecondary },
   sectionTitle: {
     marginTop: spacing.xxl,

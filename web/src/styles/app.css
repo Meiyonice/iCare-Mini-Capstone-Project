@@ -2159,15 +2159,10 @@ tbody tr:last-child td {
   display: block;
   user-select: none;
   -webkit-user-drag: none;
-  transform-origin: center center;
-  will-change: transform;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-
-/* Zooming from the buttons or a double-click animates; dragging does not. */
-.evidence-image-wrap.animate-zoom img {
-  transition: transform 0.12s ease-out;
+  /* Zoom sets the real width and height (see EvidencePreview.jsx), so this
+     picture is never a CSS transform target. A transformed picture keeps its
+     enlarged copy in the browser's paint cache, and that copy showed up as a
+     thin line beside the picture after zooming back out. */
 }
 
 .evidence-frame {
@@ -2839,8 +2834,16 @@ tbody tr:last-child td {
    fewer and the row still answers "when did this person last get in?". */
 .last-login {
   display: block;
-  margin-top: 4px;
+  margin-top: 6px;
   font-size: 11px;
+  line-height: 1.35;
+}
+
+/* The invitation dates sit under the status pill. They used to run straight
+   into the pill and into "Never signed in", because the span was inline. */
+.invitation-note {
+  display: block;
+  margin-top: 6px;
   line-height: 1.35;
 }
 
@@ -4386,12 +4389,16 @@ a.stat-card.attention:hover {
   box-shadow: inset 4px 0 0 currentColor;
 }
 
-/* The headline total: a deeper lavender than the Open card, with the same
-   dark left accent, so it stands out without leaving the purple family. */
+/* The headline total: one filled deep-purple card, with the same left accent
+   every other toned card has. It reads as the first number in the strip and
+   cannot be mistaken for the pale Open card, in light or dark. */
 .stat-card.total {
-  background: var(--lav-300);
-  color: var(--brand-900);
-  border-color: var(--brand-500);
+  background: var(--total-bg);
+  color: var(--total-fg);
+  border-color: var(--total-border);
+  /* The left accent is a light lavender, not the text colour, so the stripe
+     reads like the accent on every other toned card. */
+  box-shadow: inset 4px 0 0 var(--total-accent);
 }
 
 .stat-card.warning {

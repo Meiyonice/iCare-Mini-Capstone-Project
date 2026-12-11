@@ -137,7 +137,7 @@ export function ScreenBackground({ children, style, variant = 'app' }) {
  * are real, so the lockup is centred inside the safe area, and its size follows
  * the window instead of being fixed at a 390-point design width.
  */
-export function SplashArt() {
+export function SplashArt({ fontsReady = true }) {
   const { width } = useWindowDimensions();
   const scale = Math.min(1, width / 390);
   const reduceMotion = useReducedMotion();
@@ -185,23 +185,28 @@ export function SplashArt() {
             ],
           }}
         >
-          <Reveal style={styles.splashLockup} delay={60} offset={22}>
-            <Image
-              source={logoPale}
-              style={{
-                width: Math.round(104 * scale),
-                height: Math.round(104 * scale),
-                marginBottom: spacing.sm,
-              }}
-              resizeMode="contain"
-            />
-            <Text style={[styles.splashWordmark, { fontSize: Math.round(46 * scale) }]}>
-              iCare
-            </Text>
-            <Text style={[styles.splashTagline, { fontSize: Math.round(16 * scale) }]}>
-              You Share, I Care
-            </Text>
-          </Reveal>
+          {/* The lockup waits for the brand font. Rendering it first in the
+              system font and swapping it mid-entrance was the jump the start
+              screen showed. */}
+          {fontsReady ? (
+            <Reveal style={styles.splashLockup} delay={60} offset={22}>
+              <Image
+                source={logoPale}
+                style={{
+                  width: Math.round(104 * scale),
+                  height: Math.round(104 * scale),
+                  marginBottom: spacing.sm,
+                }}
+                resizeMode="contain"
+              />
+              <Text style={[styles.splashWordmark, { fontSize: Math.round(46 * scale) }]}>
+                iCare
+              </Text>
+              <Text style={[styles.splashTagline, { fontSize: Math.round(16 * scale) }]}>
+                You Share, I Care
+              </Text>
+            </Reveal>
+          ) : null}
         </Animated.View>
       </View>
     </View>

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
@@ -8,6 +8,7 @@ import ExportDialog from '../components/ExportDialog';
 import Icon from '../components/Icon';
 import { EmptyState, ErrorBanner, PriorityPill, StatusPill, TypePill, formatDate } from '../components/ui';
 import { PERIOD_OPTIONS, periodRange } from '../lib/periods';
+import { useLiveRefresh } from '../lib/useLiveRefresh';
 import { readFilters, writeFilters } from '../preferences';
 
 const STATUSES = [
@@ -138,43 +139,44 @@ export default function ReportsPage() {
     writeFilters('reports', filters);
   }, [filters]);
 
+  // One fetch for both the first load and the background refresh, so the list
+  // and its counts can never be built from two different queries.
+  const fetchReports = useCallback(async () => {
+    // The period is turned into the two dates the API filters on, so a
+    // preset means exactly the same range here and in an export.
+    const range = periodRange(filters.period, filters.date_from, filters.date_to);
+    const params = new URLSearchParams();
+    Object.entries(filters).forEach(([key, value]) => {
+      if (!value || key === 'period' || key === 'date_from' || key === 'date_to') return;
+      params.set(key, value);
+    });
+    if (range.from) params.set('date_from', range.from);
+    if (range.to) params.set('date_to', range.to);
+    params.set('page', String(page));
+    const result = await api(`/api/reports/staff/?${params.toString()}`);
+    if (result.ok) {
+      setData(result.data);
+      setError('');
+    } else {
+      setError(errorMessage(result.data, 'Could not load reports.'));
+      setData((current) => current || { count: 0, results: [] });
+    }
+    setShowLoading(false);
+  }, [filters, page]);
+
   useEffect(() => {
-    let active = true;
     // A local request usually finishes well under 150 ms. Waiting before
     // showing anything avoids a skeleton that appears for one frame and is
     // immediately replaced by the table (or the empty state).
-    const timer = setTimeout(() => {
-      if (active) setShowLoading(true);
-    }, 150);
-    (async () => {
-      // The period is turned into the two dates the API filters on, so a
-      // preset means exactly the same range here and in an export.
-      const range = periodRange(filters.period, filters.date_from, filters.date_to);
-      const params = new URLSearchParams();
-      Object.entries(filters).forEach(([key, value]) => {
-        if (!value || key === 'period' || key === 'date_from' || key === 'date_to') return;
-        params.set(key, value);
-      });
-      if (range.from) params.set('date_from', range.from);
-      if (range.to) params.set('date_to', range.to);
-      params.set('page', String(page));
-      const result = await api(`/api/reports/staff/?${params.toString()}`);
-      if (!active) return;
-      if (result.ok) {
-        setData(result.data);
-        setError('');
-      } else {
-        setError(errorMessage(result.data, 'Could not load reports.'));
-        setData((current) => current || { count: 0, results: [] });
-      }
-      setShowLoading(false);
-      clearTimeout(timer);
-    })();
-    return () => {
-      active = false;
-      clearTimeout(timer);
-    };
-  }, [filters, page]);
+    const timer = setTimeout(() => setShowLoading(true), 150);
+    // The timer is cleared when the data arrives, so a fast answer never shows
+    // a skeleton afterwards.
+    fetchReports().finally(() => clearTimeout(timer));
+    return () => clearTimeout(timer);
+  }, [fetchReports]);
+
+  // New reports and status changes arrive while this page is open.
+  useLiveRefresh(fetchReports, { enabled: !exporting });
 
   const pages = useMemo(() => Math.max(Math.ceil((data?.count || 0) / 20), 1), [data?.count]);
   const activeFilters = Object.entries(filters).filter(([, value]) => value).length;
@@ -422,6 +424,19 @@ export default function ReportsPage() {
                   >
                     {report.reference}
                   </Link>
+                  {report.follow_up_of ? (
+                    <span
+                      className="pill"
+                      style={{
+                        marginLeft: 6,
+                        background: 'var(--lav-100)',
+                        color: 'var(--brand-700)',
+                      }}
+                      title={`Follow-up of ${report.follow_up_of.reference}`}
+                    >
+                      Follow-up
+                    </span>
+                  ) : null}
                 </td>
                 <td>
                   <span className="cell-title">{report.title}</span>

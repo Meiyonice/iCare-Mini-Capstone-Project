@@ -14,6 +14,7 @@ import ForgotPasswordPage from './pages/ForgotPasswordPage';
 import HelpPage from './pages/HelpPage';
 import LoginPage from './pages/LoginPage';
 import ResetPasswordPage from './pages/ResetPasswordPage';
+import StaffInvitationPage from './pages/StaffInvitationPage';
 import VerifyEmailPage from './pages/VerifyEmailPage';
 import MessagesPage from './pages/MessagesPage';
 import NoticesPage from './pages/NoticesPage';
@@ -49,6 +50,8 @@ export default function App() {
         <Route path="/forgot-password" element={<ForgotPasswordPage />} />
         <Route path="/reset-password" element={<ResetPasswordPage />} />
         <Route path="/verify-email" element={<VerifyEmailPage />} />
+        {/* Public: an invited staff member has no account yet. */}
+        <Route path="/staff-invitation" element={<StaffInvitationPage />} />
 
         <Route
           path="/"

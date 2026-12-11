@@ -1,10 +1,8 @@
 import { useCallback, useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../api/client';
-import PasswordField from '../components/PasswordField';
-import PasswordRules from '../components/PasswordRules';
+import { useLiveRefresh } from '../lib/useLiveRefresh';
 import ConfirmDialog from '../components/ConfirmDialog';
-import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
 import DataTable from '../components/DataTable';
@@ -21,7 +19,6 @@ import {
 const BLANK_STAFF = {
   username: '',
   full_name: '',
-  password: '',
   role: 'personnel',
   department: '',
   position: '',
@@ -207,6 +204,15 @@ function StatusPill({ person }) {
       </span>
     );
   }
+  // An invited account that has not chosen a password yet. It is inactive, but
+  // "Disabled" would read as a decision an administrator made.
+  if (person.is_pending) {
+    return (
+      <span className="pill" style={{ background: 'var(--status-review-bg)', color: 'var(--status-review-fg)' }}>
+        Invitation pending
+      </span>
+    );
+  }
   return (
     <span
       className="pill"
@@ -258,8 +264,10 @@ export default function PeoplePage() {
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
+  // `quiet` is the background refresh: it keeps the table on screen and leaves
+  // the last error alone, so a list never blinks back to "Loading accounts…".
+  const load = useCallback(async ({ quiet = false } = {}) => {
+    if (!quiet) setLoading(true);
     setError('');
     const params = new URLSearchParams({ page: String(page) });
     if (search) params.set('search', search);
@@ -279,7 +287,7 @@ export default function PeoplePage() {
     const result = await api(`${endpoint}?${params.toString()}`);
     if (result.ok) {
       setData(result.data);
-    } else {
+    } else if (!quiet) {
       setError(errorMessage(result.data, 'Could not load accounts.'));
     }
     setLoading(false);
@@ -289,6 +297,12 @@ export default function PeoplePage() {
     if (tab === 'requests') return;
     load();
   }, [load, tab]);
+
+  // An invited person who chooses a password, or another administrator who
+  // edits an account, changes this list without touching this browser.
+  useLiveRefresh(load, {
+    enabled: tab !== 'requests' && !modal && !confirmAction,
+  });
 
   const switchTab = (next) => {
     setTab(next);
@@ -322,22 +336,56 @@ export default function PeoplePage() {
 
   const createStaff = async (event) => {
     event.preventDefault();
-    if (!isStrongPassword(form.password)) {
-      setError('Choose an initial password that meets every requirement listed under the field.');
-      return;
-    }
     setBusy(true);
     setError('');
     const result = await api('/api/manage/users/', { method: 'POST', body: form });
     setBusy(false);
-    if (result.ok) {
+    // 502 means the account exists but its invitation email did not go out.
+    // Closing the form and showing the pending row is what lets the
+    // administrator resend, instead of creating a second account.
+    if (result.ok || result.status === 502) {
       setModal(null);
       setForm(BLANK_STAFF);
-      setNotice(`${result.data.full_name} can now sign in with Account ID ${result.data.username}.`);
+      if (result.status === 502) setError(result.data.detail);
+      else setNotice(result.data.detail);
       load();
     } else {
       setError(errorMessage(result.data, 'Could not create the account.'));
     }
+  };
+
+  const resendInvitation = async (person) => {
+    setBusy(true);
+    setError('');
+    const result = await api(`/api/manage/users/${person.id}/invitation/`, {
+      method: 'POST',
+      body: {},
+    });
+    setBusy(false);
+    if (result.ok) setNotice(result.data.detail);
+    else setError(errorMessage(result.data, 'Could not send the invitation.'));
+    load();
+  };
+
+  const cancelInvitation = (person) => {
+    setConfirmAction({
+      kind: 'invitation',
+      person,
+      title: 'Cancel this invitation?',
+      message: `${person.full_name || person.username} will not be able to use the link that was emailed. You can send a new invitation later.`,
+      confirmLabel: 'Cancel invitation',
+    });
+  };
+
+  const runCancelInvitation = async () => {
+    const person = confirmAction.person;
+    setConfirmBusy(true);
+    const result = await api(`/api/manage/users/${person.id}/invitation/`, { method: 'DELETE' });
+    setConfirmBusy(false);
+    setConfirmAction(null);
+    if (result.ok) setNotice(result.data.detail);
+    else setError(errorMessage(result.data, 'Could not cancel the invitation.'));
+    load();
   };
 
   const saveEdit = async (event) => {
@@ -636,6 +684,15 @@ export default function PeoplePage() {
               <td className="muted">{person.department_name || person.department || '—'}</td>
               <td>
                 <StatusPill person={person} />
+                {person.is_pending && person.invitation ? (
+                  <span className="muted tiny invitation-note">
+                    {person.invitation.expired
+                      ? `Invitation expired ${formatDate(person.invitation.expires_at)}`
+                      : person.invitation.sent_at
+                        ? `Invitation sent ${formatDate(person.invitation.sent_at)} · expires ${formatDate(person.invitation.expires_at)}`
+                        : 'Invitation not delivered — resend it'}
+                  </span>
+                ) : null}
                 {person.must_change_password ? (
                   <span
                     className="pill pending-pill"
@@ -669,9 +726,31 @@ export default function PeoplePage() {
                       <button type="button" className="icon-btn" title="Edit account" onClick={() => openEdit(person)}>
                         <Icon name="edit" size={15} />
                       </button>
-                      <button type="button" className="btn ghost small" onClick={() => toggleActive(person)}>
-                        {person.is_active ? 'Disable' : 'Enable'}
-                      </button>
+                      {person.is_pending ? (
+                        <>
+                          <button
+                            type="button"
+                            className="btn small"
+                            onClick={() => resendInvitation(person)}
+                            disabled={busy}
+                            title="Send a new invitation; the previous link stops working."
+                          >
+                            Resend invite
+                          </button>
+                          <button
+                            type="button"
+                            className="btn ghost small"
+                            onClick={() => cancelInvitation(person)}
+                            disabled={busy}
+                          >
+                            Cancel invite
+                          </button>
+                        </>
+                      ) : (
+                        <button type="button" className="btn ghost small" onClick={() => toggleActive(person)}>
+                          {person.is_active ? 'Disable' : 'Enable'}
+                        </button>
+                      )}
                       <button type="button" className="icon-btn danger" title="Delete account" onClick={() => removeAccount(person)}>
                         <Icon name="trash" size={15} />
                       </button>
@@ -735,6 +814,7 @@ export default function PeoplePage() {
                 className="input"
                 value={form.full_name}
                 onChange={(event) => setForm({ ...form, full_name: event.target.value })}
+                placeholder="e.g. Maria Santos"
                 required
               />
             </div>
@@ -779,10 +859,11 @@ export default function PeoplePage() {
                 className="input"
                 value={form.position}
                 onChange={(event) => setForm({ ...form, position: event.target.value })}
+                placeholder="e.g. Guidance Counselor"
               />
             </div>
             <div className="field">
-              <label htmlFor="p-email">Contact email</label>
+              <label htmlFor="p-email">Email address</label>
               <input
                 id="p-email"
                 className="input"
@@ -790,9 +871,10 @@ export default function PeoplePage() {
                 value={form.contact_email}
                 onChange={(event) => setForm({ ...form, contact_email: event.target.value })}
                 placeholder="name@school.edu.ph"
+                required
               />
               <span className="muted tiny">
-                Institutional address preferred. Sign-in still uses the Account ID.
+                Required. The invitation goes here. Sign-in still uses the Account ID.
               </span>
             </div>
             <div className="field">
@@ -806,19 +888,10 @@ export default function PeoplePage() {
                 placeholder="+63 917 123 4567"
               />
             </div>
-            <PasswordField
-              className="field full"
-              id="p-password"
-              label="Initial password"
-              autoComplete="new-password"
-              value={form.password}
-              onChange={(event) => setForm({ ...form, password: event.target.value })}
-              required
-              minLength={12}
-            >
-              <span className="muted tiny">The account must change this at first sign-in.</span>
-              <PasswordRules value={form.password} showTitle={false} />
-            </PasswordField>
+            <p className="muted tiny full" style={{ margin: 0 }}>
+              The account stays inactive until the invitation is accepted. The staff member
+              chooses their own password from the emailed link; you never see it.
+            </p>
             <div className="full row" style={{ justifyContent: 'flex-end', gap: 8 }}>
               <button className="btn ghost" type="button" onClick={() => setModal(null)}>
                 Cancel
@@ -966,6 +1039,7 @@ export default function PeoplePage() {
         onConfirm={(reason) => {
           if (confirmAction?.kind === 'delete') return runDeleteAccount(reason);
           if (confirmAction?.kind === 'toggle') return runToggleActive(confirmAction.person);
+          if (confirmAction?.kind === 'invitation') return runCancelInvitation();
           return null;
         }}
         onCancel={() => (confirmBusy ? null : setConfirmAction(null))}

@@ -21,6 +21,12 @@ const STATUSES = [
   ['Closed', 'The case is closed; the conversation stays readable as a record.'],
 ];
 
+const SIGN_IN = [
+  ['Closing the app signs you out', 'iCare keeps you signed in only while the app is open. When you close it or leave it for another app, the next launch starts on the sign-in screen.'],
+  ['This keeps your reports private', 'Your password is never stored on the phone, so a shared phone cannot reopen your reports or messages.'],
+  ['Sign in again the same way', 'Use your Student ID and your iCare password. If you forgot it, tap “Forgot password?” on the sign-in screen.'],
+];
+
 const TALK = [
   ['Reply in the report', 'Open My Reports, choose the report, then open the Conversation tab. The office that handles the case reads it there.'],
   ['You are told about replies', 'A new reply, a status change or a question for you appears under Updates, and the bell on Home shows a count.'],
@@ -35,7 +41,7 @@ const FOLLOW_UP = [
 
 const TROUBLE = [
   ['A report or reply will not send', 'Check the Wi-Fi connection, then try again. If the message says the server cannot be reached, the school system is probably offline.'],
-  ['The evidence will not attach', 'Each file must be 10 MB or smaller, and must be a photo, a video, a recording or a PDF.'],
+  ['The evidence will not attach', 'Each file must be 100 MB or smaller, and must be a photo, a video, a recording or a PDF.'],
   ['You cannot sign in', 'Use Forgot password on the sign-in screen. It checks your Student ID against the school record, then lets you set a new password.'],
   ['Something else is wrong', 'Ask an iCare administrator at your school, or mention it in the report conversation so the office handling your case knows.'],
 ];
@@ -88,6 +94,16 @@ export default function HelpScreen() {
             A confidential report shows your name to the office handling the case only.
             Photos you attach are re-encoded, which removes location metadata.
           </Text>
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>Signing in and staying signed in</Text>
+          {SIGN_IN.map(([title, body]) => (
+            <View key={title} style={styles.statusRow}>
+              <Text style={styles.statusLabel}>{title}</Text>
+              <Text style={styles.body}>{body}</Text>
+            </View>
+          ))}
         </View>
 
         <View style={styles.card}>

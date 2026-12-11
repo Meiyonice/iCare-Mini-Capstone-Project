@@ -11,28 +11,52 @@ import { useEffect, useState } from 'react';
 
 import { SplashArt } from '../components/ui';
 import { AuthProvider, useAuth } from '../lib/auth';
+import { SPLASH_MS, setStartDestination } from '../lib/boot';
+import { registerPush } from '../lib/push';
+import { hasSeenWelcome } from '../lib/storage';
 
 // Fonts are an asset download on a device. If it stalls or fails, the app must
 // still start (Poppins falls back to the system font) rather than stay blank.
 const BOOT_TIMEOUT_MS = 2500;
 
 /**
- * Keeps the branded splash on screen until the stored session has been read,
- * then keeps signed-out users out of protected screens.
+ * The launch screen, held in one place.
  *
- * The gate used to return null, which on a device shows nothing but the window
- * colour from app.json — an empty purple screen with no way forward. It now
- * renders the splash artwork instead, so a slow session read looks like the app
- * starting up.
+ * The splash used to be drawn twice: once here while the fonts loaded, then
+ * again on the `/` route for four seconds. The second drawing started its fade
+ * and slide from the beginning, and a font that arrived mid-move changed the
+ * wordmark under it, so the start looked stuttery and only half played.
  *
- * Without the gate itself, a deep link or a page reload (a new screen mounted
- * straight away) fired its API calls before the token was restored and every
- * request came back 401.
+ * Now one splash stays mounted until every part of the boot has finished —
+ * fonts (or their timeout), the welcome flag, the clear-up of an old stored
+ * token, and the brand move itself. The route then forwards to the right
+ * screen, so nothing is drawn twice and nothing moves twice.
  */
+function BootGate({ fontsReady, ready, children }) {
+  const { loading } = useAuth();
+  const [brandDone, setBrandDone] = useState(false);
+
+  useEffect(() => {
+    const timer = setTimeout(() => setBrandDone(true), SPLASH_MS);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (!ready || !brandDone || loading) {
+    return <SplashArt fontsReady={fontsReady} />;
+  }
+  return children;
+}
+
 function AuthGate({ children }) {
   const { user, loading } = useAuth();
   const segments = useSegments();
   const router = useRouter();
+
+  // Bind this phone to the account once it is signed in, so an alert can be
+  // shown while the app is closed (lib/push.js).
+  useEffect(() => {
+    if (user) registerPush();
+  }, [user]);
 
   useEffect(() => {
     if (loading) return;
@@ -43,7 +67,8 @@ function AuthGate({ children }) {
     if (!user && !inAuthFlow) router.replace('/(auth)/login');
   }, [loading, router, segments, user]);
 
-  if (loading) return <SplashArt />;
+  // The launch screen has already ended by the time this can run.
+  if (loading) return null;
   return children;
 }
 
@@ -54,41 +79,56 @@ export default function RootLayout() {
     Poppins_600SemiBold,
     Poppins_700Bold,
   });
-  const [booted, setBooted] = useState(false);
+  const [fontTimeout, setFontTimeout] = useState(false);
+  const [destination, setDestination] = useState(null);
 
   useEffect(() => {
     // A timer start, not a render-derived value: the app must open even when
     // the font download never finishes.
-    const timer = setTimeout(() => setBooted(true), BOOT_TIMEOUT_MS);
-    if (fontsLoaded || fontError) {
-      clearTimeout(timer);
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setBooted(true);
-    }
+    const timer = setTimeout(() => setFontTimeout(true), BOOT_TIMEOUT_MS);
     return () => clearTimeout(timer);
-  }, [fontsLoaded, fontError]);
+  }, []);
 
-  if (!booted) return <SplashArt />;
+  useEffect(() => {
+    let active = true;
+    hasSeenWelcome().then((seen) => {
+      if (!active) return;
+      const path = seen ? '/(auth)/login' : '/(auth)/welcome';
+      // Written before the router can mount, so the `/` route forwards at once.
+      setStartDestination(path);
+      setDestination(path);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // The lockup fades in with the real brand font, so the wordmark never swaps
+  // typeface in the middle of its entrance.
+  const fontsReady = fontsLoaded || Boolean(fontError) || fontTimeout;
+  const booted = fontsReady && destination !== null;
 
   return (
     <AuthProvider>
-      <StatusBar style="dark" />
-      <AuthGate>
-        <Stack
-          screenOptions={{
-            headerShown: false,
-            // The field's foot colour: where the artwork does not reach, the
-            // screen still ends in the same tone instead of a lavender block.
-            contentStyle: { backgroundColor: '#a177cf' },
-            // Routes outside the tab group (detail, form, list-over-tab) slide
-            // in from the right. A slide keeps the previous screen visible
-            // while the new one arrives, so its elements do not vanish; tab
-            // screens and the auth flow keep their own fade/slide.
-            animation: 'slide_from_right',
-            animationDuration: 260,
-          }}
-        />
-      </AuthGate>
+      <BootGate fontsReady={fontsReady} ready={booted}>
+        <StatusBar style="dark" />
+        <AuthGate>
+          <Stack
+            screenOptions={{
+              headerShown: false,
+              // The field's foot colour: where the artwork does not reach, the
+              // screen still ends in the same tone instead of a lavender block.
+              contentStyle: { backgroundColor: '#a177cf' },
+              // Routes outside the tab group (detail, form, list-over-tab) slide
+              // in from the right. A slide keeps the previous screen visible
+              // while the new one arrives, so its elements do not vanish; tab
+              // screens and the auth flow keep their own fade/slide.
+              animation: 'slide_from_right',
+              animationDuration: 260,
+            }}
+          />
+        </AuthGate>
+      </BootGate>
     </AuthProvider>
   );
 }

@@ -1,5 +1,13 @@
-import { useId, useState } from 'react';
-import { Dimensions, Image, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { useEffect, useId, useState } from 'react';
+import {
+  Animated,
+  Dimensions,
+  Easing,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
+import { useReducedMotion } from 'react-native-reanimated';
 import Svg, {
   ClipPath,
   Defs,
@@ -217,6 +225,57 @@ export function WaveBackdrop({ variant = 'auth' }) {
     return Number.isFinite(screen?.height) ? screen.height : 0;
   });
   const artHeight = Math.max(height, firstHeight || 0, screenHeight);
+
+  // The launch screen keeps moving: the foot waves sway a little and the school
+  // drawing lifts very slowly, so the brand moment is alive rather than a still
+  // picture. Both run on the native thread (transform only), and the movement
+  // is under 20 points, so it can never show an edge of the artwork.
+  const reduceMotion = useReducedMotion();
+  const [sway] = useState(() => new Animated.Value(0));
+  const [lift] = useState(() => new Animated.Value(0));
+  const isSplashVariant = variant === 'splash';
+
+  useEffect(() => {
+    if (!isSplashVariant || reduceMotion) return undefined;
+    const drift = (value, to, duration, delay) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(delay),
+          Animated.timing(value, {
+            toValue: to,
+            duration,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+          Animated.timing(value, {
+            toValue: 0,
+            duration,
+            easing: Easing.inOut(Easing.sin),
+            useNativeDriver: true,
+          }),
+        ]),
+      );
+    const waves = drift(sway, 1, 7000, 0);
+    const school = drift(lift, 1, 5200, 900);
+    waves.start();
+    school.start();
+    return () => {
+      waves.stop();
+      school.stop();
+    };
+  }, [isSplashVariant, lift, reduceMotion, sway]);
+
+  const waveDrift = isSplashVariant
+    ? {
+        transform: [
+          { translateX: sway.interpolate({ inputRange: [0, 1], outputRange: [0, -14] }) },
+          { translateY: sway.interpolate({ inputRange: [0, 1], outputRange: [0, 6] }) },
+        ],
+      }
+    : null;
+  const schoolDrift = isSplashVariant
+    ? { transform: [{ translateY: lift.interpolate({ inputRange: [0, 1], outputRange: [0, -7] }) }] }
+    : null;
   // SVG ids are document-global. During a screen transition both the outgoing
   // and incoming background are mounted, so shared ids let one screen's defs
   // paint the other (a visible band or stale fill). Make every instance unique.
@@ -390,32 +449,39 @@ export function WaveBackdrop({ variant = 'auth' }) {
       </Svg>
 
       {isSplash && (
-        <Image
+        <Animated.Image
           source={campus}
           resizeMode="contain"
           accessible={false}
-          style={{
-            position: 'absolute',
-            width: schoolW,
-            height: schoolH,
-            right: schoolRight,
-            bottom: schoolBottom,
-          }}
+          style={[
+            {
+              position: 'absolute',
+              width: schoolW,
+              height: schoolH,
+              right: schoolRight,
+              bottom: schoolBottom,
+            },
+            schoolDrift,
+          ]}
         />
       )}
 
-      {/* Foot waves. Drawn over the school so the pale band crosses its base. */}
-      <Svg
-        style={StyleSheet.absoluteFill}
-        width="100%"
-        height="100%"
-        viewBox={`0 0 ${VB_W} ${VB_H}`}
-        preserveAspectRatio="none"
-      >
-        <Path d={medPath} fill={isSplash ? '#7D52B5' : '#B58CDE'} />
-        <Path d={lightPath} fill={isSplash ? '#CCA6EA' : '#D3AEEF'} />
-        <Path d={deepPath} fill={isSplash ? '#9E75CD' : '#A177CF'} />
-      </Svg>
+      {/* Foot waves. Drawn over the school so the pale band crosses its base.
+          The layer is a little wider and taller than the screen, so its slow
+          sway never uncovers an edge. */}
+      <Animated.View style={[styles.waveLayer, waveDrift]}>
+        <Svg
+          style={StyleSheet.absoluteFill}
+          width="100%"
+          height="100%"
+          viewBox={`0 0 ${VB_W} ${VB_H}`}
+          preserveAspectRatio="none"
+        >
+          <Path d={medPath} fill={isSplash ? '#7D52B5' : '#B58CDE'} />
+          <Path d={lightPath} fill={isSplash ? '#CCA6EA' : '#D3AEEF'} />
+          <Path d={deepPath} fill={isSplash ? '#9E75CD' : '#A177CF'} />
+        </Svg>
+      </Animated.View>
     </View>
   );
 }
@@ -428,5 +494,13 @@ const styles = StyleSheet.create({
     right: 0,
     // No bottom: the height above holds the artwork at its original size.
     overflow: 'hidden',
+  },
+  // Overscan for the sailing wave layer: the drift stays inside this margin.
+  waveLayer: {
+    position: 'absolute',
+    top: -12,
+    left: -24,
+    right: -24,
+    bottom: -12,
   },
 });

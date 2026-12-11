@@ -2,7 +2,10 @@ from pathlib import Path
 
 from django.core.exceptions import ValidationError
 
-MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB
+# A five-minute phone video can easily pass 10 MB, so the ceiling now matches
+# what a student can actually record instead of rejecting the file after the
+# upload. The limit still keeps one report from filling the disk.
+MAX_ATTACHMENT_BYTES = 100 * 1024 * 1024  # 100 MB
 MAX_ATTACHMENTS_PER_REPORT = 10
 
 ALLOWED_ATTACHMENT_EXTENSIONS = {
@@ -23,7 +26,8 @@ def validate_attachment(file):
     size = getattr(file, "size", 0)
     if size > MAX_ATTACHMENT_BYTES:
         raise ValidationError(
-            f"Each file must be 10 MB or smaller (this one is {size / 1048576:.1f} MB)."
+            f"Each file must be {MAX_ATTACHMENT_BYTES // 1048576} MB or smaller "
+            f"(this one is {size / 1048576:.1f} MB)."
         )
     suffix = Path(file.name).suffix.lower()
     if suffix not in ALLOWED_ATTACHMENT_EXTENSIONS:

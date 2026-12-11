@@ -31,8 +31,10 @@ function SubmitTab() {
       accessibilityRole="button"
       accessibilityLabel="Submit a concern"
     >
-      <View style={styles.submitButton}>
-        <Ionicons name="add" size={26} color={colors.white} />
+      <View style={styles.submitSlot}>
+        <View style={styles.submitButton}>
+          <Ionicons name="add" size={26} color={colors.white} />
+        </View>
       </View>
       <Text style={styles.submitLabel}>Submit</Text>
     </Pressable>
@@ -86,12 +88,14 @@ function TabBar({ state, descriptors, navigation }) {
                 accessibilityState={{ selected: focused }}
                 accessibilityLabel={label}
               >
-                <View style={[styles.iconWrap, focused && styles.iconWrapActive]}>
-                  <Ionicons
-                    name={focused ? icon : `${icon}-outline`}
-                    size={20}
-                    color={focused ? colors.brand700 : colors.textMuted}
-                  />
+                <View style={styles.iconArea}>
+                  <View style={[styles.iconWrap, focused && styles.iconWrapActive]}>
+                    <Ionicons
+                      name={focused ? icon : `${icon}-outline`}
+                      size={20}
+                      color={focused ? colors.brand700 : colors.textMuted}
+                    />
+                  </View>
                   {route.name === 'messages' && unread > 0 ? (
                     <View style={styles.badge}>
                       <Text style={styles.badgeText}>{unread > 9 ? '9+' : unread}</Text>
@@ -126,9 +130,11 @@ export default function TabsLayout() {
         headerShown: false,
         // Matches the foot of the background waves, so no strip shows.
         sceneStyle: { backgroundColor: colors.waveDeep },
-        // Tab screens cross-fade instead of cutting; the tab bar itself stays
-        // put, so only the content changes.
-        animation: 'fade',
+        // No opacity cross-fade between tabs. During the fade both screens were
+        // partly transparent at once, so the scene colour showed through and
+        // read as a brief purple flash. A cut between two identical backgrounds
+        // is invisible.
+        animation: 'none',
       }}
     >
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
@@ -154,17 +160,27 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: -4 },
     elevation: 10,
   },
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  // Labels sit on one baseline on every tab. The Submit stack is taller than
+  // an icon + label, so bottom-aligning the stack (instead of centring it) is
+  // what puts its label level with the other four.
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'flex-end', gap: 2 },
   // A soft purple capsule, not a square patch: the selected state reads the
   // same on every tab because the capsule has a fixed size and a full radius.
+  iconArea: {
+    width: 50,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   iconWrap: {
     width: 46,
     height: 30,
     borderRadius: 15,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
   },
-  iconWrapActive: { backgroundColor: colors.lav300 },
+  iconWrapActive: { backgroundColor: colors.lav300, borderRadius: 15 },
   label: {
     fontSize: 10,
     fontFamily: fonts.medium,
@@ -173,25 +189,39 @@ const styles = StyleSheet.create({
   labelActive: { color: colors.brand700, fontFamily: fonts.semi },
   // A little taller than the icon capsule, so the circle breaks the bar edge
   // above and below by the same amount.
+  submitSlot: {
+    width: 44,
+    height: 32,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   submitButton: {
     width: 44,
     height: 44,
     borderRadius: 22,
-    marginTop: -4,
     backgroundColor: colors.brand700,
     alignItems: 'center',
     justifyContent: 'center',
+    // The circle is taller than the 32pt slot, so it used to spill over the
+    // label below it. The margin lifts the circle inside the slot until the gap
+    // above "Submit" matches the gap under the other four icons.
+    marginBottom: 16,
     shadowColor: colors.brand900,
     shadowOpacity: 0.3,
     shadowRadius: 10,
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
-  submitLabel: { fontSize: 10, fontFamily: fonts.semi, color: colors.brand700 },
+  submitLabel: {
+    fontSize: 10,
+    fontFamily: fonts.semi,
+    color: colors.brand700,
+    marginTop: 4,
+  },
   badge: {
     position: 'absolute',
     top: -3,
-    right: 4,
+    right: 1,
     minWidth: 16,
     height: 16,
     borderRadius: 8,

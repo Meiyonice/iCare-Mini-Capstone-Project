@@ -3,7 +3,7 @@ from io import BytesIO
 
 from django.core.cache import cache
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APIClient, APITestCase
@@ -216,6 +216,12 @@ class ProfileTests(APITestCase):
         self.assertFalse(__import__("os").path.exists(path))
 
 
+# Creating a staff account now emails an invitation. The locmem backend keeps
+# that inside the test process instead of reaching a real mail server.
+@override_settings(
+    EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
+    STAFF_INVITATION_TTL_DAYS=7,
+)
 class AccountLifecycleTests(APITestCase):
     def setUp(self):
         self.admin = make_user("admin.one", role=Role.ADMIN, full_name="Admin One")
@@ -238,13 +244,16 @@ class AccountLifecycleTests(APITestCase):
                 "role": "personnel",
                 "department": "GUIDANCE",
                 "position": "Counselor",
-                "password": "StrongPass!2026",
+                "contact_email": "new.counselor@school.edu.ph",
             },
             format="json",
         )
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 201, response.data)
         self.assertRegex(response.data["username"], r"^STF-\d{4}-\d{4}$")
         self.assertTrue(User.objects.filter(username=response.data["username"]).exists())
+        # Invited, not active: it becomes usable only when the link is accepted.
+        self.assertFalse(User.objects.get(username=response.data["username"]).is_active)
+        self.assertTrue(response.data["invitation_sent"])
 
     def test_omitted_role_creates_personnel_not_student(self):
         response = self.client.post(
@@ -252,11 +261,11 @@ class AccountLifecycleTests(APITestCase):
             {
                 "full_name": "No Role Given",
                 "department": "GUIDANCE",
-                "password": "StrongPass!2026",
+                "contact_email": "no.role@school.edu.ph",
             },
             format="json",
         )
-        self.assertEqual(response.status_code, 201)
+        self.assertEqual(response.status_code, 201, response.data)
         created = User.objects.get(username=response.data["username"])
         self.assertEqual(created.role, Role.PERSONNEL)
 
@@ -368,7 +377,7 @@ class AccountLifecycleTests(APITestCase):
                 "full_name": "New Personnel",
                 "role": "personnel",
                 "department": "OSAS",
-                "password": "StrongPass!2026",
+                "contact_email": "new.personnel@school.edu.ph",
             },
             format="json",
         )
@@ -409,7 +418,7 @@ class AccountLifecycleTests(APITestCase):
                 "role": "admin",
                 "department": "BSIT",
                 "position": "System Developer",
-                "password": "StrongPass!2026",
+                "contact_email": "demo.admin@school.edu.ph",
             },
             format="json",
         )
