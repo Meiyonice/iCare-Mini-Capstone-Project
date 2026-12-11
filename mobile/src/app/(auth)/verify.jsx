@@ -46,8 +46,10 @@ export default function VerifyScreen() {
     <ScreenBackground>
       <TopBar title="" onBack={() => router.back()} />
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brand}>
@@ -65,19 +67,22 @@ export default function VerifyScreen() {
           <Field
             icon="person-outline"
             label="Student ID"
-            placeholder="e.g. 2023-00101"
+            placeholder="Student ID"
             value={studentId}
             onChangeText={setStudentId}
             testID="verify-student-id"
+            compact
           />
           <Field
             icon="lock-closed-outline"
             label="School password"
+            placeholder="Password"
             value={password}
             onChangeText={setPassword}
             secure={!showPassword}
             onToggleSecure={() => setShowPassword((v) => !v)}
             testID="verify-password"
+            compact
           />
         </View>
 
@@ -95,7 +100,8 @@ export default function VerifyScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 20, paddingBottom: spacing.xxxl },
+  scroll: { flex: 1 },
+  content: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: spacing.xxxl },
   brand: { alignItems: 'center', marginBottom: spacing.md },
   title: {
     fontSize: 26,

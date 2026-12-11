@@ -53,7 +53,7 @@ export const radii = {
 
 // The tab bar floats over the screen artwork. Tab screens add its height to
 // their scroll padding so the last card clears the bar.
-export const layout = { tabBarHeight: 66 };
+export const layout = { tabBarHeight: 78 };
 
 export const spacing = {
   xs: 4,

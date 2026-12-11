@@ -1,11 +1,10 @@
-import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import ReportCard from '../../components/ReportCard';
-import { EmptyState, ScreenBackground } from '../../components/ui';
-import { api } from '../../lib/api';
+import { EmptyState, ErrorBanner, ScreenBackground } from '../../components/ui';
+import { api, errorMessage } from '../../lib/api';
 import { colors, fonts, layout, radii, spacing } from '../../theme/tokens';
 
 // The API filters on any comma-separated status list, so each chip matches
@@ -37,6 +36,7 @@ export default function MyReportsScreen() {
   const [nextPage, setNextPage] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [error, setError] = useState('');
 
   const fetchPage = useCallback(async (activeFilter, page) => {
     const statuses =
@@ -53,9 +53,11 @@ export default function MyReportsScreen() {
       if (result.ok) {
         setReports(result.data.results);
         setNextPage(result.data.next ? 2 : null);
+        setError('');
       } else {
         setReports([]);
         setNextPage(null);
+        setError(errorMessage(result.data, 'Could not load your reports.'));
       }
       setLoading(false);
     },
@@ -75,6 +77,9 @@ export default function MyReportsScreen() {
     if (result.ok) {
       setReports((current) => [...current, ...result.data.results]);
       setNextPage(result.data.next ? nextPage + 1 : null);
+      setError('');
+    } else {
+      setError(errorMessage(result.data, 'Could not load the next page.'));
     }
     setLoadingMore(false);
   };
@@ -83,7 +88,6 @@ export default function MyReportsScreen() {
     <ScreenBackground variant="compact">
       <View style={styles.header}>
         <Text style={styles.title}>My Reports</Text>
-        <Ionicons name="options-outline" size={22} color={colors.brand700} />
       </View>
 
       <View style={styles.chips}>
@@ -106,16 +110,19 @@ export default function MyReportsScreen() {
       <ScrollView contentContainerStyle={styles.list} showsVerticalScrollIndicator={false}>
         {loading ? (
           <ActivityIndicator color={colors.brand700} style={{ marginTop: spacing.xxl }} />
-        ) : reports.length === 0 ? (
-          <EmptyState title="Nothing here yet" message={EMPTY_COPY[filter]} />
         ) : (
-          reports.map((report) => (
-            <ReportCard
-              key={report.id}
-              report={report}
-              onPress={() => router.push(`/reports/${report.id}`)}
-            />
-          ))
+          <>
+            {error ? <ErrorBanner message={error} /> : null}
+            {reports.length === 0
+              ? !error && <EmptyState title="Nothing here yet" message={EMPTY_COPY[filter]} />
+              : reports.map((report) => (
+                  <ReportCard
+                    key={report.id}
+                    report={report}
+                    onPress={() => router.push(`/reports/${report.id}`)}
+                  />
+                ))}
+          </>
         )}
 
         {nextPage ? (

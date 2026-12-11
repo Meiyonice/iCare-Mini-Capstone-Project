@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useRef } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Animated,
   Easing,
@@ -14,11 +14,13 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { useReducedMotion } from 'react-native-reanimated';
 
 import logoPale from '../../assets/brand/logo-pale.png';
 import logoPurple from '../../assets/brand/logo-purple.png';
 import { WaveBackdrop } from './background';
 import { colors, fonts, radii, spacing, status as statusTokens } from '../theme/tokens';
+import { useKeyboardShift } from '../lib/keyboard';
 
 // A browser window has no status bar, so the web build gets a phone-sized top
 // inset instead of drawing content against the very edge.
@@ -41,8 +43,14 @@ function screenInset(value, max) {
  * itself instead of appearing on one frame. Opacity and transform only, driven
  * on the native thread, so it stays smooth on a mid-range phone.
  */
+/** One stable Animated.Value for the life of the component. */
+function useAnimatedValue(initial) {
+  const [value] = useState(() => new Animated.Value(initial));
+  return value;
+}
+
 export function Reveal({ children, delay = 0, offset = 14, style }) {
-  const progress = useRef(new Animated.Value(0)).current;
+  const progress = useAnimatedValue(0);
 
   useEffect(() => {
     const animation = Animated.timing(progress, {
@@ -98,11 +106,22 @@ export function ScreenBackground({ children, style, variant = 'app' }) {
     Platform.OS === 'web' ? WEB_TOP_INSET : 0,
   );
   const bottom = screenInset(insets.bottom, 48);
+  // The keyboard must give the content less room, not squish the artwork. The
+  // WaveBackdrop is absolutely positioned and keeps its size; the content view
+  // loses the keyboard height, so a scroll view above it gets shorter and the
+  // focused input stays visible.
+  const keyboardHeight = useKeyboardShift();
 
   return (
     <View style={styles.bg}>
       <WaveBackdrop variant={variant} />
-      <View style={[styles.safe, { paddingTop: top, paddingBottom: bottom }, style]}>
+      <View
+        style={[
+          styles.safe,
+          { paddingTop: top, paddingBottom: keyboardHeight > 0 ? keyboardHeight : bottom },
+          style,
+        ]}
+      >
         {children}
       </View>
     </View>
@@ -121,6 +140,32 @@ export function ScreenBackground({ children, style, variant = 'app' }) {
 export function SplashArt() {
   const { width } = useWindowDimensions();
   const scale = Math.min(1, width / 390);
+  const reduceMotion = useReducedMotion();
+  const pulse = useAnimatedValue(0);
+
+  // A slow breath under the lockup: the launch screen stays alive while its
+  // waves drift behind it, and the move is gentle enough not to distract.
+  useEffect(() => {
+    if (reduceMotion) return undefined;
+    const loop = Animated.loop(
+      Animated.sequence([
+        Animated.timing(pulse, {
+          toValue: 1,
+          duration: 2200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+        Animated.timing(pulse, {
+          toValue: 0,
+          duration: 2200,
+          easing: Easing.inOut(Easing.sin),
+          useNativeDriver: true,
+        }),
+      ]),
+    );
+    loop.start();
+    return () => loop.stop();
+  }, [pulse, reduceMotion]);
 
   return (
     <View style={styles.splash}>
@@ -131,23 +176,33 @@ export function SplashArt() {
       <View style={styles.splashContent}>
         {/* Centred on the background itself, with no inset padding: the lockup is
           decorative and never needs to clear the status or navigation bar. */}
-        <Reveal style={styles.splashLockup} delay={60} offset={22}>
-          <Image
-            source={logoPale}
-            style={{
-              width: Math.round(104 * scale),
-              height: Math.round(104 * scale),
-              marginBottom: spacing.sm,
-            }}
-            resizeMode="contain"
-          />
-          <Text style={[styles.splashWordmark, { fontSize: Math.round(46 * scale) }]}>
-            iCare
-          </Text>
-          <Text style={[styles.splashTagline, { fontSize: Math.round(16 * scale) }]}>
-            You Share, I Care
-          </Text>
-        </Reveal>
+        <Animated.View
+          style={{
+            transform: [
+              {
+                scale: pulse.interpolate({ inputRange: [0, 1], outputRange: [1, 1.03] }),
+              },
+            ],
+          }}
+        >
+          <Reveal style={styles.splashLockup} delay={60} offset={22}>
+            <Image
+              source={logoPale}
+              style={{
+                width: Math.round(104 * scale),
+                height: Math.round(104 * scale),
+                marginBottom: spacing.sm,
+              }}
+              resizeMode="contain"
+            />
+            <Text style={[styles.splashWordmark, { fontSize: Math.round(46 * scale) }]}>
+              iCare
+            </Text>
+            <Text style={[styles.splashTagline, { fontSize: Math.round(16 * scale) }]}>
+              You Share, I Care
+            </Text>
+          </Reveal>
+        </Animated.View>
       </View>
     </View>
   );
@@ -187,7 +242,7 @@ export function TopBar({ title, onBack, right }) {
 
 export function PrimaryButton({ label, onPress, disabled, loading, variant = 'solid' }) {
   const isGhost = variant === 'ghost';
-  const scale = useRef(new Animated.Value(1)).current;
+  const scale = useAnimatedValue(1);
 
   // A short press-in dip gives the button a physical feel that a colour change
   // alone does not, and it is cheap to run on the native thread.
@@ -233,6 +288,11 @@ export function Field({
   onToggleSecure,
   testID,
   keyboardType,
+  returnKeyType,
+  onSubmitEditing,
+  // React 19 passes `ref` as an ordinary prop, so the parent can focus the next
+  // field from the keyboard's Next key.
+  ref,
   // Sign-in and registration ask for two obvious fields each, where a label
   // above the box repeats the placeholder word for word. `compact` drops the
   // visible label and lets the placeholder name the field; the accessibility
@@ -257,6 +317,7 @@ export function Field({
       <View style={styles.field}>
         <Ionicons name={icon} size={20} color={colors.brand600} style={styles.fieldIcon} />
         <TextInput
+          ref={ref}
           style={styles.input}
           placeholder={placeholder}
           placeholderTextColor={colors.textMuted}
@@ -266,6 +327,8 @@ export function Field({
           autoCapitalize="none"
           autoCorrect={false}
           keyboardType={keyboardType}
+          returnKeyType={returnKeyType}
+          onSubmitEditing={onSubmitEditing}
           testID={testID}
           accessibilityLabel={name}
           accessibilityLabelledBy={compact ? undefined : labelId}
@@ -340,7 +403,9 @@ export function EmptyState({ icon = 'document-text-outline', title, message }) {
 }
 
 const styles = StyleSheet.create({
-  bg: { flex: 1, backgroundColor: colors.lav200 },
+  // The deep wave colour, so any edge the artwork does not reach reads as part
+  // of the foot of the waves instead of a lavender rectangle.
+  bg: { flex: 1, backgroundColor: colors.waveDeep },
   safe: { flex: 1, zIndex: 1 },
   splash: { flex: 1, backgroundColor: colors.brand900 },
   // zIndex keeps the lockup above WaveBackdrop, which is drawn at zIndex 0.

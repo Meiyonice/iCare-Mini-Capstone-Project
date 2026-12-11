@@ -7,10 +7,15 @@ import DataTable from '../components/DataTable';
 import ExportDialog from '../components/ExportDialog';
 import Icon from '../components/Icon';
 import { EmptyState, ErrorBanner, PriorityPill, StatusPill, TypePill, formatDate } from '../components/ui';
+import { PERIOD_OPTIONS, periodRange } from '../lib/periods';
 import { readFilters, writeFilters } from '../preferences';
 
 const STATUSES = [
   ['', 'All statuses'],
+  [
+    'submitted,under_review,in_progress,awaiting_info',
+    'Open (not resolved or closed)',
+  ],
   ['submitted', 'Submitted'],
   ['under_review', 'Under review'],
   ['in_progress', 'In progress'],
@@ -25,7 +30,12 @@ const BLANK = {
   category: '',
   report_type: '',
   staff_involved: '',
+  awaiting_reply: '',
+  overdue: '',
   department: '',
+  // "all_time" is the empty state, so the period select reads as a period and
+  // not as an extra filter that happens to be blank.
+  period: '',
   date_from: '',
   date_to: '',
   search: '',
@@ -33,7 +43,17 @@ const BLANK = {
 
 // The filters most reports are narrowed with stay on the first row; these are
 // opened on request so the bar is not seven controls wide on every visit.
-const ADVANCED = ['priority', 'report_type', 'department', 'date_from', 'date_to'];
+const ADVANCED = [
+  'priority',
+  'report_type',
+  'staff_involved',
+  'awaiting_reply',
+  'overdue',
+  'department',
+  'period',
+  'date_from',
+  'date_to',
+];
 
 function formatTime(value) {
   const date = new Date(value);
@@ -49,14 +69,29 @@ export default function ReportsPage() {
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
   // A dashboard card opens this page with one exact filter set (for example
-  // ?assigned_to=unassigned), so the list matches the number that was clicked.
-  // The URL wins over a remembered filter and unknown keys are ignored.
+  // ?awaiting_reply=true), so the list matches the number that was clicked.
+  // A URL with any known filter starts clean; a plain /reports restores what
+  // the person was last looking at, and ?reset=1 clears everything.
   const [initialFilters] = useState(() => {
-    const restored = { ...BLANK, ...(readFilters('reports') || {}) };
+    // A dashboard card opens this page with one exact filter set (for example
+    // ?awaiting_reply=true). Those links must not inherit a remembered filter
+    // such as status=resolved, or the list would not match the number clicked.
+    // A URL with any known filter starts clean; a plain /reports restores what
+    // the person was last looking at.
+    const fromUrl = {};
     Object.keys(BLANK).forEach((key) => {
       const value = searchParams.get(key);
-      if (value) restored[key] = value;
+      if (value) fromUrl[key] = value;
     });
+    if (searchParams.get('reset') === '1') return { ...BLANK };
+    const restored = Object.keys(fromUrl).length
+      ? { ...BLANK, ...fromUrl }
+      : { ...BLANK, ...(readFilters('reports') || {}) };
+    // An older saved filter (or a bookmarked link) still carries From/To dates;
+    // show them as a custom period instead of an empty period control.
+    if (!restored.period && (restored.date_from || restored.date_to)) {
+      restored.period = 'custom';
+    }
     return restored;
   });
   const [filters, setFilters] = useState(initialFilters);
@@ -112,10 +147,16 @@ export default function ReportsPage() {
       if (active) setShowLoading(true);
     }, 150);
     (async () => {
+      // The period is turned into the two dates the API filters on, so a
+      // preset means exactly the same range here and in an export.
+      const range = periodRange(filters.period, filters.date_from, filters.date_to);
       const params = new URLSearchParams();
       Object.entries(filters).forEach(([key, value]) => {
-        if (value) params.set(key, value);
+        if (!value || key === 'period' || key === 'date_from' || key === 'date_to') return;
+        params.set(key, value);
       });
+      if (range.from) params.set('date_from', range.from);
+      if (range.to) params.set('date_to', range.to);
       params.set('page', String(page));
       const result = await api(`/api/reports/staff/?${params.toString()}`);
       if (!active) return;
@@ -196,11 +237,19 @@ export default function ReportsPage() {
           {showAdvanced ? 'Hide filters' : 'More filters'}
           {advancedCount ? ` · ${advancedCount}` : ''}
         </button>
-        {activeFilters ? (
-          <button type="button" className="btn ghost small" onClick={reset}>
-            Clear {activeFilters} filter{activeFilters === 1 ? '' : 's'}
-          </button>
-        ) : null}
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={reset}
+          disabled={activeFilters === 0}
+          title={
+            activeFilters
+              ? `Reset ${activeFilters} filter${activeFilters === 1 ? '' : 's'}`
+              : 'No filters applied'
+          }
+        >
+          <Icon name="restore" size={14} /> Reset filters
+        </button>
         <button
           type="button"
           className="btn ghost small"
@@ -211,7 +260,15 @@ export default function ReportsPage() {
       </div>
 
       {exporting ? (
-        <ExportDialog open defaultKind="reports" onClose={() => setExporting(false)} />
+        <ExportDialog
+          open
+          defaultKind="reports"
+          initialPeriod={filters.period || 'all_time'}
+          initialFrom={filters.date_from}
+          initialTo={filters.date_to}
+          initialSearch={filters.search}
+          onClose={() => setExporting(false)}
+        />
       ) : null}
 
       {showAdvanced ? (
@@ -235,7 +292,7 @@ export default function ReportsPage() {
             value={filters.report_type}
             onChange={(event) => update('report_type', event.target.value)}
           >
-            <option value="">Both types</option>
+            <option value="">All report types</option>
             <option value="anonymous">Anonymous</option>
             <option value="confidential">Confidential</option>
           </select>
@@ -249,6 +306,26 @@ export default function ReportsPage() {
             />
             <span>Staff involved only</span>
           </label>
+          <label className="check-filter">
+            <input
+              type="checkbox"
+              checked={filters.awaiting_reply === 'true'}
+              onChange={(event) =>
+                update('awaiting_reply', event.target.checked ? 'true' : '')
+              }
+            />
+            <span>Awaiting reply only</span>
+          </label>
+          <select
+            className="select"
+            aria-label="Handling target"
+            value={filters.overdue}
+            onChange={(event) => update('overdue', event.target.value)}
+          >
+            <option value="">Any handling time</option>
+            <option value="response">Overdue for first reply</option>
+            <option value="followup">Overdue for follow-up</option>
+          </select>
           {isAdmin ? (
             <select
               className="select"
@@ -264,24 +341,45 @@ export default function ReportsPage() {
               ))}
             </select>
           ) : null}
-          <label className="date-filter">
-            <span>From</span>
-            <input
-              type="date"
-              className="input"
-              value={filters.date_from}
-              onChange={(event) => update('date_from', event.target.value)}
-            />
+          <label className="date-filter period-filter">
+            <span className="sr-only">Period</span>
+            <select
+              className="select"
+              aria-label="Time period"
+              value={filters.period || 'all_time'}
+              onChange={(event) => update('period', event.target.value)}
+            >
+              {PERIOD_OPTIONS.map(([value, label]) => (
+                <option key={value} value={value}>
+                  {label}
+                </option>
+              ))}
+            </select>
           </label>
-          <label className="date-filter">
-            <span>To</span>
-            <input
-              type="date"
-              className="input"
-              value={filters.date_to}
-              onChange={(event) => update('date_to', event.target.value)}
-            />
-          </label>
+          {filters.period === 'custom' ? (
+            <>
+              <label className="date-filter">
+                <span>From</span>
+                <input
+                  type="date"
+                  className="input"
+                  value={filters.date_from}
+                  max={filters.date_to || undefined}
+                  onChange={(event) => update('date_from', event.target.value)}
+                />
+              </label>
+              <label className="date-filter">
+                <span>To</span>
+                <input
+                  type="date"
+                  className="input"
+                  value={filters.date_to}
+                  min={filters.date_from || undefined}
+                  onChange={(event) => update('date_to', event.target.value)}
+                />
+              </label>
+            </>
+          ) : null}
         </div>
       ) : null}
 

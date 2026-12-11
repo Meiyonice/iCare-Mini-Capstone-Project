@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AppDialog } from '../../components/dialog';
 import {
   BrandMark,
   ErrorBanner,
@@ -10,7 +11,9 @@ import {
   ScreenBackground,
   TopBar,
 } from '../../components/ui';
+import PasswordChecklist from '../../components/PasswordChecklist';
 import { api, errorMessage } from '../../lib/api';
+import { isStrongPassword } from '../../lib/passwordPolicy';
 import { colors, fonts, radii, spacing } from '../../theme/tokens';
 
 /**
@@ -33,8 +36,10 @@ export default function ForgotPasswordScreen() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [resetDone, setResetDone] = useState(false);
 
   const verify = async () => {
     setError('');
@@ -64,8 +69,8 @@ export default function ForgotPasswordScreen() {
       setError('The two passwords do not match.');
       return;
     }
-    if (password.length < 8) {
-      setError('Use at least 8 characters for your new password.');
+    if (!isStrongPassword(password)) {
+      setError('Choose a password that meets every requirement listed under the field.');
       return;
     }
     setBusy(true);
@@ -78,22 +83,18 @@ export default function ForgotPasswordScreen() {
       setError(errorMessage(result.data, 'Could not reset the password. Please try again.'));
       return;
     }
-    // Navigate outside the dialog: react-native-web has no Alert, so a redirect
-    // in the OK handler would never run there and the student would be left on
-    // a form whose ticket has already been spent.
-    Alert.alert(
-      'Password reset',
-      `Sign in with your Account ID ${accountId} and your new password.`,
-    );
-    router.replace('/(auth)/login');
+    // The ticket is spent now, so the dialog moves the student to sign in.
+    setResetDone(true);
   };
 
   return (
     <ScreenBackground>
       <TopBar title="" onBack={() => (step === 1 ? router.back() : setStep(1))} />
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brand}>
@@ -106,7 +107,7 @@ export default function ForgotPasswordScreen() {
         <Text style={styles.subtitle}>
           {step === 1
             ? 'Verify your Student ID with your school password. We will then let you choose a new iCare password.'
-            : 'Choose a new iCare password. It must be at least 8 characters and cannot be your Student ID.'}
+            : 'Choose a new iCare password that meets every requirement listed below.'}
         </Text>
 
         {step === 2 && accountId ? (
@@ -124,19 +125,22 @@ export default function ForgotPasswordScreen() {
               <Field
                 icon="person-outline"
                 label="Student ID"
-                placeholder="e.g. 2023-00101"
+                placeholder="Student ID"
                 value={studentId}
                 onChangeText={setStudentId}
                 testID="reset-student-id"
+                compact
               />
               <Field
                 icon="lock-closed-outline"
                 label="School password"
+                placeholder="Password"
                 value={schoolPassword}
                 onChangeText={setSchoolPassword}
                 secure={!showSchoolPassword}
                 onToggleSecure={() => setShowSchoolPassword((v) => !v)}
                 testID="reset-school-password"
+                compact
               />
             </>
           ) : (
@@ -144,20 +148,25 @@ export default function ForgotPasswordScreen() {
               <Field
                 icon="lock-closed-outline"
                 label="New password"
+                placeholder="New password"
                 value={password}
                 onChangeText={setPassword}
                 secure={!showPassword}
                 onToggleSecure={() => setShowPassword((v) => !v)}
                 testID="reset-new-password"
+                compact
               />
+              <PasswordChecklist value={password} />
               <Field
                 icon="lock-closed-outline"
                 label="Confirm new password"
+                placeholder="Confirm password"
                 value={confirm}
                 onChangeText={setConfirm}
-                secure={!showPassword}
-                onToggleSecure={() => setShowPassword((v) => !v)}
+                secure={!showConfirm}
+                onToggleSecure={() => setShowConfirm((v) => !v)}
                 testID="reset-confirm-password"
+                compact
               />
             </>
           )}
@@ -175,11 +184,22 @@ export default function ForgotPasswordScreen() {
             : 'This signs you out everywhere else. If you did not ask for this, contact an iCare administrator.'}
         </Text>
       </ScrollView>
+
+      <AppDialog
+        visible={resetDone}
+        icon="checkmark-circle"
+        title="Password reset"
+        message={`Sign in with your Account ID ${accountId} and your new password.`}
+        confirmLabel="Sign in"
+        onConfirm={() => router.replace('/(auth)/login')}
+        onCancel={() => router.replace('/(auth)/login')}
+      />
     </ScreenBackground>
   );
 }
 
 const styles = StyleSheet.create({
+  scroll: { flex: 1 },
   content: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: spacing.xxxl },
   brand: { alignItems: 'center', marginBottom: spacing.md },
   title: {

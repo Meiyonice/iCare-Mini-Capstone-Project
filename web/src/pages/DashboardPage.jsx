@@ -19,6 +19,44 @@ import {
 // separated list, so one card can open the exact same set of reports it counts.
 const OPEN_STATUSES = 'submitted,under_review,in_progress,awaiting_info';
 
+// Status bars keep the purple family for "new" and take a distinct colour only
+// where the status itself means something (amber = being worked on, blue =
+// waiting on the student, green = resolved, grey = closed).
+const STATUS_BAR_COLORS = {
+  submitted: 'var(--status-submitted-fg)',
+  under_review: 'var(--status-review-fg)',
+  in_progress: 'var(--status-progress-fg)',
+  awaiting_info: 'var(--status-info-fg)',
+  resolved: 'var(--status-resolved-fg)',
+  closed: 'var(--status-closed-fg)',
+};
+
+// Priority is an urgency scale, so each level keeps a colour of its own.
+const PRIORITY_BAR_COLORS = {
+  critical: 'var(--danger)',
+  high: 'var(--status-review-fg)',
+  normal: 'var(--status-info-fg)',
+  low: 'var(--status-closed-fg)',
+};
+
+const TYPE_BAR_COLORS = {
+  anonymous: 'var(--brand-700)',
+  confidential: 'var(--success)',
+};
+
+// Tags and offices have no fixed meaning for a colour, so this palette is walked
+// in order. Two rows next to each other never get the same colour.
+const BAR_PALETTE = [
+  'var(--brand-700)',
+  'var(--status-review-fg)',
+  'var(--status-info-fg)',
+  'var(--status-resolved-fg)',
+  'var(--status-closed-fg)',
+  'var(--brand-500)',
+];
+
+const paletteColor = (index) => BAR_PALETTE[index % BAR_PALETTE.length];
+
 export default function DashboardPage() {
   const navigate = useNavigate();
   const [searchParams] = useSearchParams();
@@ -75,6 +113,7 @@ export default function DashboardPage() {
   if (!stats) return <EmptyState>Loading overview…</EmptyState>;
 
   const maxStatus = Math.max(...stats.by_status.map((item) => item.count), 1);
+  const maxType = Math.max(stats.by_type.anonymous || 0, stats.by_type.confidential || 0, 1);
   const maxCategory = Math.max(...stats.by_category.map((item) => item.count), 1);
   const maxPriority = Math.max(...(stats.by_priority || []).map((item) => item.count), 1);
   const maxDepartment = Math.max(
@@ -134,36 +173,45 @@ export default function DashboardPage() {
           label="Total in scope"
           value={stats.total}
           hint="Reports your office may see"
-          to="/reports"
+          to="/reports?reset=1"
+          // A deeper lavender than Open, with the same dark left accent, so the
+          // headline total stands out and still belongs to the strip.
+          tone="total"
         />
         <StatCard
           label="Open"
           value={stats.open}
           hint="Not resolved or closed"
           to={`/reports?status=${OPEN_STATUSES}`}
-          tone={stats.open > 0 ? 'attention' : 'quiet'}
+          tone="neutral"
         />
         <StatCard
           label="Awaiting reply"
           value={stats.awaiting_reply}
-          hint="Student replied last"
+          hint="Student message not read yet"
+          to="/reports?awaiting_reply=true"
+          tone="warning"
         />
         <StatCard
           label="Staff involved"
           value={stats.staff_involved || 0}
-          hint="Handled by the Dean's Office"
+          hint="Flagged with a staff member"
+          to="/reports?staff_involved=true"
+          tone="info"
         />
         <StatCard
           label="Resolved"
           value={stats.resolved}
           hint="Resolved, not yet closed"
           to="/reports?status=resolved"
+          tone="positive"
         />
         <StatCard
           label="Overdue reply"
           value={stats.overdue_response || 0}
           hint="Past the first-response target"
-          to="/reports?status=submitted"
+          to="/reports?overdue=response"
+          tone="danger"
         />
       </div>
 
@@ -218,21 +266,66 @@ export default function DashboardPage() {
             <Link className="bar-row link" key={item.status} to={`/reports?status=${item.status}`}>
               <span className="muted">{item.label}</span>
               <div className="bar">
-                <span style={{ width: `${(item.count / maxStatus) * 100}%` }} />
+                <span
+                  style={{
+                    width: `${(item.count / maxStatus) * 100}%`,
+                    background: STATUS_BAR_COLORS[item.status] || 'var(--brand-600)',
+                  }}
+                />
               </div>
               <strong style={{ textAlign: 'right' }}>{item.count}</strong>
             </Link>
           ))}
 
           <h2 style={{ marginTop: 20 }}>Reports by type</h2>
-          <div className="row between">
-            <span className="muted">Anonymous</span>
-            <strong>{stats.by_type.anonymous}</strong>
-          </div>
-          <div className="row between" style={{ marginTop: 8 }}>
-            <span className="muted">Confidential</span>
-            <strong>{stats.by_type.confidential}</strong>
-          </div>
+          {[
+            { key: 'anonymous', label: 'Anonymous' },
+            { key: 'confidential', label: 'Confidential' },
+          ].map((row) => {
+            const count = stats.by_type[row.key] || 0;
+            return (
+              <div className="bar-row" key={row.key}>
+                <span className="muted">{row.label}</span>
+                <div className="bar">
+                  <span
+                    style={{
+                      width: `${(count / maxType) * 100}%`,
+                      background: TYPE_BAR_COLORS[row.key],
+                    }}
+                  />
+                </div>
+                <strong style={{ textAlign: 'right' }}>{count}</strong>
+              </div>
+            );
+          })}
+
+          {stats.by_priority?.length ? (
+            <>
+              {/* Priority is set on every report (normal by default) and is the
+                  only place that shows how urgent the open work is. It sits
+                  under Reports by type to fill the unused space here. */}
+              <h2 style={{ marginTop: 20 }}>Reports by priority</h2>
+              {stats.by_priority.map((item, index) => (
+                <Link
+                  className="bar-row link"
+                  key={item.priority}
+                  to={`/reports?priority=${item.priority}`}
+                >
+                  <span className="muted">{item.label}</span>
+                  <div className="bar">
+                    <span
+                      style={{
+                        width: `${(item.count / maxPriority) * 100}%`,
+                        background:
+                          PRIORITY_BAR_COLORS[item.priority] || paletteColor(index),
+                      }}
+                    />
+                  </div>
+                  <strong style={{ textAlign: 'right' }}>{item.count}</strong>
+                </Link>
+              ))}
+            </>
+          ) : null}
         </section>
 
         <section className="card">
@@ -240,7 +333,7 @@ export default function DashboardPage() {
           {stats.by_category.length === 0 ? (
             <EmptyState>No reports yet.</EmptyState>
           ) : (
-            stats.by_category.map((item) => (
+            stats.by_category.map((item, index) => (
               <Link
                 className="bar-row link"
                 key={item.name}
@@ -250,7 +343,12 @@ export default function DashboardPage() {
                   {item.name.length > 18 ? `${item.name.slice(0, 18)}…` : item.name}
                 </span>
                 <div className="bar">
-                  <span style={{ width: `${(item.count / maxCategory) * 100}%` }} />
+                  <span
+                    style={{
+                      width: `${(item.count / maxCategory) * 100}%`,
+                      background: paletteColor(index),
+                    }}
+                  />
                 </div>
                 <strong style={{ textAlign: 'right' }}>{item.count}</strong>
               </Link>
@@ -260,13 +358,18 @@ export default function DashboardPage() {
           {stats.by_department?.length ? (
             <>
               <h2 style={{ marginTop: 20 }}>Reports by responsible office</h2>
-              {stats.by_department.map((item) => (
+              {stats.by_department.map((item, index) => (
                 <div className="bar-row" key={item.department || 'unrouted'}>
                   <span className="muted" title={item.label}>
                     {item.label}
                   </span>
                   <div className="bar">
-                    <span style={{ width: `${(item.count / maxDepartment) * 100}%` }} />
+                    <span
+                      style={{
+                        width: `${(item.count / maxDepartment) * 100}%`,
+                        background: paletteColor(index + 1),
+                      }}
+                    />
                   </div>
                   <strong style={{ textAlign: 'right' }}>{item.count}</strong>
                 </div>
@@ -274,24 +377,6 @@ export default function DashboardPage() {
             </>
           ) : null}
 
-          {stats.by_priority?.length ? (
-            <>
-              <h2 style={{ marginTop: 20 }}>Reports by priority</h2>
-              {stats.by_priority.map((item) => (
-                <Link
-                  className="bar-row link"
-                  key={item.priority}
-                  to={`/reports?priority=${item.priority}`}
-                >
-                  <span className="muted">{item.label}</span>
-                  <div className="bar">
-                    <span style={{ width: `${(item.count / maxPriority) * 100}%` }} />
-                  </div>
-                  <strong style={{ textAlign: 'right' }}>{item.count}</strong>
-                </Link>
-              ))}
-            </>
-          ) : null}
         </section>
       </div>
 

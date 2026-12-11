@@ -19,7 +19,7 @@ const ICONS = {
  *
  * It is not a tab — it opens the report form, which lives outside the tab
  * navigator — but it sits between the tabs so a concern can be started from any
- * screen with one tap. Its centre falls on the same line as the tab icons.
+ * screen with one tap.
  */
 function SubmitTab() {
   const router = useRouter();
@@ -34,6 +34,7 @@ function SubmitTab() {
       <View style={styles.submitButton}>
         <Ionicons name="add" size={26} color={colors.white} />
       </View>
+      <Text style={styles.submitLabel}>Submit</Text>
     </Pressable>
   );
 }
@@ -63,7 +64,7 @@ function TabBar({ state, descriptors, navigation }) {
           styles.bar,
           {
             paddingBottom: Math.min(
-              Math.max(Number.isFinite(insets.bottom) ? insets.bottom : 0, 10),
+              Math.max(Number.isFinite(insets.bottom) ? insets.bottom : 0, 8),
               48,
             ),
           },
@@ -88,7 +89,7 @@ function TabBar({ state, descriptors, navigation }) {
                 <View style={[styles.iconWrap, focused && styles.iconWrapActive]}>
                   <Ionicons
                     name={focused ? icon : `${icon}-outline`}
-                    size={21}
+                    size={20}
                     color={focused ? colors.brand700 : colors.textMuted}
                   />
                   {route.name === 'messages' && unread > 0 ? (
@@ -97,6 +98,12 @@ function TabBar({ state, descriptors, navigation }) {
                     </View>
                   ) : null}
                 </View>
+                <Text
+                  style={[styles.label, focused && styles.labelActive]}
+                  numberOfLines={1}
+                >
+                  {label}
+                </Text>
               </Pressable>
             </Fragment>
           );
@@ -117,7 +124,8 @@ export default function TabsLayout() {
       tabBar={(props) => <TabBar {...props} />}
       screenOptions={{
         headerShown: false,
-        sceneStyle: { backgroundColor: colors.lav200 },
+        // Matches the foot of the background waves, so no strip shows.
+        sceneStyle: { backgroundColor: colors.waveDeep },
         // Tab screens cross-fade instead of cutting; the tab bar itself stays
         // put, so only the content changes.
         animation: 'fade',
@@ -125,7 +133,7 @@ export default function TabsLayout() {
     >
       <Tabs.Screen name="home" options={{ title: 'Home' }} />
       <Tabs.Screen name="my-reports" options={{ title: 'My Reports' }} />
-      <Tabs.Screen name="messages" options={{ title: 'Notifications' }} />
+      <Tabs.Screen name="messages" options={{ title: 'Updates' }} />
       <Tabs.Screen name="profile" options={{ title: 'Profile' }} />
     </Tabs>
   );
@@ -138,27 +146,38 @@ const styles = StyleSheet.create({
     backgroundColor: colors.surfaceRaised,
     borderTopLeftRadius: radii.card,
     borderTopRightRadius: radii.card,
-    paddingTop: 10,
-    paddingHorizontal: 8,
+    paddingTop: 8,
+    paddingHorizontal: 6,
+    shadowColor: colors.brand900,
+    shadowOpacity: 0.12,
+    shadowRadius: 14,
+    shadowOffset: { width: 0, height: -4 },
+    elevation: 10,
   },
-  // Icons only: the label row is gone, so every slot is one icon tall and the
-  // raised submit circle can share that line.
-  tab: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  tab: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  // A soft purple capsule, not a square patch: the selected state reads the
+  // same on every tab because the capsule has a fixed size and a full radius.
   iconWrap: {
-    width: 44,
-    height: 28,
-    borderRadius: 14,
+    width: 46,
+    height: 30,
+    borderRadius: 15,
     alignItems: 'center',
     justifyContent: 'center',
   },
   iconWrapActive: { backgroundColor: colors.lav300 },
-  // A little taller than the icon slot and pulled level with it, so the circle
-  // breaks the bar edge above and below by the same amount.
+  label: {
+    fontSize: 10,
+    fontFamily: fonts.medium,
+    color: colors.textMuted,
+  },
+  labelActive: { color: colors.brand700, fontFamily: fonts.semi },
+  // A little taller than the icon capsule, so the circle breaks the bar edge
+  // above and below by the same amount.
   submitButton: {
-    width: 46,
-    height: 46,
-    borderRadius: 23,
-    marginVertical: -9,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
+    marginTop: -4,
     backgroundColor: colors.brand700,
     alignItems: 'center',
     justifyContent: 'center',
@@ -168,10 +187,11 @@ const styles = StyleSheet.create({
     shadowOffset: { width: 0, height: 4 },
     elevation: 6,
   },
+  submitLabel: { fontSize: 10, fontFamily: fonts.semi, color: colors.brand700 },
   badge: {
     position: 'absolute',
-    top: -2,
-    right: 2,
+    top: -3,
+    right: 4,
     minWidth: 16,
     height: 16,
     borderRadius: 8,

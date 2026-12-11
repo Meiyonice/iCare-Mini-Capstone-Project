@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 
 import { api, errorMessage } from '../api/client';
+import { PERIOD_OPTIONS, periodRange } from '../lib/periods';
 import DataTable from './DataTable';
 import ExportDialog from './ExportDialog';
 import Icon from './Icon';
@@ -174,8 +175,9 @@ export default function LogTable({
   const [search, setSearch] = useState('');
   const [action, setAction] = useState('');
   const [category, setCategory] = useState('');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [period, setPeriod] = useState('all_time');
+  const [customFrom, setCustomFrom] = useState('');
+  const [customTo, setCustomTo] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
 
@@ -191,12 +193,13 @@ export default function LogTable({
     let active = true;
     (async () => {
       setLoading(true);
+      const range = periodRange(period, customFrom, customTo);
       const params = new URLSearchParams({ page: String(page) });
       if (search) params.set('search', search);
       if (action) params.set('action', action);
       if (category) params.set('category', category);
-      if (dateFrom) params.set('date_from', dateFrom);
-      if (dateTo) params.set('date_to', dateTo);
+      if (range.from) params.set('date_from', range.from);
+      if (range.to) params.set('date_to', range.to);
       const result = await api(`${endpoint}?${params.toString()}`);
       if (!active) return;
       if (result.ok) {
@@ -211,9 +214,25 @@ export default function LogTable({
     return () => {
       active = false;
     };
-  }, [endpoint, page, search, action, category, dateFrom, dateTo]);
+  }, [endpoint, page, search, action, category, period, customFrom, customTo]);
 
   const pages = Math.max(Math.ceil(count / 50), 1);
+  const activeFilters =
+    (searchInput.trim() ? 1 : 0) +
+    (action ? 1 : 0) +
+    (category ? 1 : 0) +
+    (period !== 'all_time' ? 1 : 0);
+
+  const resetFilters = () => {
+    setSearchInput('');
+    setSearch('');
+    setAction('');
+    setCategory('');
+    setPeriod('all_time');
+    setCustomFrom('');
+    setCustomTo('');
+    setPage(1);
+  };
 
   return (
     <>
@@ -256,30 +275,69 @@ export default function LogTable({
             ))}
           </select>
         ) : null}
-        <label className="date-filter">
-          <span>From</span>
-          <input
-            type="date"
-            className="input"
-            value={dateFrom}
+        <label className="date-filter period-filter">
+          {/* The selected range names itself, so a visible label only pushed
+              the bar sideways. Screen readers still announce it. */}
+          <span className="sr-only">Period</span>
+          <select
+            className="select"
+            aria-label="Time period"
+            value={period}
             onChange={(event) => {
-              setDateFrom(event.target.value);
+              setPeriod(event.target.value);
               setPage(1);
             }}
-          />
+          >
+            {PERIOD_OPTIONS.map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
+          </select>
         </label>
-        <label className="date-filter">
-          <span>To</span>
-          <input
-            type="date"
-            className="input"
-            value={dateTo}
-            onChange={(event) => {
-              setDateTo(event.target.value);
-              setPage(1);
-            }}
-          />
-        </label>
+        {period === 'custom' ? (
+          <>
+            <label className="date-filter">
+              <span>From</span>
+              <input
+                type="date"
+                className="input"
+                value={customFrom}
+                max={customTo || undefined}
+                onChange={(event) => {
+                  setCustomFrom(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </label>
+            <label className="date-filter">
+              <span>To</span>
+              <input
+                type="date"
+                className="input"
+                value={customTo}
+                min={customFrom || undefined}
+                onChange={(event) => {
+                  setCustomTo(event.target.value);
+                  setPage(1);
+                }}
+              />
+            </label>
+          </>
+        ) : null}
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={resetFilters}
+          disabled={activeFilters === 0}
+          title={
+            activeFilters
+              ? `Reset ${activeFilters} filter${activeFilters === 1 ? '' : 's'}`
+              : 'No filters applied'
+          }
+        >
+          <Icon name="restore" size={14} /> Reset filters
+        </button>
         {exportKind ? (
           <button
             type="button"
@@ -295,6 +353,10 @@ export default function LogTable({
         <ExportDialog
           open
           defaultKind={exportKind}
+          initialPeriod={period}
+          initialFrom={customFrom}
+          initialTo={customTo}
+          initialSearch={search}
           onClose={() => setExporting(false)}
         />
       ) : null}

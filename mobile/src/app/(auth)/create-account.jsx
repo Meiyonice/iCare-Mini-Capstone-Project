@@ -25,6 +25,7 @@ export default function CreateAccountScreen() {
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -64,8 +65,10 @@ export default function CreateAccountScreen() {
     <ScreenBackground>
       <TopBar title="" onBack={() => router.back()} />
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brand}>
@@ -107,8 +110,8 @@ export default function CreateAccountScreen() {
             placeholder="Confirm password"
             value={confirm}
             onChangeText={setConfirm}
-            secure={!showPassword}
-            onToggleSecure={() => setShowPassword((v) => !v)}
+            secure={!showConfirm}
+            onToggleSecure={() => setShowConfirm((v) => !v)}
             testID="register-confirm"
             compact
           />
@@ -127,7 +130,8 @@ export default function CreateAccountScreen() {
 }
 
 const styles = StyleSheet.create({
-  content: { paddingHorizontal: 20, paddingBottom: spacing.xxxl },
+  scroll: { flex: 1 },
+  content: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: spacing.xxxl },
   brand: { alignItems: 'center', marginBottom: spacing.md },
   title: {
     fontSize: 26,
@@ -178,6 +182,5 @@ const styles = StyleSheet.create({
     color: colors.textPrimary,
     fontFamily: fonts.semi,
     fontSize: 14,
-    textDecorationLine: 'underline',
   },
 });

@@ -10,6 +10,7 @@ Student surface                 Staff surface
                                 /api/reports/staff/coordination/<id>/<action>/
 """
 
+from datetime import timedelta
 from pathlib import Path
 
 from django.db import transaction
@@ -25,7 +26,7 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from accounts.departments import payload as department_payload
-from accounts.models import Notification
+from accounts.models import Notification, SystemSettings
 from accounts.permissions import codenames_for
 from audit.services import record
 from reports import coordination
@@ -125,6 +126,26 @@ def filtered_reports(queryset, request):
         queryset = queryset.filter(owning_department=params["department"])
     if params.get("staff_involved") in {"1", "true"}:
         queryset = queryset.filter(staff_involved=True)
+    # Dashboard cards open the exact set they counted. "awaiting_reply" mirrors
+    # the statistics query (any unread student message, whatever the status),
+    # and "overdue" mirrors the two handling targets in SystemSettings.
+    if params.get("awaiting_reply") in {"1", "true"}:
+        queryset = queryset.filter(
+            messages__sender_role=SenderRole.STUDENT,
+            messages__read_by_staff_at__isnull=True,
+        ).distinct()
+    if params.get("overdue") == "response":
+        settings_obj = SystemSettings.load()
+        cutoff = timezone.now() - timedelta(hours=settings_obj.acknowledge_within_hours)
+        queryset = queryset.exclude(status__in=CLOSED_REPORT_STATUSES).filter(
+            status=ReportStatus.SUBMITTED, created_at__lt=cutoff
+        )
+    if params.get("overdue") == "followup":
+        settings_obj = SystemSettings.load()
+        cutoff = timezone.now() - timedelta(hours=settings_obj.followup_within_hours)
+        queryset = queryset.exclude(status__in=CLOSED_REPORT_STATUSES).filter(
+            last_activity_at__lt=cutoff
+        )
     if params.get("date_from"):
         queryset = queryset.filter(created_at__date__gte=params["date_from"])
     if params.get("date_to"):
@@ -220,8 +241,10 @@ class StudentReportListCreateView(APIView):
     def get(self, request):
         queryset = (
             Report.objects.filter(submitted_by=request.user)
+            .select_related("related_report")
             .prefetch_related(
                 "categories", "attachments", "involvements", "status_history",
+                "follow_ups",
                 Prefetch(
                     "messages",
                     queryset=ReportMessage.objects.filter(is_internal=False),
@@ -240,6 +263,28 @@ class StudentReportListCreateView(APIView):
         serializer = ReportCreateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
+        data = serializer.validated_data
+        related = data.get("related_report")
+        if related is not None and related.submitted_by_id != request.user.pk:
+            return Response(
+                {"related_report": "You can only follow up on one of your own reports."},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+
+        # A double tap used to create two identical reports. Refuse an exact
+        # repeat that arrives within a minute of the first one.
+        duplicate = Report.objects.filter(
+            submitted_by=request.user,
+            title=data["title"].strip(),
+            description=data["description"].strip(),
+            created_at__gte=timezone.now() - timedelta(minutes=1),
+        ).exists()
+        if duplicate:
+            return Response(
+                {"detail": "This report was already submitted. Open My Reports to see it."},
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
+
         files = request.FILES.getlist("attachments")
         validate_attachments(files)
         # Images are re-encoded before storage so EXIF/GPS metadata cannot
@@ -247,7 +292,6 @@ class StudentReportListCreateView(APIView):
         # but does not decode is rejected rather than stored.
         safe_files = sanitise_attachments(files)
 
-        data = serializer.validated_data
         categories = data["categories"]
         owning, involved = routing_for(
             [category.slug for category in categories], data.get("staff_involved", False)
@@ -263,6 +307,7 @@ class StudentReportListCreateView(APIView):
                     submitted_by=request.user,
                     owning_department=owning,
                     staff_involved=bool(data.get("staff_involved")),
+                    related_report=related,
                 )
                 report.categories.set(categories)
                 # Routing is written in the same transaction: a report and the
@@ -313,7 +358,8 @@ class StudentReportListCreateView(APIView):
         notify_admins(
             Notification.Kind.NEW_REPORT,
             f"New report {report.report_number}",
-            f"{report.owning_department_label} · {report.title}",
+            f"{report.owning_department_label} · {report.title}"
+            + (f" · follow-up of #{related.report_number}" if related else ""),
             report,
         )
 
@@ -328,8 +374,9 @@ class StudentReportDetailView(APIView):
 
     def get(self, request, pk):
         report = get_object_or_404(
-            Report.objects.prefetch_related(
-                "categories", "attachments", "involvements", "status_history"
+            Report.objects.select_related("related_report").prefetch_related(
+                "categories", "attachments", "involvements", "status_history",
+                "follow_ups",
             ).annotate(
                 visible_messages_count=Count(
                     "messages", filter=Q(messages__is_internal=False)

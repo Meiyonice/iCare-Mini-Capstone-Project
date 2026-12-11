@@ -8,7 +8,7 @@ import { formatDateTime } from '../../lib/format';
 import { colors, fonts, radii, shadow, spacing } from '../../theme/tokens';
 
 /**
- * One administrator announcement, opened from the Notifications tab.
+ * One administrator announcement, opened from the Updates tab.
  *
  * The API returns it only when this student is in the announcement's audience,
  * so no audience check is repeated here.
@@ -26,7 +26,8 @@ export default function AnnouncementScreen() {
       setLoading(true);
       const result = await api(`/api/announcements/${id}/`);
       if (!active) return;
-      if (result.ok) setItem(result.data);
+      if (result.ok && result.data) setItem(result.data);
+      else if (result.ok) setError('This announcement is no longer available.');
       else setError(errorMessage(result.data, 'This announcement is no longer available.'));
       setLoading(false);
     })();

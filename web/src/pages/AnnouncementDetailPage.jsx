@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 import { usePageChrome } from '../components/PageChrome';
 import { EmptyState, ErrorBanner, Modal, formatDateTime } from '../components/ui';
@@ -65,6 +66,7 @@ export default function AnnouncementDetailPage() {
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [confirmRevoke, setConfirmRevoke] = useState(false);
   const [editOpen, setEditOpen] = useState(false);
   const [editForm, setEditForm] = useState(BLANK);
   // Personnel read announcements from their own inbox rather
@@ -97,12 +99,10 @@ export default function AnnouncementDetailPage() {
   const canManage = Boolean(isAdmin && item && !item.is_archived && !item.is_revoked);
 
   const revoke = async () => {
-    if (!window.confirm(`Revoke “${item.title}”? Recipients will no longer be able to open it.`)) {
-      return;
-    }
     setBusy(true);
     const result = await api(`/api/announcements/${id}/revoke/`, { method: 'POST' });
     setBusy(false);
+    setConfirmRevoke(false);
     if (result.ok) {
       setItem(result.data);
       setError('');
@@ -183,7 +183,12 @@ export default function AnnouncementDetailPage() {
                 <Icon name="edit" size={13} /> Edit
               </button>
               {item.can_revoke ? (
-                <button type="button" className="btn danger small" onClick={revoke} disabled={busy}>
+                <button
+                  type="button"
+                  className="btn danger small"
+                  onClick={() => setConfirmRevoke(true)}
+                  disabled={busy}
+                >
                   Revoke
                 </button>
               ) : null}
@@ -403,6 +408,16 @@ export default function AnnouncementDetailPage() {
           </form>
         </Modal>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmRevoke}
+        title="Revoke this announcement?"
+        message={`Revoke “${item?.title || 'this announcement'}”? Recipients will no longer be able to open it.`}
+        confirmLabel="Revoke"
+        busy={busy}
+        onConfirm={revoke}
+        onCancel={() => (busy ? null : setConfirmRevoke(false))}
+      />
     </>
   );
 }

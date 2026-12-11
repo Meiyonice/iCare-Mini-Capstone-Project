@@ -24,7 +24,7 @@ from django.utils import timezone
 
 from accounts.departments import label as department_label
 from accounts.models import User
-from audit.models import AuditLog
+from audit.models import AuditCategory, AuditLog
 from reports import analytics
 from reports.models import Report, ReportDepartment, ReportStatus, ReportStatusHistory
 from reports.permissions import scoped_reports
@@ -122,6 +122,27 @@ KINDS = {
         ),
         "default_columns": ["created_at", "actor", "category", "action", "target", "detail"],
         "filters": ("category", "search"),
+    },
+    "security": {
+        "label": "Security log",
+        "description": (
+            "Sign-ins, failed attempts and security-sensitive actions. "
+            "Administrator only; IP addresses are excluded unless the column "
+            "is explicitly selected."
+        ),
+        "date_field": "created_at",
+        "date_label": "Recorded",
+        "roles": ("admin",),
+        "columns": _columns(
+            ("created_at", "Recorded at"),
+            ("actor", "Actor"),
+            ("action", "Action"),
+            ("target", "Target"),
+            ("detail", "Details"),
+            ("ip_address", "IP address"),
+        ),
+        "default_columns": ["created_at", "actor", "action", "target", "detail"],
+        "filters": ("search",),
     },
     "departments": {
         "label": "Department activity",
@@ -279,7 +300,7 @@ def parse_config(params, user, *, require_kind=True):
 
     # An IP address is a sensitive field even for an administrator, so it is
     # only included when asked for explicitly and never as a default.
-    if kind == "audit" and "ip_address" in columns and getattr(user, "role", "") != "admin":
+    if kind in {"audit", "security"} and "ip_address" in columns and getattr(user, "role", "") != "admin":
         raise ExportError("Only an administrator can include IP addresses.")
 
     return {
@@ -357,6 +378,7 @@ def build(config, user):
         "reports": _reports_dataset,
         "status-history": _history_dataset,
         "audit": _audit_dataset,
+        "security": _security_dataset,
         "departments": _departments_dataset,
         "dashboard": _dashboard_dataset,
     }
@@ -547,6 +569,54 @@ def _audit_dataset(config, user):
         total,
         notes=[
             "Audit entries are append-only. IP addresses are omitted unless selected.",
+        ],
+    )
+
+
+def _security_dataset(config, user):
+    """The security slice of the audit trail, exported like the Audit Log."""
+    if getattr(user, "role", "") != "admin":
+        raise ExportError("Only an administrator can export the security log.")
+    queryset = AuditLog.objects.filter(category=AuditCategory.SECURITY)
+    queryset = analytics.in_range(queryset, "created_at", config["start"], config["end"])
+    if config["filters"].get("search"):
+        term = config["filters"]["search"]
+        queryset = queryset.filter(
+            Q(action__icontains=term)
+            | Q(actor_name__icontains=term)
+            | Q(target_type__icontains=term)
+            | Q(target_id__icontains=term)
+            | Q(ip_address__icontains=term)
+        )
+
+    total = queryset.count()
+    queryset = _limited(_apply_order(queryset, config), config)
+
+    def value(entry, key):
+        if key == "created_at":
+            return _local(entry.created_at)
+        if key == "actor":
+            return entry.actor_name or "System"
+        if key == "action":
+            return entry.action
+        if key == "target":
+            return f"{entry.target_type} {entry.target_id}".strip()
+        if key == "detail":
+            return _flatten(entry.metadata)
+        if key == "ip_address":
+            return entry.ip_address or ""
+        return ""
+
+    rows = [[value(entry, key) for key in config["columns"]] for entry in queryset]
+    headers = [c for c in KINDS["security"]["columns"] if c["key"] in config["columns"]]
+    return Dataset(
+        config,
+        headers,
+        rows,
+        total,
+        notes=[
+            "Security events only. Passwords, tokens and session identifiers are "
+            "never stored in the trail, so they cannot appear here.",
         ],
     )
 
@@ -1010,6 +1080,7 @@ def render_xlsx(dataset):
     from openpyxl import Workbook
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
     from openpyxl.utils import get_column_letter
+    from openpyxl.worksheet.properties import PageSetupProperties
 
     config = dataset.config
     workbook = Workbook()
@@ -1060,7 +1131,11 @@ def render_xlsx(dataset):
         for note in dataset.notes:
             cell = summary.cell(row=row, column=1, value=note)
             cell.font = Font(size=9, italic=True, color="FF6B5589")
+            # Notes are full sentences; without wrapping they run across the
+            # merged range and into the neighbouring columns.
+            cell.alignment = Alignment(wrap_text=True, vertical="top")
             summary.merge_cells(start_row=row, start_column=1, end_row=row, end_column=4)
+            summary.row_dimensions[row].height = max(15, 14 * (len(note) // 90 + 1))
             row += 1
 
     if dataset.extra.get("trend"):
@@ -1092,6 +1167,12 @@ def render_xlsx(dataset):
     summary.column_dimensions["A"].width = 34
     for letter in ("B", "C", "D"):
         summary.column_dimensions[letter].width = 24
+
+    # Print the summary on one page wide, content starting at the left margin.
+    summary.print_options.horizontalCentered = False
+    summary.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    summary.page_setup.fitToWidth = 1
+    summary.page_setup.fitToHeight = 0
 
     data_sheet = workbook.create_sheet("Data")
     data_sheet.append([column["label"] for column in dataset.headers])
@@ -1126,6 +1207,16 @@ def render_xlsx(dataset):
         data_sheet.auto_filter.ref = (
             f"A1:{get_column_letter(len(dataset.headers))}{len(dataset.rows) + 1}"
         )
+
+    # A wide export is easier to read on paper with a repeating header row and
+    # every column fitted to one page width; the content still starts left.
+    data_sheet.print_title_rows = "1:1"
+    data_sheet.page_setup.orientation = "landscape"
+    data_sheet.page_setup.paperSize = data_sheet.PAPERSIZE_A4
+    data_sheet.print_options.horizontalCentered = False
+    data_sheet.sheet_properties.pageSetUpPr = PageSetupProperties(fitToPage=True)
+    data_sheet.page_setup.fitToWidth = 1
+    data_sheet.page_setup.fitToHeight = 0
 
     buffer = BytesIO()
     workbook.save(buffer)

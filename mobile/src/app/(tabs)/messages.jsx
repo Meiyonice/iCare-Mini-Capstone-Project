@@ -91,13 +91,13 @@ export default function NotificationsScreen() {
   return (
     <ScreenBackground>
       <View style={styles.header}>
-        <Text style={styles.title}>Notifications</Text>
+        <Text style={styles.title}>Updates</Text>
         {unreadCount > 0 ? (
           <Pressable
             onPress={markAll}
             hitSlop={8}
             accessibilityRole="button"
-            accessibilityLabel={`Mark all ${unreadCount} notifications as read`}
+            accessibilityLabel={`Mark all ${unreadCount} updates as read`}
           >
             <Text style={styles.markAll}>Mark all read</Text>
           </Pressable>
@@ -112,7 +112,7 @@ export default function NotificationsScreen() {
         ) : items.length === 0 ? (
           <EmptyState
             icon="notifications-outline"
-            title="No notifications yet"
+            title="No updates yet"
             message="Replies from school staff, updates about your reports and school notices appear here."
           />
         ) : (

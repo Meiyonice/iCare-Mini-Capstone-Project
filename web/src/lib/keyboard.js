@@ -52,6 +52,17 @@ function onKeyDown(event) {
   if (event.isComposing) return;
 
   const target = event.target;
+  // A read-only field is excluded from the advance chain, so the browser would
+  // fall back to submitting the whole form. Pressing Enter in (say) the locked
+  // Account ID of the edit dialog must not save anything.
+  if (
+    target instanceof HTMLElement &&
+    target.tagName === 'INPUT' &&
+    (target.readOnly || target.disabled)
+  ) {
+    event.preventDefault();
+    return;
+  }
   if (!isEditableTarget(target)) return;
   if (target.checkValidity && !target.checkValidity()) {
     // Let the browser keep focus and surface its own message.

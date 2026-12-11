@@ -68,7 +68,7 @@ export function StatCard({ label, value, hint, tone = 'quiet', to }) {
       {hint ? <span className="stat-hint">{hint}</span> : null}
     </>
   );
-  const className = `stat-card${tone === 'attention' ? ' attention' : ''}`;
+  const className = tone && tone !== 'quiet' ? `stat-card ${tone}` : 'stat-card';
   if (!to) return <div className={className}>{body}</div>;
   return (
     <Link className={className} to={to}>

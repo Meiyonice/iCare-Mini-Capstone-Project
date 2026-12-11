@@ -205,8 +205,12 @@ sign in.
 8. Start the API:
 
    ```powershell
-   python manage.py runserver 127.0.0.1:8000
+   python manage.py runserver 0.0.0.0:8000
    ```
+
+   Binding to all interfaces lets Expo Go on a phone reach the API over the
+   same Wi-Fi. While `DJANGO_DEBUG=True`, the server also accepts this
+   computer's current LAN IPv4 addresses automatically.
 
 9. Confirm it is alive. Open <http://127.0.0.1:8000/api/health/>. You should see
    `"status": "ok"` and `"database": "ok"`.
@@ -908,7 +912,7 @@ Each app has its own git-ignored `.env` and a committed `.env.example`.
 |---|---|---|
 | `backend/.env` | `DJANGO_SECRET_KEY` | Signing key. Development has a fallback; a real value is required when `DJANGO_DEBUG=False` |
 | | `DJANGO_DEBUG` | `True` for development |
-| | `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost`; add the computer's LAN IP for a phone |
+| | `DJANGO_ALLOWED_HOSTS` | `127.0.0.1,localhost`; with `DJANGO_DEBUG=True` the computer's LAN IPv4 addresses are added automatically for Expo Go |
 | | `CORS_ALLOWED_ORIGINS`, `CSRF_TRUSTED_ORIGINS` | Allowed dashboard/Expo origins |
 | | `EMAIL_PROVIDER` | `smtp` or `console`. Empty falls back to SMTP when the `EMAIL_*` values are set, otherwise the `DEBUG`-only console |
 | | `EMAIL_HOST`, `EMAIL_PORT`, `EMAIL_HOST_USER`, `EMAIL_HOST_PASSWORD`, `EMAIL_USE_TLS`, `EMAIL_USE_SSL`, `EMAIL_TIMEOUT` | SMTP account used when `EMAIL_PROVIDER=smtp`. Gmail uses `smtp.gmail.com`, port 587, TLS and an App Password |
@@ -984,7 +988,7 @@ makes the rotation effective; editing `.env` alone is not enough.
 |---|---|
 | `ModuleNotFoundError: No module named 'django'` | Activate the virtual environment (Part 1, step 3) or use `.\.venv\Scripts\python.exe` |
 | Dashboard says the API cannot be reached / CORS error | Start Django and check `CORS_ALLOWED_ORIGINS` in `backend/.env` |
-| Phone cannot reach the API | Run `python manage.py runserver 0.0.0.0:8000`, add the computer's LAN IP to `DJANGO_ALLOWED_HOSTS`, keep phone and computer on the same Wi-Fi, allow Python through the firewall |
+| Phone cannot reach the API | Run `python manage.py runserver 0.0.0.0:8000`, keep phone and computer on the same Wi-Fi, allow Python through the firewall. In development the LAN address is already accepted automatically; only a production deployment needs it in `DJANGO_ALLOWED_HOSTS` |
 | Android emulator cannot reach the API | `127.0.0.1` is the emulator itself; set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000` in `mobile/.env` |
 | `Address already in use` | Use another port: `runserver 127.0.0.1:8001`, `npm run dev -- --port 5174`, `npx expo start --port 8082`, then update the matching `VITE_API_URL` / `EXPO_PUBLIC_API_URL` |
 | A report is missing from an office's list | Routing is by tag. Check which offices the tags name in `reports/catalog.py`, and whether the report is still open for coordination |

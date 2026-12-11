@@ -35,11 +35,14 @@ $mobilePath = Join-Path $projectPath "mobile"
 $venvPath = Join-Path $backendPath ".venv\Scripts\Activate.ps1"
 
 # Start Django backend.
+# Bind to 0.0.0.0 so Expo Go on a phone reaches the API over the LAN. Django
+# still enforces ALLOWED_HOSTS; settings.py adds this machine's local IPv4
+# addresses automatically while DEBUG is on.
 Start-Process powershell.exe `
     -WorkingDirectory $backendPath `
-    -ArgumentList "-NoExit", "-Command", "& '$venvPath'; python manage.py runserver 8000"
+    -ArgumentList "-NoExit", "-Command", "& '$venvPath'; python manage.py runserver 0.0.0.0:8000"
 
-Write-Host "Started Django backend on port 8000." -ForegroundColor Green
+Write-Host "Started Django backend on port 8000 (all interfaces)." -ForegroundColor Green
 
 # Start web frontend.
 Start-Process powershell.exe `

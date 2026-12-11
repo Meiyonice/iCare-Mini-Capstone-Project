@@ -11,7 +11,6 @@ import { useEffect, useState } from 'react';
 
 import { SplashArt } from '../components/ui';
 import { AuthProvider, useAuth } from '../lib/auth';
-import { colors } from '../theme/tokens';
 
 // Fonts are an asset download on a device. If it stalls or fails, the app must
 // still start (Poppins falls back to the system font) rather than stay blank.
@@ -58,11 +57,14 @@ export default function RootLayout() {
   const [booted, setBooted] = useState(false);
 
   useEffect(() => {
-    if (fontsLoaded || fontError) {
-      setBooted(true);
-      return undefined;
-    }
+    // A timer start, not a render-derived value: the app must open even when
+    // the font download never finishes.
     const timer = setTimeout(() => setBooted(true), BOOT_TIMEOUT_MS);
+    if (fontsLoaded || fontError) {
+      clearTimeout(timer);
+      // eslint-disable-next-line react-hooks/set-state-in-effect
+      setBooted(true);
+    }
     return () => clearTimeout(timer);
   }, [fontsLoaded, fontError]);
 
@@ -75,11 +77,14 @@ export default function RootLayout() {
         <Stack
           screenOptions={{
             headerShown: false,
-            contentStyle: { backgroundColor: colors.lav200 },
-            // Splash to login, login to home: a cross-fade reads as the brand
-            // screen dissolving into the app, where a slide would look like a
-            // step backwards. Routes inside a group set their own animation.
-            animation: 'fade',
+            // The field's foot colour: where the artwork does not reach, the
+            // screen still ends in the same tone instead of a lavender block.
+            contentStyle: { backgroundColor: '#a177cf' },
+            // Routes outside the tab group (detail, form, list-over-tab) slide
+            // in from the right. A slide keeps the previous screen visible
+            // while the new one arrives, so its elements do not vanish; tab
+            // screens and the auth flow keep their own fade/slide.
+            animation: 'slide_from_right',
             animationDuration: 260,
           }}
         />

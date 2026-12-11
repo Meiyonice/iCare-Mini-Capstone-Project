@@ -100,8 +100,11 @@ const styles = StyleSheet.create({
   content: {
     flexGrow: 1,
     paddingHorizontal: 24,
-    paddingTop: 84,
-    paddingBottom: spacing.xxxl,
+    // The safe-area inset is already applied by ScreenBackground; a fixed 84
+    // pushed the button off a short phone and made this screen scroll for no
+    // reason.
+    paddingTop: spacing.xxl,
+    paddingBottom: spacing.xxl,
   },
   brand: { alignItems: 'center' },
   wordmark: {
@@ -132,7 +135,7 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 21,
   },
-  points: { marginTop: spacing.xxl, marginBottom: spacing.xxl, gap: spacing.md },
+  points: { marginTop: spacing.xl, marginBottom: spacing.xl, gap: spacing.sm },
   point: {
     flexDirection: 'row',
     alignItems: 'flex-start',

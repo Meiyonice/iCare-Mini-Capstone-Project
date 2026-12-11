@@ -125,6 +125,14 @@ export default function MessagesPage() {
   }, [messages, selectedId]);
 
   const pages = useMemo(() => Math.max(Math.ceil((data?.count || 0) / 20), 1), [data?.count]);
+  const activeFilters = (searchInput.trim() ? 1 : 0) + (state !== 'active' ? 1 : 0);
+
+  const resetFilters = () => {
+    setSearchInput('');
+    setSearch('');
+    setState('active');
+    setPage(1);
+  };
 
   const openConversation = (id) => {
     setNotice('');
@@ -133,6 +141,7 @@ export default function MessagesPage() {
   };
 
   const send = async () => {
+    if (busy) return;
     if (!body.trim() || !conversation) return;
     setBusy(true);
     setError('');
@@ -199,6 +208,19 @@ export default function MessagesPage() {
             </option>
           ))}
         </select>
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={resetFilters}
+          disabled={activeFilters === 0}
+          title={
+            activeFilters
+              ? `Reset ${activeFilters} filter${activeFilters === 1 ? '' : 's'}`
+              : 'No filters applied'
+          }
+        >
+          <Icon name="restore" size={14} /> Reset filters
+        </button>
       </div>
 
       <ErrorBanner message={error} />
@@ -383,6 +405,14 @@ export default function MessagesPage() {
                       }
                       value={body}
                       onChange={(event) => setBody(event.target.value)}
+                      onKeyDown={(event) => {
+                        // Enter adds a line; Ctrl/⌘+Enter sends, the shortcut
+                        // people expect in a message box.
+                        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+                          event.preventDefault();
+                          send();
+                        }
+                      }}
                     />
                   </div>
                   <div className="row between" style={{ marginTop: 10 }}>

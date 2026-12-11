@@ -297,6 +297,8 @@ class StudentReportSerializer(serializers.ModelSerializer):
     is_closed = serializers.SerializerMethodField()
     status_meaning = serializers.SerializerMethodField()
     status_timeline = serializers.SerializerMethodField()
+    follow_up_of = serializers.SerializerMethodField()
+    follow_ups = serializers.SerializerMethodField()
 
     class Meta:
         model = Report
@@ -306,8 +308,32 @@ class StudentReportSerializer(serializers.ModelSerializer):
             "status", "status_label", "department", "department_name",
             "departments", "staff_involved", "created_at", "last_activity_at",
             "attachments", "messages_count", "is_closed",
-            "status_meaning", "status_timeline",
+            "status_meaning", "status_timeline", "follow_up_of", "follow_ups",
         )
+
+    def get_follow_up_of(self, obj):
+        """The earlier report this one follows up on, in the student's words."""
+        parent = obj.related_report
+        if parent is None:
+            return None
+        return {
+            "id": parent.pk,
+            "reference": f"#{parent.report_number}",
+            "title": parent.title,
+            "status": parent.status,
+        }
+
+    def get_follow_ups(self, obj):
+        """Reports the student submitted later about this one."""
+        return [
+            {
+                "id": child.pk,
+                "reference": f"#{child.report_number}",
+                "title": child.title,
+                "status": child.status,
+            }
+            for child in obj.follow_ups.all()
+        ]
 
     def get_reference(self, obj):
         return f"#{obj.report_number}"
@@ -353,6 +379,11 @@ class ReportCreateSerializer(serializers.Serializer):
     title = serializers.CharField(max_length=160, trim_whitespace=True)
     description = serializers.CharField(max_length=5000, trim_whitespace=True)
     staff_involved = serializers.BooleanField(default=False)
+    # A follow-up points at one of the student's own earlier reports. The view
+    # checks the ownership; this only ensures the id is a real report.
+    related_report = serializers.PrimaryKeyRelatedField(
+        queryset=Report.objects.all(), required=False, allow_null=True
+    )
     # Single-tag clients (older builds) still work; the value is folded into
     # ``categories`` before validation completes.
     category = serializers.PrimaryKeyRelatedField(
@@ -403,6 +434,7 @@ class StaffReportListSerializer(serializers.ModelSerializer):
     department_name = serializers.SerializerMethodField()
     reporter = serializers.SerializerMethodField()
     awaiting_my_office = serializers.SerializerMethodField()
+    follow_up_of = serializers.SerializerMethodField()
 
     class Meta:
         model = Report
@@ -412,8 +444,20 @@ class StaffReportListSerializer(serializers.ModelSerializer):
             "id", "report_number", "reference", "report_type", "categories",
             "title", "status", "status_label", "priority", "priority_label",
             "department", "department_name", "staff_involved", "reporter",
-            "awaiting_my_office", "created_at", "last_activity_at",
+            "awaiting_my_office", "follow_up_of", "created_at", "last_activity_at",
         )
+
+    def get_follow_up_of(self, obj):
+        """Let the office see that this report continues an earlier one."""
+        parent = obj.related_report
+        if parent is None:
+            return None
+        return {
+            "id": parent.pk,
+            "reference": f"#{parent.report_number}",
+            "title": parent.title,
+            "status": parent.status,
+        }
 
     def _user(self):
         request = self.context.get("request")
@@ -452,12 +496,25 @@ class StaffReportDetailSerializer(StaffReportListSerializer):
     priority_history = serializers.SerializerMethodField()
     departments = serializers.SerializerMethodField()
     permissions = serializers.SerializerMethodField()
+    follow_ups = serializers.SerializerMethodField()
 
     class Meta(StaffReportListSerializer.Meta):
         fields = StaffReportListSerializer.Meta.fields + (
             "description", "attachments", "status_history", "priority_history",
             "departments", "permissions", "updated_at", "resolved_at", "closed_at",
+            "follow_ups",
         )
+
+    def get_follow_ups(self, obj):
+        return [
+            {
+                "id": child.pk,
+                "reference": f"#{child.report_number}",
+                "title": child.title,
+                "status": child.status,
+            }
+            for child in obj.follow_ups.all()
+        ]
 
     def get_departments(self, obj):
         rows = getattr(obj, "_prefetched_objects_cache", {}).get("involvements")

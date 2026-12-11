@@ -34,6 +34,35 @@ SECRET_KEY = os.getenv("DJANGO_SECRET_KEY", "django-insecure-dev-only-change-me"
 DEBUG = env_bool("DJANGO_DEBUG", True)
 ALLOWED_HOSTS = env_list("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost")
 
+# A phone running Expo Go reaches Django by the computer's LAN address, not
+# 127.0.0.1, and that address can change with DHCP. In development, add this
+# machine's own IPv4 addresses so ALLOWED_HOSTS does not have to be edited
+# after every network change. Production uses only the configured hosts.
+if DEBUG:
+    import socket
+
+    def _local_ipv4_addresses():
+        addresses = set()
+        try:
+            for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+                addresses.add(info[4][0])
+        except OSError:
+            pass
+        # The address used to reach the internet is the one a phone on the same
+        # network will use even when the hostname lookup above is incomplete.
+        try:
+            probe = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            try:
+                probe.connect(("8.8.8.8", 80))
+                addresses.add(probe.getsockname()[0])
+            finally:
+                probe.close()
+        except OSError:
+            pass
+        return {address for address in addresses if address and not address.startswith("127.")}
+
+    ALLOWED_HOSTS = sorted({*ALLOWED_HOSTS, *_local_ipv4_addresses()})
+
 if not DEBUG and SECRET_KEY.startswith("django-insecure"):
     raise ImproperlyConfigured(
         "DJANGO_SECRET_KEY must be set to a real random value when DEBUG is off."

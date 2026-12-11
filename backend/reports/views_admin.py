@@ -67,12 +67,24 @@ class ReportStatsView(APIView):
             for row in queryset.values("report_type").annotate(count=Count("id"))
         }
 
-        categories = [
-            {"name": row["categories__name"], "slug": row["categories__slug"], "count": row["count"]}
-            for row in queryset.values("categories__name", "categories__slug")
+        # Every active tag appears, including one no report uses yet: a tag
+        # missing from the chart reads as a tag that does not exist. Counts are
+        # taken over the same scoped queryset, so an office sees its own totals.
+        category_counts = {
+            row["categories__id"]: row["count"]
+            for row in queryset.filter(categories__isnull=False)
+            .values("categories__id")
             .annotate(count=Count("id", distinct=True))
-            .order_by("-count")[:8]
+        }
+        categories = [
+            {
+                "name": category.name,
+                "slug": category.slug,
+                "count": category_counts.get(category.pk, 0),
+            }
+            for category in Category.objects.filter(is_active=True).order_by("order", "name")
         ]
+        categories.sort(key=lambda row: (-row["count"], row["name"]))
 
         by_department = [
             {

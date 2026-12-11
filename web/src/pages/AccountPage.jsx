@@ -7,6 +7,7 @@ import PasswordRules from '../components/PasswordRules';
 import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
+import ConfirmDialog from '../components/ConfirmDialog';
 import CropModal from '../components/CropModal';
 import Icon from '../components/Icon';
 import { EmptyState, ErrorBanner, formatDateTime } from '../components/ui';
@@ -73,6 +74,7 @@ export default function AccountPage() {
     : 'profile';
 
   const [pending, setPending] = useState(null);
+  const [confirmAvatar, setConfirmAvatar] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -163,6 +165,7 @@ export default function AccountPage() {
     setError('');
     const result = await removeAvatar();
     setBusy(false);
+    setConfirmAvatar(false);
     if (result.ok) setNotice('Profile picture removed.');
     else setError(errorMessage(result.data, 'Could not remove the picture.'));
   };
@@ -373,7 +376,7 @@ export default function AccountPage() {
                   <button
                     type="button"
                     className="btn ghost small"
-                    onClick={dropAvatar}
+                    onClick={() => setConfirmAvatar(true)}
                     disabled={busy}
                   >
                     Remove
@@ -805,6 +808,16 @@ export default function AccountPage() {
           onComplete={saveAvatar}
         />
       ) : null}
+
+      <ConfirmDialog
+        open={confirmAvatar}
+        title="Remove your profile picture?"
+        message="Your initials will be shown instead. You can upload a new picture at any time."
+        confirmLabel="Remove picture"
+        busy={busy}
+        onConfirm={dropAvatar}
+        onCancel={() => (busy ? null : setConfirmAvatar(false))}
+      />
     </>
   );
 }

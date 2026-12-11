@@ -1,3 +1,6 @@
+import { fetch as expoFetch } from 'expo/fetch';
+import { Platform } from 'react-native';
+
 import { API_URL } from './config';
 import { getSession, setSession } from './session';
 
@@ -6,16 +9,32 @@ let refreshInFlight = null;
 // A phone on the wrong Wi-Fi can wait minutes on a TCP connect before fetch
 // gives up, which left screens spinning forever. Fail the request instead.
 const REQUEST_TIMEOUT_MS = 15000;
+// Evidence uploads send a photo, video or recording over Wi-Fi, so they need
+// much more time than a JSON call. The old 15 s limit aborted an upload that
+// was still running and reported it as "cannot reach the server".
+const UPLOAD_TIMEOUT_MS = 120000;
 
-async function rawRequest(path, { method = 'GET', body, token } = {}) {
+async function rawRequest(path, { method = 'GET', body, token, timeoutMs } = {}) {
   const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+  const limit = timeoutMs || (isForm ? UPLOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
 
   let response;
   let text = '';
+  let timedOut = false;
   const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS) : null;
+  const timer = controller
+    ? setTimeout(() => {
+        timedOut = true;
+        controller.abort();
+      }, limit)
+    : null;
+  // The standard fetch cannot send a picked photo or recording on Android: it
+  // fails with "Network request failed" before the phone sends anything. Expo's
+  // fetch reads the file objects in the form data directly.
+  const send = isForm && Platform.OS !== 'web' ? expoFetch : fetch;
+
   try {
-    response = await fetch(`${API_URL}${path}`, {
+    response = await send(`${API_URL}${path}`, {
       method,
       headers: {
         ...(body && !isForm ? { 'Content-Type': 'application/json' } : {}),
@@ -32,7 +51,9 @@ async function rawRequest(path, { method = 'GET', body, token } = {}) {
       ok: false,
       status: 0,
       data: {
-        detail: `Cannot reach the iCare server at ${API_URL}. Check that Django is running and that the phone is on the same Wi-Fi.`,
+        detail: timedOut
+          ? `The iCare server at ${API_URL} did not answer in time. Check your connection and try again.`
+          : `Cannot reach the iCare server at ${API_URL}. Check that the phone is on the same Wi-Fi as the computer running Django.`,
       },
     };
   } finally {

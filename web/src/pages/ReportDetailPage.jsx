@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api/client';
 import { downloadAttachment } from '../api/download';
 import { useAuth } from '../auth/AuthContext';
 import EvidencePreview from '../components/EvidencePreview';
+import ConfirmDialog from '../components/ConfirmDialog';
 import Icon from '../components/Icon';
 import { usePageChrome } from '../components/PageChrome';
 import {
@@ -47,6 +48,7 @@ export default function ReportDetailPage() {
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState('');
   const [statusNote, setStatusNote] = useState('');
+  const [confirmStatus, setConfirmStatus] = useState(false);
   const [priority, setPriority] = useState('normal');
   const [priorityReason, setPriorityReason] = useState('');
   const [inviteDepartment, setInviteDepartment] = useState('');
@@ -100,7 +102,23 @@ export default function ReportDetailPage() {
       (data) => `Status updated to ${data.status_label}.`,
     ).then((result) => {
       if (result.ok) setStatusNote('');
+      return result;
     });
+
+  const submitStatus = () => {
+    // Resolved and closed both stop the conversation, so a mistake is hard to
+    // undo. Ask before either is applied; ordinary progress states save at once.
+    if (status === 'resolved' || status === 'closed') {
+      setConfirmStatus(true);
+      return;
+    }
+    applyStatus();
+  };
+
+  const confirmStatusChange = async () => {
+    const result = await applyStatus();
+    if (result.ok) setConfirmStatus(false);
+  };
 
   const applyPriority = async () => {
     if (!priorityReason.trim()) {
@@ -187,6 +205,31 @@ export default function ReportDetailPage() {
             <p className="muted" style={{ fontSize: 12, marginBottom: 14 }}>
               {(report.categories || []).map((category) => category.name).join(' · ')}
             </p>
+
+            {report.follow_up_of || report.follow_ups?.length ? (
+              <div className="follow-links">
+                {report.follow_up_of ? (
+                  <button
+                    type="button"
+                    className="link-button"
+                    onClick={() => navigate(`/reports/${report.follow_up_of.id}`)}
+                  >
+                    <Icon name="link" size={13} /> Follow-up of{' '}
+                    {report.follow_up_of.reference} · {report.follow_up_of.title}
+                  </button>
+                ) : null}
+                {(report.follow_ups || []).map((child) => (
+                  <button
+                    key={child.id}
+                    type="button"
+                    className="link-button"
+                    onClick={() => navigate(`/reports/${child.id}`)}
+                  >
+                    <Icon name="link" size={13} /> Follow-up {child.reference} · {child.title}
+                  </button>
+                ))}
+              </div>
+            ) : null}
             <p style={{ fontSize: 14, lineHeight: 1.65, whiteSpace: 'pre-wrap' }}>
               {report.description}
             </p>
@@ -429,7 +472,7 @@ export default function ReportDetailPage() {
                   <button
                     className="btn"
                     type="button"
-                    onClick={applyStatus}
+                    onClick={submitStatus}
                     disabled={busy || status === report.status}
                     style={{ marginTop: 10 }}
                   >
@@ -520,6 +563,19 @@ export default function ReportDetailPage() {
       {preview ? (
         <EvidencePreview attachment={preview} onClose={() => setPreview(null)} />
       ) : null}
+
+      <ConfirmDialog
+        open={confirmStatus}
+        title={status === 'closed' ? 'Close this report?' : 'Mark this report as resolved?'}
+        message={`The conversation will be closed, and the student cannot reply until the report is reopened. ${
+          statusNote.trim() ? `History note: “${statusNote.trim()}”.` : ''
+        }`}
+        confirmLabel={status === 'closed' ? 'Close report' : 'Mark resolved'}
+        tone={status === 'closed' ? 'danger' : 'primary'}
+        busy={busy}
+        onConfirm={confirmStatusChange}
+        onCancel={() => (busy ? null : setConfirmStatus(false))}
+      />
     </>
   );
 }

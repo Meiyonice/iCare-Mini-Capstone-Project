@@ -12,7 +12,17 @@ import Icon from './Icon';
  * counts shown here come from the same endpoint that builds the file, so the
  * "X of Y records" promise is the server's answer, not a guess.
  */
-export default function ExportDialog({ open, onClose, defaultKind = 'reports' }) {
+export default function ExportDialog({
+  open,
+  onClose,
+  defaultKind = 'reports',
+  // The screen the dialog was opened from passes its active period and search,
+  // so an export starts on the same rows the reader is looking at.
+  initialPeriod = 'this_month',
+  initialFrom = '',
+  initialTo = '',
+  initialSearch = '',
+}) {
   const [options, setOptions] = useState(null);
   const [error, setError] = useState('');
   const [preview, setPreview] = useState(null);
@@ -20,14 +30,16 @@ export default function ExportDialog({ open, onClose, defaultKind = 'reports' })
   const [downloading, setDownloading] = useState(false);
 
   const [kind, setKind] = useState(defaultKind);
-  const [period, setPeriod] = useState('this_month');
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
+  const [period, setPeriod] = useState(initialPeriod || 'this_month');
+  const [dateFrom, setDateFrom] = useState(initialFrom);
+  const [dateTo, setDateTo] = useState(initialTo);
   const [limit, setLimit] = useState('100');
   const [customLimit, setCustomLimit] = useState('');
   const [order, setOrder] = useState('newest');
   const [columns, setColumns] = useState([]);
-  const [filters, setFilters] = useState({});
+  const [filters, setFilters] = useState(
+    initialSearch ? { search: initialSearch } : {},
+  );
   const [fileFormat, setFileFormat] = useState('pdf');
 
   useEffect(() => {

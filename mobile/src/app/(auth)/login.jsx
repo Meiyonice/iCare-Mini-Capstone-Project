@@ -1,6 +1,14 @@
 import { Link, useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Keyboard,
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 
 import { BrandMark, ErrorBanner, Field, PrimaryButton, Reveal, ScreenBackground } from '../../components/ui';
 import { api } from '../../lib/api';
@@ -15,10 +23,25 @@ export default function LoginScreen() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const passwordRef = useRef(null);
   // Demonstration credentials. The backend only serves this list in demo mode
   // and answers 404 on a real deployment, so a released build can never show
   // accounts that are meant for a presentation.
   const [demo, setDemo] = useState(null);
+  // While the keyboard is open the screen shows a compact lockup, so the form
+  // and the error message never push the logo up into the dark band where a
+  // purple mark on purple artwork disappears.
+  const [keyboardOpen, setKeyboardOpen] = useState(false);
+  const { height } = useWindowDimensions();
+
+  useEffect(() => {
+    const show = Keyboard.addListener('keyboardDidShow', () => setKeyboardOpen(true));
+    const hide = Keyboard.addListener('keyboardDidHide', () => setKeyboardOpen(false));
+    return () => {
+      show.remove();
+      hide.remove();
+    };
+  }, []);
 
   useEffect(() => {
     let mounted = true;
@@ -62,24 +85,37 @@ export default function LoginScreen() {
   return (
     <ScreenBackground>
       <ScrollView
-        contentContainerStyle={styles.content}
+        style={styles.scroll}
+        contentContainerStyle={[
+          styles.content,
+          {
+            // Keeps the lockup clear of the dark band. It shrinks while the
+            // keyboard is open, where the shortest possible header matters.
+            paddingTop: keyboardOpen ? spacing.xl : Math.max(84, Math.round(height * 0.11)),
+          },
+        ]}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         {/* Staggered entrance: the screen assembles top to bottom instead of
             popping in on one frame, which is what a cold start looked like. */}
         <Reveal offset={18}>
-          <View style={styles.brand}>
-            <BrandMark size={76} />
-            <Text style={styles.wordmark}>iCare</Text>
-            <Text style={styles.tagline}>You Share, I Care</Text>
+          <View style={[styles.brand, keyboardOpen && styles.brandCompact]}>
+            <BrandMark size={keyboardOpen ? 44 : 76} />
+            <Text style={[styles.wordmark, keyboardOpen && styles.wordmarkCompact]}>iCare</Text>
+            {keyboardOpen ? null : (
+              <Text style={styles.tagline}>You Share, I Care</Text>
+            )}
           </View>
         </Reveal>
 
         <Reveal delay={90}>
-          <View style={styles.heading}>
-            <Text style={styles.title}>Welcome Back!</Text>
-            <Text style={styles.subtitle}>Log in to continue.</Text>
+          <View style={[styles.heading, keyboardOpen && styles.headingCompact]}>
+            <Text style={[styles.title, keyboardOpen && styles.titleCompact]}>
+              Welcome Back!
+            </Text>
+            {keyboardOpen ? null : <Text style={styles.subtitle}>Log in to continue.</Text>}
           </View>
         </Reveal>
 
@@ -94,9 +130,12 @@ export default function LoginScreen() {
               value={username}
               onChangeText={setUsername}
               testID="login-username"
+              returnKeyType="next"
+              onSubmitEditing={() => passwordRef.current?.focus()}
               compact
             />
             <Field
+              ref={passwordRef}
               icon="lock-closed-outline"
               label="Password"
               placeholder="Password"
@@ -105,6 +144,8 @@ export default function LoginScreen() {
               secure={!showPassword}
               onToggleSecure={() => setShowPassword((v) => !v)}
               testID="login-password"
+              returnKeyType="done"
+              onSubmitEditing={onSubmit}
               compact
             />
           </View>
@@ -124,7 +165,7 @@ export default function LoginScreen() {
           </Pressable>
         </Reveal>
 
-        {demo ? (
+        {demo && !keyboardOpen ? (
           <Reveal delay={255}>
             <View style={styles.demoCard}>
               <Text style={styles.demoTitle}>Demo student account</Text>
@@ -162,14 +203,17 @@ export default function LoginScreen() {
 }
 
 const styles = StyleSheet.create({
+  scroll: { flex: 1 },
   content: {
     flexGrow: 1,
     paddingHorizontal: 20,
-    // Clears the deep top band of the artwork, as in the reference screen.
-    paddingTop: 84,
     paddingBottom: spacing.xxxl,
   },
   brand: { alignItems: 'center', marginBottom: spacing.lg },
+  brandCompact: { marginBottom: spacing.sm },
+  wordmarkCompact: { fontSize: 30, marginTop: 0 },
+  headingCompact: { marginTop: 0, marginBottom: spacing.md },
+  titleCompact: { fontSize: 22 },
   wordmark: {
     fontSize: 52,
     fontFamily: fonts.bold,
@@ -238,13 +282,11 @@ const styles = StyleSheet.create({
     color: colors.brand700,
     fontFamily: fonts.semi,
     fontSize: 14,
-    textDecorationLine: 'underline',
   },
   footerText: { color: colors.textSecondary, fontFamily: fonts.regular, fontSize: 14 },
   footerLink: {
     color: colors.brand700,
     fontFamily: fonts.semi,
     fontSize: 14,
-    textDecorationLine: 'underline',
   },
 });

@@ -1,18 +1,13 @@
-import { useEffect, useRef } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
-import Animated, {
-  Easing,
-  interpolate,
-  useAnimatedStyle,
-  useReducedMotion,
-  useSharedValue,
-  withDelay,
-  withRepeat,
-  withSequence,
-  withSpring,
-  withTiming,
-} from 'react-native-reanimated';
-import Svg, { Defs, LinearGradient, Path, Rect, Stop } from 'react-native-svg';
+import { useId, useState } from 'react';
+import { Dimensions, Image, StyleSheet, useWindowDimensions, View } from 'react-native';
+import Svg, {
+  ClipPath,
+  Defs,
+  LinearGradient,
+  Path,
+  Rect,
+  Stop,
+} from 'react-native-svg';
 
 import campus from '../../assets/brand/school-campus.png';
 
@@ -20,458 +15,418 @@ import campus from '../../assets/brand/school-campus.png';
  * The shared, code-drawn screen background.
  *
  * Usage: `<ScreenBackground variant="auth">` in components/ui.jsx wraps any
- * screen. Three looks:
- *   splash  — dark field, the pale band across the top, the school drawing and
- *             the waves at the foot (the launch screen);
- *   auth    — the deep dark cap at the top (welcome, sign-in, verification,
- *             create account, home, profile, notifications, help);
- *   compact — the shallow cap (lists, forms and report screens).
- * The older names `app` and `app2` still work as aliases.
+ * screen. The looks are:
+ *   splash  — the dark launch field, the pale ribbon across the top, the school
+ *             drawing and the pale waves at the foot;
+ *   auth    — the deep dark arch at the top that steps into the lavender field
+ *             (welcome, sign-in, verification, create account, home);
+ *   compact — the same arch, compressed at the top (lists, forms, reports).
+ * `hero` is an alias of `auth`; the older `app`/`app2` names alias `compact`.
  *
- * Tuning:
- *   - a wave    — `d` (path), `fill`, `opacity`, `amp` (sideways travel as a
- *                 share of the screen width), `dur` (ms per pass) and `phase`
- *                 (where in the loop it starts);
- *   - a look    — `bgGradient` stops, `topVbH` (how tall the top band is) and
- *                 `edgeVignette` (the soft purple edge on the light looks);
- *   - the school drawing — `SchoolIllustration` (size, place, float).
+ * Every curve below was measured off the supplied 390 x 780 reference frames,
+ * point by point, not eyeballed. In particular the top artwork is NOT a single
+ * band: it is a twisted ribbon made of two faces — a dark face (#5A3597) and a
+ * light face (#906DBE) — that cross each other just right of centre. Drawing
+ * only the light face (as the earlier version did) is what made the top look
+ * unbalanced; the dark face is what gives the band its fold.
  *
- * Rules it keeps:
- *   - it sits behind the content, ignores touches, and never scrolls;
- *   - the top and the foot are separate layers, so each stays pinned to its own
- *     edge on a small phone, a tablet or a landscape window;
- *   - the opening move plays once per app run, so navigating never replays it;
- *   - motion freezes when the device asks for less motion.
+ * The compact screens are the same top art compressed to 38% of its height,
+ * which is how the reference frames relate to each other. The foot waves and
+ * the light field gradient are full height on every screen.
  */
 
 const VB_W = 390;
-const OVERSCAN = 1.28; // Extra width so horizontal wave drift never exposes edges
+const VB_H = 780;
 
 /* ------------------------------------------------------------------ */
-/*  Exact Figma Curve Paths (390-wide viewBox)                         */
+/*  Top artwork — the light face of the twisted ribbon                 */
 /* ------------------------------------------------------------------ */
 
-const BOTTOM_VB_H = 195;
-
-// Matches the sweeping left-to-right valley across all 3 Figma frames
-const BOTTOM_WAVES = [
-  // 1. Back translucent wave (high on left, dips deep right-of-center)
-  {
-    d: 'M -40 15 C 65 20, 145 145, 255 152 C 325 156, 375 122, 430 105 L 430 195 L -40 195 Z',
-    fill: '#A27CD6',
-    opacity: 0.55,
-    amp: 0.055,
-    dur: 8500,
-    phase: 0.1,
-  },
-  // 2. Mid light-lavender ribbon
-  {
-    d: 'M -40 48 C 55 32, 135 155, 245 168 C 315 175, 375 132, 430 116 L 430 195 L -40 195 Z',
-    fill: '#D3B5F2',
-    opacity: 0.95,
-    amp: 0.045,
-    dur: 10000,
-    phase: 0.45,
-  },
-  // 3. Foreground medium-purple wave
-  {
-    d: 'M -40 128 C 45 92, 125 172, 235 184 C 310 190, 365 148, 430 136 L 430 195 L -40 195 Z',
-    fill: '#9B73D1',
-    opacity: 1,
-    amp: 0.065,
-    dur: 7200,
-    phase: 0.8,
-  },
+const RIBBON_TOP = [
+  [0, 142], [20, 128], [40, 115], [60, 103], [80, 93], [100, 84],
+  [120, 78], [140, 73], [160, 70], [180, 68], [200, 68], [220, 69],
+  [240, 72], [260, 74], [280, 78], [300, 82], [320, 86], [340, 90],
+  [360, 94], [380, 98], [390, 99],
 ];
 
-const VARIANTS = {
-  splash: {
-    bgGradient: [
-      { offset: '0%', color: '#4B2B82' },
-      { offset: '55%', color: '#563391' },
-      { offset: '100%', color: '#4E2D87' },
-    ],
-    edgeVignette: false,
-    topVbH: 220,
-    top: [
-      // Subtle upper haze arch
-      {
-        d: 'M -40 145 C 65 75, 165 45, 255 62 C 325 75, 380 115, 430 140 L 430 0 L -40 0 Z',
-        fill: '#653FA6',
-        opacity: 0.45,
-        amp: 0.05,
-        dur: 9500,
-        phase: 0.2,
-      },
-      // Main translucent lavender swoosh ribbon
-      {
-        d: 'M -40 185 C 55 100, 155 62, 250 74 C 325 84, 380 112, 430 135 L 430 105 C 375 90, 315 74, 240 70 C 145 65, 50 112, -40 212 Z',
-        fill: '#B796E3',
-        opacity: 0.55,
-        amp: 0.06,
-        dur: 8000,
-        phase: 0.6,
-      },
-    ],
-    bottom: BOTTOM_WAVES,
-    school: true,
-  },
+const RIBBON_BOTTOM = [
+  [0, 190], [20, 176], [40, 161], [60, 148], [80, 135], [100, 123],
+  [120, 112], [140, 103], [160, 95], [180, 88], [200, 84], [220, 80],
+  [240, 79], [260, 80], [280, 82], [300, 87], [320, 95], [340, 104],
+  [360, 115], [380, 128], [390, 134],
+];
 
-  auth: {
-    bgGradient: [
-      { offset: '0%', color: '#C5A5E8' },
-      { offset: '35%', color: '#D7BDF3' },
-      { offset: '100%', color: '#DFC7F7' },
-    ],
-    edgeVignette: true,
-    topVbH: 185,
-    top: [
-      // Lower translucent highlight swoosh
-      {
-        d: 'M -40 180 C 60 110, 150 72, 235 76 C 315 80, 375 112, 430 142 L 430 0 L -40 0 Z',
-        fill: '#E5D1FA',
-        opacity: 0.5,
-        amp: 0.045,
-        dur: 9500,
-        phase: 0.25,
-      },
-      // Mid-tone lavender ribbon crossing behind the dark cap
-      {
-        d: 'M -40 142 C 65 82, 160 66, 255 78 C 325 88, 380 104, 430 116 L 430 0 L -40 0 Z',
-        fill: '#9772CD',
-        opacity: 0.75,
-        amp: 0.055,
-        dur: 8200,
-        phase: 0.65,
-      },
-      // Main dark purple convex arch cap
-      {
-        d: 'M -40 0 L 430 0 L 430 152 C 365 122, 295 74, 210 74 C 125 74, 45 118, -40 156 Z',
-        fill: '#482980',
-        opacity: 1,
-        amp: 0.035,
-        dur: 11000,
-        phase: 0,
-      },
-    ],
-    bottom: BOTTOM_WAVES,
-    school: false,
-  },
+/* The light face is itself two faces of the same twist. Measured off the
+   references, the band is bright #906DBE across the left and in the low-right
+   wedge, while a duller #8B69B7 panel covers the fold from x ~ 266 to x ~ 378.
+   That panel sits above a crease that runs just under y = 100 on the right and
+   dives down to the band's lower edge at its left end. Painting the band one
+   flat tone is what made the top look slightly off. */
+const DULL_FACE = [
+  [266, -20], [390, -20], [390, 97.7], [380, 97.7], [370, 98.9],
+  [355, 99.5], [335, 99.6], [332, 210], [278, 210], [274, 80.6],
+  [266, 75.4],
+];
 
-  // The home screen writes its greeting in white, so its cap is deeper than the
-  // other light screens and the words stay on the dark field.
-  hero: {
-    bgGradient: [
-      { offset: '0%', color: '#C5A5E8' },
-      { offset: '35%', color: '#D7BDF3' },
-      { offset: '100%', color: '#DFC7F7' },
-    ],
-    edgeVignette: true,
-    topVbH: 285,
-    top: [
-      {
-        d: 'M -40 280 C 60 210, 150 172, 235 176 C 315 180, 375 212, 430 242 L 430 0 L -40 0 Z',
-        fill: '#E5D1FA',
-        opacity: 0.5,
-        amp: 0.045,
-        dur: 9500,
-        phase: 0.25,
-      },
-      {
-        d: 'M -40 240 C 65 180, 160 166, 255 178 C 325 188, 380 204, 430 216 L 430 0 L -40 0 Z',
-        fill: '#9772CD',
-        opacity: 0.75,
-        amp: 0.055,
-        dur: 8200,
-        phase: 0.65,
-      },
-      {
-        d: 'M -40 0 L 430 0 L 430 272 C 365 250, 295 205, 210 205 C 125 205, 45 245, -40 272 Z',
-        fill: '#482980',
-        opacity: 1,
-        amp: 0.035,
-        dur: 11000,
-        phase: 0,
-      },
-    ],
-    bottom: BOTTOM_WAVES,
-    school: false,
-  },
+/* The splash frame tints the light face differently from the auth frame: the
+   band is the dull #8B6AB7 except where it catches the light (#906DBE) — along
+   its upper edge on the left, across the crossing at the fold, and in the
+   low-right wedge. The upper highlight is one continuous wedge: 8px thick at
+   the frame edge, 20px around x = 50, tapering to 2px by x = 200 before it
+   widens again through the fold. Modelling it as a single crease (rather than
+   separate patches) keeps the bright/dull boundary a smooth line with no notch
+   where the fold starts. */
+const SPLASH_EDGE_TOP = [
+  [0, 142], [20, 128], [40, 115], [60, 103], [80, 93], [100, 84],
+  [120, 78], [140, 73], [160, 70], [180, 68], [200, 68], [220, 69],
+  [240, 72], [260, 74], [268, 75.4],
+];
 
-  compact: {
-    bgGradient: [
-      { offset: '0%', color: '#C5A5E8' },
-      { offset: '35%', color: '#D7BDF3' },
-      { offset: '100%', color: '#DFC7F7' },
-    ],
-    edgeVignette: true,
-    topVbH: 95,
-    top: [
-      // Subtle lower highlight ribbon
-      {
-        d: 'M -40 82 C 70 48, 160 32, 245 34 C 320 36, 380 48, 430 58 L 430 0 L -40 0 Z',
-        fill: '#E5D1FA',
-        opacity: 0.45,
-        amp: 0.045,
-        dur: 9500,
-        phase: 0.25,
-      },
-      // Mid-tone lavender ribbon
-      {
-        d: 'M -40 62 C 75 36, 165 28, 255 34 C 325 38, 380 44, 430 48 L 430 0 L -40 0 Z',
-        fill: '#9772CD',
-        opacity: 0.75,
-        amp: 0.055,
-        dur: 8200,
-        phase: 0.65,
-      },
-      // Thin dark purple convex top bar
-      {
-        d: 'M -40 0 L 430 0 L 430 62 C 360 48, 285 30, 205 30 C 120 30, 45 48, -40 64 Z',
-        fill: '#482980',
-        opacity: 1,
-        amp: 0.035,
-        dur: 11000,
-        phase: 0,
-      },
-    ],
-    bottom: BOTTOM_WAVES,
-    school: false,
-  },
-};
+const SPLASH_EDGE_BOTTOM = [
+  [0, 150], [20, 144], [40, 135], [60, 123], [80, 111], [100, 99],
+  [120, 90], [140, 82], [160, 76], [180, 71], [200, 70], [220, 72],
+  [240, 77], [260, 82], [268, 87],
+];
 
-// One opening move per app run: every screen mounts its own background, and a
-// replay on each navigation reads as a flicker.
-let introPlayed = false;
+const SPLASH_WEDGE = [
+  [332, 100.2], [335, 99.6], [355, 99.5], [370, 98.9], [380, 97.7],
+  [390, 97.7], [390, 210], [332, 210],
+];
+
+/* The dark face of the same ribbon. It sits above the light face on the
+   left of the fold and below it on the right, with a sharp fin where the two
+   faces cross (x ~ 250-260). The light face is painted on top, so the parts
+   of this band hidden behind it never show. */
+const SHADOW_TOP = [
+  [0, 120], [20, 112], [40, 104], [60, 96], [80, 88], [100, 81],
+  [120, 74], [140, 68], [160, 62], [180, 57], [200, 55], [220, 57],
+  [240, 63], [250, 68], [260, 73], [270, 81], [280, 85], [300, 93],
+  [320, 98], [340, 105], [360, 116], [380, 129], [390, 136],
+];
+
+const SHADOW_BOTTOM = [
+  [0, 142], [20, 128], [40, 115], [60, 103], [80, 93], [100, 84],
+  [120, 78], [140, 73], [160, 70], [180, 68], [200, 68], [220, 69],
+  [240, 72], [250, 73], [254, 81], [260, 84], [270, 88], [280, 93],
+  [300, 103], [320, 114], [340, 123], [360, 131], [380, 138], [390, 141],
+];
+
+/* Where the dark top cap ends and the lavender field begins. */
+const BODY_TOP = [
+  [0, 150], [20, 144], [40, 135], [60, 123], [80, 111], [100, 100],
+  [120, 90], [140, 82], [160, 76], [180, 72], [200, 71], [220, 73],
+  [240, 78], [260, 85], [280, 95], [300, 105], [320, 115], [340, 125],
+  [360, 133], [380, 140], [390, 144],
+];
 
 /* ------------------------------------------------------------------ */
-/*  Animated Wave Layer                                                */
+/*  Foot waves — three stacked fills (medium, light, deep)             */
 /* ------------------------------------------------------------------ */
 
-function WaveLayer({ shape, vbH, screenW, edge, index, reduceMotion, playIntro }) {
-  // Scales height proportionally to screen width, clamped for tablets/landscape
-  const rawH = (vbH / VB_W) * screenW;
-  const h = Math.min(rawH, vbH * 1.35);
+const MED_TOP = [
+  [0, 626], [20, 632], [40, 641], [60, 655], [80, 673], [100, 693],
+  [120, 710], [140, 726], [160, 738], [180, 744], [200, 748], [220, 749],
+  [240, 748], [260, 745], [280, 740], [300, 733], [320, 725], [340, 717],
+  [360, 709], [380, 702], [390, 699],
+];
 
-  const drift = useSharedValue(shape.phase);
-  const intro = useSharedValue(0);
+const LIGHT_TOP = [
+  [0, 661], [20, 662], [40, 665], [60, 671], [80, 681], [100, 695],
+  [120, 711], [140, 726], [160, 742], [180, 750], [200, 757], [220, 760],
+  [240, 760], [260, 757], [280, 753], [300, 747], [320, 738], [340, 727],
+  [360, 717], [380, 710], [390, 709],
+];
 
-  useEffect(() => {
-    if (reduceMotion || !playIntro) {
-      intro.value = 1;
-    } else {
-      intro.value = withDelay(index * 100, withSpring(1, { damping: 18, stiffness: 75 }));
-    }
+const DEEP_TOP = [
+  [0, 739], [20, 732], [40, 729], [60, 729], [80, 733], [100, 740],
+  [120, 748], [140, 757], [160, 766], [180, 773], [200, 779], [220, 783],
+  [240, 784], [260, 779], [280, 774], [300, 766], [320, 756], [340, 746],
+  [360, 736], [380, 730], [390, 728],
+];
 
-    if (reduceMotion) return;
+/* ------------------------------------------------------------------ */
+/*  Path helpers                                                       */
+/* ------------------------------------------------------------------ */
 
-    drift.value = withRepeat(
-      withSequence(
-        withTiming(1, {
-          duration: shape.dur * (1 - shape.phase),
-          easing: Easing.inOut(Easing.sin),
-        }),
-        withTiming(0, {
-          duration: shape.dur,
-          easing: Easing.inOut(Easing.sin),
-        }),
-        withTiming(shape.phase, {
-          duration: shape.dur * shape.phase,
-          easing: Easing.inOut(Easing.sin),
-        }),
-      ),
-      -1,
-      false,
-    );
-  }, [reduceMotion, playIntro, index, shape.dur, shape.phase, drift, intro]);
-
-  // The dependency array is explicit: on web the Babel plugin may be skipped,
-  // and Reanimated then warns and would not react to a change.
-  const animatedStyle = useAnimatedStyle(() => {
-    const dx = interpolate(drift.value, [0, 1], [-shape.amp, shape.amp]) * screenW;
-    const dy = (edge === 'top' ? -1 : 1) * h * 0.35 * (1 - intro.value);
-
-    return {
-      opacity: interpolate(intro.value, [0, 1], [0, 1]),
-      transform: [{ translateX: dx }, { translateY: dy }],
-    };
-  }, [drift, intro, edge, h, screenW, shape.amp]);
-
-  return (
-    <Animated.View
-      pointerEvents="none"
-      style={[
-        styles.layer,
-        {
-          width: screenW * OVERSCAN,
-          height: h,
-          left: -screenW * ((OVERSCAN - 1) / 2),
-        },
-        edge === 'top' ? { top: 0 } : { bottom: 0 },
-        animatedStyle,
-      ]}
-    >
-      <Svg
-        width="100%"
-        height="100%"
-        viewBox={`0 0 ${VB_W} ${vbH}`}
-        preserveAspectRatio="none"
-      >
-        <Path d={shape.d} fill={shape.fill} fillOpacity={shape.opacity} />
-      </Svg>
-    </Animated.View>
-  );
+// Smooth open curve through the points (Catmull-Rom as cubic Béziers).
+function curve(points) {
+  const p = points;
+  let d = `M${p[0][0]} ${p[0][1]}`;
+  for (let i = 0; i < p.length - 1; i += 1) {
+    const p0 = p[i - 1] || p[i];
+    const p1 = p[i];
+    const p2 = p[i + 1];
+    const p3 = p[i + 2] || p[i + 1];
+    const c1x = p1[0] + (p2[0] - p0[0]) / 6;
+    const c1y = p1[1] + (p2[1] - p0[1]) / 6;
+    const c2x = p2[0] - (p3[0] - p1[0]) / 6;
+    const c2y = p2[1] - (p3[1] - p1[1]) / 6;
+    d +=
+      ` C${c1x.toFixed(2)} ${c1y.toFixed(2)}` +
+      ` ${c2x.toFixed(2)} ${c2y.toFixed(2)}` +
+      ` ${p2[0]} ${p2[1]}`;
+  }
+  return d;
 }
 
-/* ------------------------------------------------------------------ */
-/*  School Line-Art Illustration (Splash Variant Only)                 */
-/* ------------------------------------------------------------------ */
-
-function SchoolIllustration({ screenW, screenH, reduceMotion, playIntro }) {
-  const float = useSharedValue(0);
-  const appear = useSharedValue(0);
-
-  useEffect(() => {
-    if (reduceMotion) {
-      appear.value = 1;
-      return;
-    }
-
-    appear.value = playIntro ? withDelay(450, withTiming(1, { duration: 1000 })) : 1;
-    float.value = withRepeat(
-      withTiming(1, { duration: 4200, easing: Easing.inOut(Easing.sin) }),
-      -1,
-      true,
-    );
-  }, [reduceMotion, playIntro, appear, float]);
-
-  const animatedStyle = useAnimatedStyle(
-    () => ({
-      opacity: appear.value * 0.42,
-      transform: [
-        {
-          translateY: interpolate(float.value, [0, 1], [0, -5]) + (1 - appear.value) * 16,
-        },
-      ],
-    }),
-    [appear, float],
-  );
-
-  const imgWidth = Math.min(screenW * 0.58, 260);
-  const bottomOffset =
-    Math.min((BOTTOM_VB_H / VB_W) * screenW, BOTTOM_VB_H * 1.35) * 0.32;
-
-  return (
-    <Animated.Image
-      source={campus}
-      resizeMode="contain"
-      accessible={false}
-      style={[
-        {
-          position: 'absolute',
-          width: imgWidth,
-          height: imgWidth * 0.62,
-          right: screenW * 0.06,
-          bottom: Math.max(bottomOffset, screenH * 0.045),
-        },
-        animatedStyle,
-      ]}
-    />
-  );
+// The band between an upper and a lower curve (one ribbon face).
+function bandPath(upper, lower) {
+  const rev = lower.slice().reverse();
+  const rest = curve(rev).slice(curve(rev).indexOf('C'));
+  return `${curve(upper)} L${rev[0][0]} ${rev[0][1]} ${rest} Z`;
 }
 
+// The area above a curve, closed off the top edge (the dark cap / clip).
+function fillUp(lower, top = -20) {
+  const start = lower[0][0];
+  const end = lower[lower.length - 1][0];
+  return `${curve(lower)} L${end} ${top} L${start} ${top} Z`;
+}
+
+// The area below a curve, closed off the bottom edge (a foot wave).
+function fillDown(upper, bottom = VB_H + 20) {
+  const start = upper[0][0];
+  const end = upper[upper.length - 1][0];
+  return `${curve(upper)} L${end} ${bottom} L${start} ${bottom} Z`;
+}
+
+const scaleTop = (points, factor) => points.map(([x, y]) => [x, y * factor]);
+
+const medPath = fillDown(MED_TOP);
+const lightPath = fillDown(LIGHT_TOP);
+const deepPath = fillDown(DEEP_TOP);
+
 /* ------------------------------------------------------------------ */
-/*  Main Component                                                     */
+/*  Main component                                                     */
 /* ------------------------------------------------------------------ */
 
 export function WaveBackdrop({ variant = 'auth' }) {
   const { width, height } = useWindowDimensions();
-  const reduceMotion = useReducedMotion();
-  const name = variant === 'app' ? 'auth' : variant === 'app2' ? 'compact' : variant;
-  const cfg = VARIANTS[name] ?? VARIANTS.auth;
+  // The artwork is measured against the screen, not the window. On Android the
+  // window shrinks when the keyboard opens (softwareKeyboardLayoutMode:
+  // "resize"); sizing the drawing from it made the waves squash and the whole
+  // background jump. A frozen screen height keeps the art still, and the part
+  // behind the keyboard is simply covered.
+  const [firstHeight] = useState(height);
+  // The artwork is drawn to the whole display, not to the window. The window
+  // can stop above the phone's navigation bar, which left a plain lavender
+  // strip below the waves on every screen. The display height never changes,
+  // so this also keeps the art still when the keyboard opens.
+  const [screenHeight] = useState(() => {
+    const screen = Dimensions.get('screen');
+    return Number.isFinite(screen?.height) ? screen.height : 0;
+  });
+  const artHeight = Math.max(height, firstHeight || 0, screenHeight);
+  // SVG ids are document-global. During a screen transition both the outgoing
+  // and incoming background are mounted, so shared ids let one screen's defs
+  // paint the other (a visible band or stale fill). Make every instance unique.
+  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
+  const fieldId = `${uid}-field`;
+  const lightFaceId = `${uid}-lightFace`;
+  const aboveBodyId = `${uid}-aboveBody`;
+  const belowBodyId = `${uid}-belowBody`;
 
-  const playIntro = useRef(!introPlayed).current;
-  useEffect(() => {
-    introPlayed = true;
-  }, []);
+  const name =
+    variant === 'splash'
+      ? 'splash'
+      : variant === 'compact' || variant === 'app2'
+        ? 'compact'
+        : 'auth';
+  const isSplash = name === 'splash';
+  const compressed = name === 'compact';
+
+  // The compact screens are the same top art at 38% height. The foot waves
+  // and the field gradient are not compressed.
+  const topFactor = compressed ? 0.38 : 1;
+  const bodyTop = scaleTop(BODY_TOP, topFactor);
+
+  // On the splash frame the dark face ends on its own measured lower edge.
+  // On the light frames the body clip cuts it, so its bottom is pushed just
+  // past the body edge; otherwise its real bottom leaves a 1-2px sliver of the
+  // dark cap (#512D8C) between the ribbon and the field, which reads as a seam.
+  const darkBottom = isSplash
+    ? scaleTop(SHADOW_BOTTOM, topFactor)
+    : bodyTop.map(([x, y]) => [x, y + 8]);
+  const darkPath = bandPath(scaleTop(SHADOW_TOP, topFactor), darkBottom);
+  const lightPathTop = bandPath(
+    scaleTop(RIBBON_TOP, topFactor),
+    scaleTop(RIBBON_BOTTOM, topFactor),
+  );
+  const polyPath = (points) =>
+    `M${points
+      .map(([x, y]) => `${x} ${(y * topFactor).toFixed(2)}`)
+      .join(' L')} Z`;
+  const dullPath = polyPath(DULL_FACE);
+  const splashEdgePath = bandPath(
+    scaleTop(SPLASH_EDGE_TOP, topFactor),
+    scaleTop(SPLASH_EDGE_BOTTOM, topFactor),
+  );
+  const splashBrightPath = `${polyPath(SPLASH_WEDGE)} ${splashEdgePath}`;
+  const bodyClip = fillUp(bodyTop);
+  const bodyFill = fillDown(bodyTop);
+
+  // The school drawing sits just above the foot waves, slightly right of
+  // centre, as in the reference: content spans x 146-358, top 588, base 702.
+  const schoolW = width * 0.5507;
+  const schoolH = schoolW * (145 / 240);
+  const schoolRight = width * 0.0795;
+  const schoolBottom = artHeight * (73.9 / 780);
 
   return (
-    <View style={styles.root} pointerEvents="none" accessible={false}>
-      {/* 1. Full-screen base gradient */}
-      <Svg style={StyleSheet.absoluteFill} width="100%" height="100%">
+    <View
+      style={[
+        styles.root,
+        { height: artHeight, backgroundColor: isSplash ? '#512D8C' : '#D3B4F0' },
+      ]}
+      pointerEvents="none"
+      accessible={false}
+    >
+      {/* Field + top artwork, in one coordinate space. */}
+      <Svg
+        style={StyleSheet.absoluteFill}
+        width="100%"
+        height="100%"
+        viewBox={`0 0 ${VB_W} ${VB_H}`}
+        preserveAspectRatio="none"
+      >
         <Defs>
-          <LinearGradient id="baseBg" x1="0" y1="0" x2="0" y2="1">
-            {cfg.bgGradient.map((stop) => (
-              <Stop key={stop.offset} offset={stop.offset} stopColor={stop.color} />
-            ))}
-          </LinearGradient>
+          {isSplash ? (
+            <LinearGradient id={fieldId} x1="0" y1="0" x2="0" y2="1">
+              <Stop offset="0%" stopColor="#512D8C" />
+              <Stop offset="26%" stopColor="#54318F" />
+              <Stop offset="38%" stopColor="#563191" />
+              <Stop offset="51%" stopColor="#5A3495" />
+              <Stop offset="64%" stopColor="#5D3797" />
+              <Stop offset="80%" stopColor="#623C9C" />
+              <Stop offset="100%" stopColor="#6640A1" />
+            </LinearGradient>
+          ) : (
+            <LinearGradient
+              id={fieldId}
+              x1="0"
+              y1="0"
+              x2="0"
+              y2={VB_H}
+              gradientUnits="userSpaceOnUse"
+            >
+              <Stop offset="0%" stopColor="#C9A9EA" />
+              <Stop offset="3%" stopColor="#CBAAEB" />
+              <Stop offset="5%" stopColor="#CCABEB" />
+              <Stop offset="8%" stopColor="#CDADEC" />
+              <Stop offset="10%" stopColor="#CEADED" />
+              <Stop offset="13%" stopColor="#D0B0EE" />
+              <Stop offset="15.5%" stopColor="#D1B2EE" />
+              <Stop offset="19.2%" stopColor="#D3B4F0" />
+              <Stop offset="23%" stopColor="#D5B7F1" />
+              <Stop offset="28%" stopColor="#D8BAF3" />
+              <Stop offset="33.3%" stopColor="#DABEF4" />
+              <Stop offset="38.5%" stopColor="#DDC1F6" />
+              <Stop offset="45%" stopColor="#E0C6F8" />
+              <Stop offset="51%" stopColor="#E2C8F9" />
+              <Stop offset="58%" stopColor="#DFC4F8" />
+              <Stop offset="64%" stopColor="#DCC0F6" />
+              <Stop offset="70.5%" stopColor="#D9BCF4" />
+              <Stop offset="77%" stopColor="#D7B9F3" />
+              <Stop offset="83%" stopColor="#D3B4F0" />
+              <Stop offset="87%" stopColor="#D2B2F0" />
+              <Stop offset="90%" stopColor="#D0B0EE" />
+              <Stop offset="92.5%" stopColor="#CFAEED" />
+              <Stop offset="95%" stopColor="#CEADED" />
+              <Stop offset="100%" stopColor="#CCAAEB" />
+            </LinearGradient>
+          )}
 
-          {/* Subtle left/right purple border shading seen in Figma light frames */}
-          <LinearGradient id="sideGlow" x1="0" y1="0" x2="1" y2="0">
-            <Stop offset="0%" stopColor="#8E67C7" stopOpacity="0.28" />
-            <Stop offset="4%" stopColor="#8E67C7" stopOpacity="0" />
-            <Stop offset="96%" stopColor="#8E67C7" stopOpacity="0" />
-            <Stop offset="100%" stopColor="#8E67C7" stopOpacity="0.28" />
-          </LinearGradient>
+          <ClipPath id={lightFaceId}>
+            <Path d={lightPathTop} />
+          </ClipPath>
+
+          {!isSplash && (
+            <>
+              <ClipPath id={aboveBodyId}>
+                <Path d={bodyClip} />
+              </ClipPath>
+              <ClipPath id={belowBodyId}>
+                <Path d={bodyFill} />
+              </ClipPath>
+            </>
+          )}
         </Defs>
 
-        <Rect width="100%" height="100%" fill="url(#baseBg)" />
-        {cfg.edgeVignette && <Rect width="100%" height="100%" fill="url(#sideGlow)" />}
+        <Rect width={VB_W} height={VB_H} fill={`url(#${fieldId})`} />
+
+        {/* Dark cap on the light screens; the twisted ribbon rides on it. */}
+        {!isSplash && <Path d={bodyClip} fill="#512D8C" />}
+
+        {/* Dark face of the ribbon first, then the light face on top; the
+            light face is what hides the dark face at the fold. */}
+        <Path
+          d={darkPath}
+          fill="#5A3597"
+          clipPath={isSplash ? undefined : `url(#${aboveBodyId})`}
+        />
+        <Path
+          d={lightPathTop}
+          fill={isSplash ? '#8B6AB7' : '#906DBE'}
+          clipPath={isSplash ? undefined : `url(#${aboveBodyId})`}
+        />
+        {isSplash ? (
+          <Path d={splashBrightPath} fill="#906DBE" clipPath={`url(#${lightFaceId})`} />
+        ) : (
+          <Path d={dullPath} fill="#8B69B7" clipPath={`url(#${lightFaceId})`} />
+        )}
+
+        {/* The pale under-ribbon band is the part of the light ribbon that
+            falls below the body edge. Because the ribbon's lower edge meets
+            the body edge around x = 250, it tapers out on its own; drawing it
+            only there keeps the right-hand fold from picking up a ledge. */}
+        {!isSplash && (
+          <Path
+            d={lightPathTop}
+            fill="#D9BCF4"
+            fillOpacity={0.65}
+            clipPath={`url(#${belowBodyId})`}
+          />
+        )}
       </Svg>
 
-      {/* 2. Top waves */}
-      {cfg.top.map((shape, index) => (
-        <WaveLayer
-          key={`top-${name}-${index}`}
-          shape={shape}
-          vbH={cfg.topVbH}
-          screenW={width}
-          edge="top"
-          index={index}
-          reduceMotion={reduceMotion}
-          playIntro={playIntro}
-        />
-      ))}
-
-      {/* 3. School building outline (sits behind bottom waves on Splash) */}
-      {cfg.school && (
-        <SchoolIllustration
-          screenW={width}
-          screenH={height}
-          reduceMotion={reduceMotion}
-          playIntro={playIntro}
+      {isSplash && (
+        <Image
+          source={campus}
+          resizeMode="contain"
+          accessible={false}
+          style={{
+            position: 'absolute',
+            width: schoolW,
+            height: schoolH,
+            right: schoolRight,
+            bottom: schoolBottom,
+          }}
         />
       )}
 
-      {/* 4. Bottom waves */}
-      {cfg.bottom.map((shape, index) => (
-        <WaveLayer
-          key={`bottom-${name}-${index}`}
-          shape={shape}
-          vbH={BOTTOM_VB_H}
-          screenW={width}
-          edge="bottom"
-          index={index}
-          reduceMotion={reduceMotion}
-          playIntro={playIntro}
-        />
-      ))}
+      {/* Foot waves. Drawn over the school so the pale band crosses its base. */}
+      <Svg
+        style={StyleSheet.absoluteFill}
+        width="100%"
+        height="100%"
+        viewBox={`0 0 ${VB_W} ${VB_H}`}
+        preserveAspectRatio="none"
+      >
+        <Path d={medPath} fill={isSplash ? '#7D52B5' : '#B58CDE'} />
+        <Path d={lightPath} fill={isSplash ? '#CCA6EA' : '#D3AEEF'} />
+        <Path d={deepPath} fill={isSplash ? '#9E75CD' : '#A177CF'} />
+      </Svg>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  // Absolute fill: the screen's own content is drawn on top by ScreenBackground.
   root: {
     position: 'absolute',
     top: 0,
     left: 0,
     right: 0,
-    bottom: 0,
+    // No bottom: the height above holds the artwork at its original size.
     overflow: 'hidden',
-    backgroundColor: '#482980',
-  },
-  layer: {
-    position: 'absolute',
   },
 });

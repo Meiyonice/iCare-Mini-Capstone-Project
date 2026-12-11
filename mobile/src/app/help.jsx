@@ -6,9 +6,10 @@ import { ScreenBackground, TopBar } from '../components/ui';
 import { colors, fonts, radii, spacing } from '../theme/tokens';
 
 const STEPS = [
-  ['Submit', 'Choose confidential or anonymous, add tags, describe what happened and attach evidence if it helps.'],
-  ['Route', 'The tags decide the office that receives it. Choosing “staff involved” sends it to the Dean’s Office.'],
-  ['Track', 'The status timeline and the conversation in the report show every step the office takes.'],
+  ['Submit', 'Choose confidential or anonymous, pick the topics, describe what happened and attach evidence if it helps. Audio, photos and videos are accepted.'],
+  ['Route', 'The topics decide the office that receives it. “Teacher or Personnel Concerns” sends the report to the Dean’s Office.'],
+  ['Talk', 'Open the report and use the Conversation tab to reply. Every message reaches the office handling the case.'],
+  ['Track', 'The Progress timeline shows each status change, with a plain explanation of what it means.'],
 ];
 
 const STATUSES = [
@@ -20,27 +21,23 @@ const STATUSES = [
   ['Closed', 'The case is closed; the conversation stays readable as a record.'],
 ];
 
-const FAQ = [
-  [
-    'Can anyone find out who sent an anonymous report?',
-    'No. An anonymous report carries no name, Account ID or Student ID in any staff screen, notification or export. If staff need to reply, they answer inside the report conversation.',
-  ],
-  [
-    'Which office receives my report?',
-    'The tags you pick decide that. Each tag belongs to one or two offices, and the first office for your first tag takes responsibility.',
-  ],
-  [
-    'Who can read my name?',
-    'Only the office handling a confidential report, and administrators. A coordinating office sees that a student reported but not who.',
-  ],
-  [
-    'How do I follow up?',
-    'Open the report and use its conversation. Every message reaches the office handling the case, and you are notified when the status changes.',
-  ],
-  [
-    'What do I do if I cannot sign in?',
-    'Use Forgot password on the sign-in screen. It verifies your Student ID against the school record and lets you set a new password.',
-  ],
+const TALK = [
+  ['Reply in the report', 'Open My Reports, choose the report, then open the Conversation tab. The office that handles the case reads it there.'],
+  ['You are told about replies', 'A new reply, a status change or a question for you appears under Updates, and the bell on Home shows a count.'],
+  ['Add more information later', 'Send another message in the same conversation. You do not need a new report for a detail that belongs to the same concern.'],
+];
+
+const FOLLOW_UP = [
+  ['When the report is still open', 'Use the Conversation tab. A message keeps everything in one place.'],
+  ['When it is Resolved or Closed', 'Open the report and choose “Submit a follow-up report”. The new report is linked to the earlier one, so the office sees both.'],
+  ['When you start a new report', 'On Submit a Concern you can link it to an earlier report under “Related to an earlier report?”. Linking is always optional.'],
+];
+
+const TROUBLE = [
+  ['A report or reply will not send', 'Check the Wi-Fi connection, then try again. If the message says the server cannot be reached, the school system is probably offline.'],
+  ['The evidence will not attach', 'Each file must be 10 MB or smaller, and must be a photo, a video, a recording or a PDF.'],
+  ['You cannot sign in', 'Use Forgot password on the sign-in screen. It checks your Student ID against the school record, then lets you set a new password.'],
+  ['Something else is wrong', 'Ask an iCare administrator at your school, or mention it in the report conversation so the office handling your case knows.'],
 ];
 
 export default function HelpScreen() {
@@ -94,34 +91,45 @@ export default function HelpScreen() {
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Frequently asked questions</Text>
-          {FAQ.map(([question, answer]) => {
-            const expanded = open === question;
-            return (
-              <View key={question} style={styles.faq}>
-                <Pressable
-                  onPress={() => setOpen(expanded ? '' : question)}
-                  accessibilityRole="button"
-                  accessibilityState={{ expanded }}
-                  accessibilityLabel={question}
-                >
-                  <Text style={styles.faqQuestion}>
-                    {question} {expanded ? '–' : '+'}
-                  </Text>
-                </Pressable>
-                {expanded ? <Text style={styles.body}>{answer}</Text> : null}
-              </View>
-            );
-          })}
+          <Text style={styles.cardTitle}>Talking with school personnel</Text>
+          {TALK.map(([title, body]) => (
+            <View key={title} style={styles.statusRow}>
+              <Text style={styles.statusLabel}>{title}</Text>
+              <Text style={styles.body}>{body}</Text>
+            </View>
+          ))}
         </View>
 
         <View style={styles.card}>
-          <Text style={styles.cardTitle}>Need more help?</Text>
-          <Text style={styles.body}>
-            For a problem with a report, reply in the report’s conversation so the message
-            reaches the office handling it. For a problem with your account, contact an iCare
-            administrator.
-          </Text>
+          <Text style={styles.cardTitle}>Following up on a report</Text>
+          {FOLLOW_UP.map(([title, body]) => (
+            <View key={title} style={styles.statusRow}>
+              <Text style={styles.statusLabel}>{title}</Text>
+              <Text style={styles.body}>{body}</Text>
+            </View>
+          ))}
+        </View>
+
+        <View style={styles.card}>
+          <Text style={styles.cardTitle}>If something goes wrong</Text>
+          {TROUBLE.map(([title, body]) => {
+            const expanded = open === title;
+            return (
+              <View key={title} style={styles.faq}>
+                <Pressable
+                  onPress={() => setOpen(expanded ? '' : title)}
+                  accessibilityRole="button"
+                  accessibilityState={{ expanded }}
+                  accessibilityLabel={title}
+                >
+                  <Text style={styles.faqQuestion}>
+                    {title} {expanded ? '–' : '+'}
+                  </Text>
+                </Pressable>
+                {expanded ? <Text style={styles.body}>{body}</Text> : null}
+              </View>
+            );
+          })}
         </View>
       </ScrollView>
     </ScreenBackground>

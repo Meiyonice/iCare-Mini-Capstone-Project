@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AppDialog } from '../../components/dialog';
 import { PrimaryButton, ScreenBackground } from '../../components/ui';
 import { useAuth } from '../../lib/auth';
 import { formatDate, initials } from '../../lib/format';
@@ -19,44 +20,27 @@ export default function ProfileScreen() {
   const router = useRouter();
   const { user, signOut } = useAuth();
   const [busy, setBusy] = useState(false);
+  // One dialog at a time: null, 'logout' or 'settings'.
+  const [dialog, setDialog] = useState(null);
 
   const accessState = user?.access_state || 'active';
   const accessLabel = ACCESS_LABEL[accessState] || ACCESS_LABEL.active;
   const isEnded = accessState === 'expired' || accessState === 'disabled';
 
-  const onSignOut = () => {
-    Alert.alert('Log out', 'Are you sure you want to log out of iCare?', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Log out',
-        style: 'destructive',
-        onPress: async () => {
-          setBusy(true);
-          await signOut();
-          setBusy(false);
-          router.replace('/(auth)/login');
-        },
-      },
-    ]);
+  const confirmSignOut = async () => {
+    setBusy(true);
+    await signOut();
+    setBusy(false);
+    setDialog(null);
+    router.replace('/(auth)/login');
   };
 
-  const onAccountSettings = () => {
-    Alert.alert(
-      'Account settings',
-      'Your iCare account comes from your school record. Contact your school staff to change your name or Student ID. To change your password, use Change Password below.',
-    );
-  };
+  const onAccountSettings = () => setDialog('settings');
 
-  // Help has its own screen now: the alert could not hold the status meanings,
-  // the anonymity rules and the FAQ without becoming unreadable.
+  // Help and About have their own screens: the alerts could not hold the
+  // status meanings, the anonymity rules and the version details.
   const onHelp = () => router.push('/help');
-
-  const onAbout = () => {
-    Alert.alert(
-      'About iCare',
-      'You Share, I Care.\n\nA confidential channel for students to report concerns to authorized school staff.\n\nMini-capstone build 1.0',
-    );
-  };
+  const onAbout = () => router.push('/about');
 
   const rows = [
     { key: 'settings', icon: 'settings-outline', label: 'Account Settings', onPress: onAccountSettings },
@@ -71,7 +55,7 @@ export default function ProfileScreen() {
     {
       key: 'notifications',
       icon: 'notifications-outline',
-      label: 'Notifications',
+      label: 'Updates',
       onPress: () => router.push('/(tabs)/messages'),
     },
     { key: 'help', icon: 'help-circle-outline', label: 'Help & Support', onPress: onHelp },
@@ -80,20 +64,27 @@ export default function ProfileScreen() {
 
   return (
     <ScreenBackground>
-      <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Profile</Text>
-          <Pressable
-            style={styles.gear}
-            onPress={onAccountSettings}
-            hitSlop={8}
-            accessibilityRole="button"
-            accessibilityLabel="Account settings"
-          >
-            <Ionicons name="settings-outline" size={22} color={colors.white} />
-          </Pressable>
-        </View>
+      {/* The title stays put. Only the body scrolls, and on a normal phone the
+          body is short enough that it does not scroll at all. */}
+      <View style={styles.header}>
+        <Text style={styles.title}>Profile</Text>
+        <Pressable
+          style={styles.gear}
+          onPress={onAccountSettings}
+          hitSlop={8}
+          accessibilityRole="button"
+          accessibilityLabel="Account settings"
+        >
+          <Ionicons name="settings-outline" size={22} color={colors.white} />
+        </Pressable>
+      </View>
 
+      {/* bounces: a short phone can still scroll, but the list does not bounce. */}
+      <ScrollView
+        contentContainerStyle={styles.content}
+        showsVerticalScrollIndicator={false}
+        bounces={false}
+      >
         <View style={styles.identity}>
           <View style={styles.avatarWrap}>
             <View style={styles.avatar}>
@@ -141,8 +132,31 @@ export default function ProfileScreen() {
           ))}
         </View>
 
-        <PrimaryButton label="Log Out" onPress={onSignOut} loading={busy} />
+        <PrimaryButton label="Log Out" onPress={() => setDialog('logout')} loading={busy} />
       </ScrollView>
+
+      <AppDialog
+        visible={dialog === 'logout'}
+        icon="log-out-outline"
+        tone="danger"
+        title="Log out of iCare?"
+        message="Your reports and messages stay in iCare. You will need your account details to sign in again."
+        cancelLabel="Cancel"
+        confirmLabel="Log out"
+        confirmLoading={busy}
+        onCancel={() => setDialog(null)}
+        onConfirm={confirmSignOut}
+      />
+
+      <AppDialog
+        visible={dialog === 'settings'}
+        icon="settings-outline"
+        title="Account settings"
+        message="Your iCare account comes from your school record. Contact your school staff to change your name or Student ID. To change your password, use Change Password."
+        confirmLabel="OK"
+        onConfirm={() => setDialog(null)}
+        onCancel={() => setDialog(null)}
+      />
     </ScreenBackground>
   );
 }
@@ -150,12 +164,19 @@ export default function ProfileScreen() {
 const styles = StyleSheet.create({
   // On the artwork's purple band, like the greeting on Home.
   content: {
+    flexGrow: 1,
+    paddingHorizontal: spacing.xl,
+    paddingBottom: layout.tabBarHeight + spacing.md,
+  },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
     paddingTop: spacing.lg,
-    paddingBottom: layout.tabBarHeight + spacing.lg,
+    paddingBottom: spacing.sm,
   },
-  header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  title: { fontSize: 26, fontFamily: fonts.bold, color: colors.white },
+  title: { fontSize: 24, fontFamily: fonts.bold, color: colors.white },
   gear: {
     width: 40,
     height: 40,
@@ -164,26 +185,26 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  identity: { alignItems: 'center', marginTop: spacing.xxl, marginBottom: spacing.xl },
-  avatarWrap: { width: 104, height: 104 },
+  identity: { alignItems: 'center', marginTop: spacing.md, marginBottom: spacing.lg },
+  avatarWrap: { width: 88, height: 88 },
   avatar: {
-    width: 104,
-    height: 104,
-    borderRadius: 52,
+    width: 88,
+    height: 88,
+    borderRadius: 44,
     borderWidth: 3,
     borderColor: 'rgba(255,255,255,0.85)',
     backgroundColor: colors.brand700,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  avatarText: { color: colors.white, fontSize: 34, fontFamily: fonts.bold },
+  avatarText: { color: colors.white, fontSize: 30, fontFamily: fonts.bold },
   verified: {
     position: 'absolute',
-    right: 2,
-    bottom: 4,
-    width: 26,
-    height: 26,
-    borderRadius: 13,
+    right: 0,
+    bottom: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
     backgroundColor: colors.brand700,
     borderWidth: 2,
     borderColor: colors.white,
@@ -191,8 +212,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   name: {
-    marginTop: spacing.md,
-    fontSize: 21,
+    marginTop: spacing.sm,
+    fontSize: 20,
     fontFamily: fonts.bold,
     color: colors.textPrimary,
     textAlign: 'center',
@@ -222,7 +243,7 @@ const styles = StyleSheet.create({
   menu: {
     backgroundColor: colors.surface,
     borderRadius: radii.card,
-    marginBottom: spacing.xl,
+    marginBottom: spacing.lg,
     overflow: 'hidden',
     ...shadow.card,
   },
@@ -231,7 +252,7 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: spacing.md,
     paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.lg,
+    paddingVertical: 13,
   },
   rowDivider: { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: colors.lav400 },
   rowPressed: { backgroundColor: 'rgba(92,53,152,0.06)' },

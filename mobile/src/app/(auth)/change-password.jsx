@@ -1,7 +1,8 @@
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
-import { Alert, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { AppDialog } from '../../components/dialog';
 import PasswordChecklist from '../../components/PasswordChecklist';
 import {
   BrandMark,
@@ -30,9 +31,12 @@ export default function ChangePasswordScreen() {
   const [current, setCurrent] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
+  const [showCurrent, setShowCurrent] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirm, setShowConfirm] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [changed, setChanged] = useState(false);
 
   const onSubmit = async () => {
     setError('');
@@ -66,16 +70,17 @@ export default function ChangePasswordScreen() {
     // new one instead of carrying on with a session the student no longer
     // thinks of as protected.
     await signOut();
-    router.replace('/(auth)/login');
-    Alert.alert('Password changed', 'Sign in again with your new password.');
+    setChanged(true);
   };
 
   return (
     <ScreenBackground>
       <TopBar title="" onBack={() => router.back()} />
       <ScrollView
+        style={styles.scroll}
         contentContainerStyle={styles.content}
         keyboardShouldPersistTaps="handled"
+        keyboardDismissMode="on-drag"
         showsVerticalScrollIndicator={false}
       >
         <View style={styles.brand}>
@@ -93,30 +98,36 @@ export default function ChangePasswordScreen() {
           <Field
             icon="lock-closed-outline"
             label="Current password"
+            placeholder="Current password"
             value={current}
             onChangeText={setCurrent}
-            secure={!showPassword}
-            onToggleSecure={() => setShowPassword((v) => !v)}
+            secure={!showCurrent}
+            onToggleSecure={() => setShowCurrent((v) => !v)}
             testID="change-current-password"
+            compact
           />
           <Field
             icon="lock-closed-outline"
             label="New password"
+            placeholder="New password"
             value={password}
             onChangeText={setPassword}
             secure={!showPassword}
             onToggleSecure={() => setShowPassword((v) => !v)}
             testID="change-new-password"
+            compact
           />
           <PasswordChecklist value={password} />
           <Field
             icon="lock-closed-outline"
             label="Confirm new password"
+            placeholder="Confirm password"
             value={confirm}
             onChangeText={setConfirm}
-            secure={!showPassword}
-            onToggleSecure={() => setShowPassword((v) => !v)}
+            secure={!showConfirm}
+            onToggleSecure={() => setShowConfirm((v) => !v)}
             testID="change-confirm-password"
+            compact
           />
         </View>
 
@@ -127,11 +138,22 @@ export default function ChangePasswordScreen() {
           will sign in again on this phone afterwards.
         </Text>
       </ScrollView>
+
+      <AppDialog
+        visible={changed}
+        icon="checkmark-circle"
+        title="Password changed"
+        message="Sign in again with your new password."
+        confirmLabel="Sign in"
+        onConfirm={() => router.replace('/(auth)/login')}
+        onCancel={() => router.replace('/(auth)/login')}
+      />
     </ScreenBackground>
   );
 }
 
 const styles = StyleSheet.create({
+  scroll: { flex: 1 },
   content: { flexGrow: 1, paddingHorizontal: 20, paddingBottom: spacing.xxxl },
   brand: { alignItems: 'center', marginBottom: spacing.md },
   title: {

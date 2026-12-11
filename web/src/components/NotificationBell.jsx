@@ -74,8 +74,13 @@ export default function NotificationBell() {
     }
     setOpen(false);
     if (item.report && item.can_open === false) return;
-    if (item.target) navigate(item.target);
-    else if (item.announcement_id) navigate(`/announcements/${item.announcement_id}`);
+    // Open exactly what the notice points at. An empty target means the report
+    // was deleted, so the bell stays put instead of jumping to Account.
+    if (item.target) {
+      navigate(item.target);
+      return;
+    }
+    if (item.announcement_id) navigate(`/announcements/${item.announcement_id}`);
     else if (item.report) navigate(`/reports/${item.report}`);
   };
 

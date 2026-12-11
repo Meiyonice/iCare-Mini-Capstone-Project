@@ -246,6 +246,20 @@ class AccountLifecycleTests(APITestCase):
         self.assertRegex(response.data["username"], r"^STF-\d{4}-\d{4}$")
         self.assertTrue(User.objects.filter(username=response.data["username"]).exists())
 
+    def test_omitted_role_creates_personnel_not_student(self):
+        response = self.client.post(
+            "/api/manage/users/",
+            {
+                "full_name": "No Role Given",
+                "department": "GUIDANCE",
+                "password": "StrongPass!2026",
+            },
+            format="json",
+        )
+        self.assertEqual(response.status_code, 201)
+        created = User.objects.get(username=response.data["username"])
+        self.assertEqual(created.role, Role.PERSONNEL)
+
     def test_duplicate_account_id_is_rejected(self):
         response = self.client.post(
             "/api/manage/users/",
@@ -753,3 +767,31 @@ class NotificationTargetTests(TestCase):
             self.target_for(kind=Notification.Kind.ACCESS_EXPIRING),
             "/account",
         )
+
+
+class LostNotificationTargetTests(TestCase):
+    """A report notice whose report is gone has no destination, not Account."""
+
+    def test_deleted_report_notice_returns_an_empty_target(self):
+        from accounts.serializers_manage import NotificationSerializer
+        from reports.models import Report, ReportType
+
+        student = make_user("student.lost", role=Role.STUDENT)
+        report = Report.objects.create(
+            report_type=ReportType.ANONYMOUS,
+            title="A concern that will be removed",
+            description="A detailed description of the concern for testing.",
+            submitted_by=student,
+            owning_department="OSAS",
+        )
+        notification = Notification.objects.create(
+            user=student,
+            kind=Notification.Kind.NEW_REPORT,
+            title="New report",
+            report=report,
+        )
+        report.delete()
+        notification.refresh_from_db()
+        data = NotificationSerializer(notification).data
+        self.assertEqual(data["target"], "")
+        self.assertFalse(data["can_open"])

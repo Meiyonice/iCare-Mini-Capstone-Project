@@ -13,9 +13,11 @@ The rules these tests pin down:
 import io
 import shutil
 import tempfile
+from datetime import timedelta
 
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from django.utils import timezone
 from PIL import Image
 from rest_framework.test import APITestCase
 
@@ -515,3 +517,76 @@ class CategoryCatalogTests(APITestCase):
             "Gender and Development (GAD) Office",
         )
         self.assertTrue(all(row["departments"] for row in response.data))
+
+
+class DashboardFilterTests(APITestCase):
+    """The dashboard cards must open exactly the reports they counted."""
+
+    def setUp(self):
+        self.bullying = Category.objects.get(slug="bullying")
+        self.student = make_user("2023-00101", Role.STUDENT, full_name="Ana Reyes")
+        self.guidance = make_user("STF-2026-0001", Role.PERSONNEL, "GUIDANCE", "Guidance One")
+
+    def _staff_list(self, query):
+        self.client.force_authenticate(user=self.guidance)
+        response = self.client.get(f"/api/reports/staff/?{query}")
+        self.assertEqual(response.status_code, 200)
+        return {row["id"] for row in response.data["results"]}
+
+    def test_awaiting_reply_matches_unread_student_message(self):
+        waiting = make_report(self.student, self.bullying)
+        answered = make_report(self.student, self.bullying)
+        ReportMessage.objects.create(
+            report=waiting,
+            sender=self.student,
+            sender_role=SenderRole.STUDENT,
+            body="Any update?",
+        )
+        ReportMessage.objects.create(
+            report=answered,
+            sender=self.student,
+            sender_role=SenderRole.STUDENT,
+            body="Thanks, that helps.",
+            read_by_staff_at=timezone.now(),
+        )
+
+        ids = self._staff_list("awaiting_reply=true")
+        self.assertIn(waiting.pk, ids)
+        self.assertNotIn(answered.pk, ids)
+
+    def test_overdue_response_only_includes_open_submitted_past_target(self):
+        stale = make_report(self.student, self.bullying)
+        fresh = make_report(self.student, self.bullying)
+        resolved = make_report(self.student, self.bullying, status=ReportStatus.RESOLVED)
+        old = timezone.now() - timedelta(hours=48)
+        Report.objects.filter(pk=stale.pk).update(created_at=old)
+        Report.objects.filter(pk=resolved.pk).update(created_at=old)
+
+        ids = self._staff_list("overdue=response")
+        self.assertIn(stale.pk, ids)
+        self.assertNotIn(fresh.pk, ids)
+        self.assertNotIn(resolved.pk, ids)
+
+    def test_followup_overdue_uses_last_activity(self):
+        quiet = make_report(self.student, self.bullying)
+        active = make_report(self.student, self.bullying)
+        old = timezone.now() - timedelta(hours=100)
+        Report.objects.filter(pk=quiet.pk).update(last_activity_at=old)
+        Report.objects.filter(pk=active.pk).update(last_activity_at=timezone.now())
+
+        ids = self._staff_list("overdue=followup")
+        self.assertIn(quiet.pk, ids)
+        self.assertNotIn(active.pk, ids)
+
+
+class StatsTagTests(APITestCase):
+    """Every active tag is reported, including one with no reports yet."""
+
+    def test_by_category_lists_all_active_tags_and_zero_counts(self):
+        admin = make_user("ADM.TAGS", Role.ADMIN, "DEANS")
+        self.client.force_authenticate(admin)
+        body = self.client.get("/api/reports/stats/").json()
+        active = set(Category.objects.filter(is_active=True).values_list("name", flat=True))
+        listed = {row["name"]: row["count"] for row in body["by_category"]}
+        self.assertEqual(set(listed), active)
+        self.assertTrue(any(count == 0 for count in listed.values()))

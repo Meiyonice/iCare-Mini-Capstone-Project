@@ -1,4 +1,5 @@
 import logoPale from '../assets/brand/logo-pale.png';
+import logoPurple from '../assets/brand/logo-purple.png';
 import AnimatedWaves from './AnimatedWaves';
 
 const DEFAULT_HIGHLIGHTS = [
@@ -71,7 +72,8 @@ export default function AuthFrame({
       <section className="login-form">
         <Column className="login-form-inner" onSubmit={onSubmit}>
           <div className="login-mini-brand">
-            <img src={logoPale} alt="" />
+            <img className="brand-on-light" src={logoPurple} alt="" />
+            <img className="brand-on-dark" src={logoPale} alt="" />
             <strong>iCare</strong>
           </div>
 

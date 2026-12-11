@@ -87,6 +87,7 @@ export default function LoginPage() {
 
   const onSubmit = async (event) => {
     event.preventDefault();
+    if (busy) return;
     setError('');
     setBusy(true);
     const result = await login(username, password, remember);

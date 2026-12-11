@@ -194,6 +194,18 @@ class Report(models.Model):
         "accounts.User", on_delete=models.PROTECT, related_name="reports_submitted"
     )
 
+    # A follow-up is a new report that points at the earlier one. The parent is
+    # never reopened or edited, so both conversations stay readable and the
+    # office can see the whole history.
+    related_report = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="follow_ups",
+        help_text="The earlier report this one follows up on, if any.",
+    )
+
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
     last_activity_at = models.DateTimeField(default=timezone.now)

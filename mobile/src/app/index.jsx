@@ -5,8 +5,10 @@ import { SplashArt } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { hasSeenWelcome } from '../lib/storage';
 
-// Long enough to read the brand screen, short enough not to feel like a stall.
-const SPLASH_MS = 1200;
+// The brand screen is part of the experience: it plays its opening move
+// (waves drifting in, the campus drawing fading up) before the app hands off,
+// so the first screen is not a flash the student cannot see.
+const SPLASH_MS = 4000;
 
 /**
  * Launch screen.

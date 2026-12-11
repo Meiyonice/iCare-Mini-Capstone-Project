@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import Icon from '../components/Icon';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { EmptyState, ErrorBanner, Modal, formatDateTime } from '../components/ui';
 
 const AUDIENCES = [
@@ -86,6 +87,7 @@ export default function AnnouncementsPage() {
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [modal, setModal] = useState(null); // 'create' | announcement
+  const [confirmAction, setConfirmAction] = useState(null); // { kind, item }
   const [form, setForm] = useState(BLANK);
   const [editForm, setEditForm] = useState(BLANK);
 
@@ -191,10 +193,10 @@ export default function AnnouncementsPage() {
   };
 
   const archive = async (item) => {
-    if (!window.confirm(`Archive “${item.title}”? Recipients can still open it.`)) return;
     setBusy(true);
     const result = await api(`/api/announcements/${item.id}/archive/`, { method: 'POST' });
     setBusy(false);
+    setConfirmAction(null);
     if (result.ok) {
       setNotice('Announcement archived. Its history is kept.');
       load();
@@ -204,16 +206,10 @@ export default function AnnouncementsPage() {
   };
 
   const revoke = async (item) => {
-    if (
-      !window.confirm(
-        `Revoke “${item.title}”? It disappears from recipients' notifications and they can no longer open it.`,
-      )
-    ) {
-      return;
-    }
     setBusy(true);
     const result = await api(`/api/announcements/${item.id}/revoke/`, { method: 'POST' });
     setBusy(false);
+    setConfirmAction(null);
     if (result.ok) {
       setNotice(
         `Announcement revoked. ${result.data.notifications_removed} notification(s) removed.`,
@@ -469,7 +465,7 @@ export default function AnnouncementsPage() {
                       <button
                         type="button"
                         className="btn ghost small"
-                        onClick={() => archive(item)}
+                        onClick={() => setConfirmAction({ kind: 'archive', item })}
                         disabled={busy}
                       >
                         Archive
@@ -480,7 +476,7 @@ export default function AnnouncementsPage() {
                     <button
                       type="button"
                       className="btn danger small"
-                      onClick={() => revoke(item)}
+                      onClick={() => setConfirmAction({ kind: 'revoke', item })}
                       disabled={busy}
                     >
                       Revoke
@@ -511,7 +507,18 @@ export default function AnnouncementsPage() {
           onClose={() => setModal(null)}
           dismissOnBackdrop={false}
         >
-          <form onSubmit={(event) => create(event, true)} className="form-grid">
+          <form
+            onSubmit={(event) => create(event, true)}
+            className="form-grid"
+            onKeyDown={(event) => {
+              // Publishing notifies everyone in the audience, so Enter in a
+              // text field must never be the trigger. The buttons below are
+              // the only way to publish or save a draft.
+              if (event.key === 'Enter' && event.target.tagName === 'INPUT') {
+                event.preventDefault();
+              }
+            }}
+          >
             {renderFields(form, setForm)}
             {error ? <div className="full error-banner">{error}</div> : null}
             <div className="full row between">
@@ -560,6 +567,27 @@ export default function AnnouncementsPage() {
           </form>
         </Modal>
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.kind === 'archive' ? 'Archive this announcement?' : 'Revoke this announcement?'}
+        message={
+          confirmAction
+            ? confirmAction.kind === 'archive'
+              ? `Archive “${confirmAction.item.title}”? Recipients can still open it from the archive.`
+              : `Revoke “${confirmAction.item.title}”? It disappears from recipients' notifications and they can no longer open it.`
+            : ''
+        }
+        confirmLabel={confirmAction?.kind === 'archive' ? 'Archive' : 'Revoke'}
+        tone={confirmAction?.kind === 'revoke' ? 'danger' : 'primary'}
+        busy={busy}
+        onConfirm={() =>
+          confirmAction?.kind === 'archive'
+            ? archive(confirmAction.item)
+            : revoke(confirmAction.item)
+        }
+        onCancel={() => (busy ? null : setConfirmAction(null))}
+      />
     </>
   );
 }

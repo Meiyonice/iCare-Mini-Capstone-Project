@@ -41,7 +41,7 @@ export default function HomeScreen() {
             <Pressable
               style={styles.bell}
               onPress={() => router.push('/(tabs)/messages')}
-              accessibilityLabel={`Notifications${unread ? `, ${unread} unread` : ''}`}
+              accessibilityLabel={`Updates${unread ? `, ${unread} unread` : ''}`}
             >
               <Ionicons name="notifications-outline" size={20} color={colors.white} />
               {unread > 0 ? <View style={styles.bellDot} /> : null}
@@ -100,11 +100,14 @@ export default function HomeScreen() {
 
 const styles = StyleSheet.create({
   content: { paddingBottom: layout.tabBarHeight + spacing.lg },
-  // No container: the greeting sits straight on the artwork's purple band.
-  // Pushed down so the tagline clears the band on both sides.
+  // No container: the greeting sits straight under the dark arch, as in the
+  // reference, where the white heading sits high and the tagline follows on the
+  // pale field below it.
+  // 40 puts the heading on the arch's lighter band and the tagline on the pale
+  // field below it, which is where the reference has them.
   hero: {
     paddingHorizontal: spacing.xl,
-    paddingTop: 72,
+    paddingTop: 48,
     paddingBottom: spacing.sm,
   },
   heroTop: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
@@ -126,13 +129,16 @@ const styles = StyleSheet.create({
     borderRadius: 4,
     backgroundColor: '#FF7A7A',
   },
-  // Tight to the greeting; both are lowered to clear the band.
-  // Light text: the deeper hero cap puts this line on the dark field too.
+  // The tagline sits below the arch on the pale field, so it takes a mid
+  // purple: light text there would disappear into the field.
   heroSub: {
     marginTop: spacing.sm,
     fontSize: 15,
     fontFamily: fonts.medium,
-    color: colors.lav100,
+    // Light text on the deep purple band. Exactly white keeps it readable even
+    // where the wave's edge crosses the line.
+    color: colors.white,
+    opacity: 0.9,
   },
   body: { paddingHorizontal: spacing.xl, paddingTop: spacing.md },
   submitCard: {

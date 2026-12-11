@@ -119,15 +119,10 @@ export default function DepartmentsPage() {
             ? routing.categories.filter((row) => row.departments.includes(office.code))
             : null;
           return (
-            <section className="card dept-card" key={office.code}>
+            <section className={`card dept-card dept-${office.code.toLowerCase()}`} key={office.code}>
               <div className="row between">
                 <h2 style={{ margin: 0 }}>{office.name}</h2>
-                <span
-                  className="pill"
-                  style={{ background: 'var(--lav-200)', color: 'var(--brand-800)' }}
-                >
-                  {office.code}
-                </span>
+                <span className="pill dept-code">{office.code}</span>
               </div>
               <p className="muted" style={{ fontSize: 12, marginTop: 6 }}>
                 {office.description || 'Receives the reports routed to it by tag.'}
@@ -146,7 +141,7 @@ export default function DepartmentsPage() {
                   <strong>{office.coordinating_reports}</strong>
                   <span className="muted tiny">coordinating</span>
                 </div>
-                <div>
+                <div className="dept-open">
                   <strong>{office.open_reports}</strong>
                   <span className="muted tiny">still open</span>
                 </div>

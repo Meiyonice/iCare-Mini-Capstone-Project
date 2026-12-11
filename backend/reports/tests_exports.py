@@ -352,3 +352,66 @@ class StudentTimelineTests(APITestCase):
                 user=self.student, kind=Notification.Kind.REPORT_UPDATE
             ).exists()
         )
+
+
+class SecurityExportTests(APITestCase):
+    """The Security Log export follows the Audit Log rules, security slice only."""
+
+    def setUp(self):
+        self.admin = make_user("ADM-SEC-1", Role.ADMIN, "DEANS")
+        self.staff = make_user("STF-SEC-1", Role.PERSONNEL, "GUIDANCE")
+        AuditLog.objects.create(
+            action="auth.login_failed",
+            actor_name="Unknown",
+            category="security",
+            ip_address="10.0.0.9",
+            metadata={"reason": "bad password"},
+        )
+        AuditLog.objects.create(
+            action="report.status_changed",
+            actor_name="Staff Member",
+            category="report",
+        )
+
+    def test_admin_exports_only_security_events_without_ip_by_default(self):
+        self.client.force_authenticate(self.admin)
+        preview = self.client.post(
+            "/api/exports/preview/", {"kind": "security", "period": "all_time"}, format="json"
+        )
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.json()["total"], 1)
+
+        response = self.client.get(
+            "/api/exports/download/",
+            {"kind": "security", "period": "all_time", "file_format": "xlsx"},
+        )
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(io.BytesIO(response.content))
+        headers = [cell.value for cell in workbook["Data"][1]]
+        self.assertNotIn("IP address", headers)
+        self.assertEqual(workbook["Data"].max_row, 2)
+
+    def test_ip_address_can_be_asked_for_by_an_administrator(self):
+        self.client.force_authenticate(self.admin)
+        response = self.client.get(
+            "/api/exports/download/",
+            {
+                "kind": "security",
+                "period": "all_time",
+                "file_format": "xlsx",
+                "columns": "created_at,action,ip_address",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        workbook = load_workbook(io.BytesIO(response.content))
+        headers = [cell.value for cell in workbook["Data"][1]]
+        self.assertIn("IP address", headers)
+        self.assertEqual(workbook["Data"].cell(row=2, column=3).value, "10.0.0.9")
+
+    def test_personnel_cannot_export_the_security_log(self):
+        self.client.force_authenticate(self.staff)
+        response = self.client.get(
+            "/api/exports/download/",
+            {"kind": "security", "period": "all_time", "file_format": "xlsx"},
+        )
+        self.assertIn(response.status_code, (400, 403))

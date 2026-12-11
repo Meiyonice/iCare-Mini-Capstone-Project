@@ -1113,6 +1113,24 @@ tbody tr:last-child td {
   height: 34px;
 }
 
+/* The compact brand sits on the pale form pane, but the whole pane turns dark
+   with the dark theme. Show the mark that actually contrasts with each. */
+.login-mini-brand .brand-on-light {
+  display: block;
+}
+
+.login-mini-brand .brand-on-dark {
+  display: none;
+}
+
+[data-theme='dark'] .login-mini-brand .brand-on-light {
+  display: none;
+}
+
+[data-theme='dark'] .login-mini-brand .brand-on-dark {
+  display: block;
+}
+
 .login-mini-brand strong {
   font-size: 18px;
   color: var(--brand-900);
@@ -1892,6 +1910,59 @@ tbody tr:last-child td {
   outline-offset: 1px;
 }
 
+/* Shared confirmation dialog: the icon and the action sit together so a
+   destructive choice never looks like the ordinary submit beside it. */
+.confirm-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.confirm-copy {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.confirm-copy p {
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.55;
+}
+
+.confirm-icon {
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.confirm-dialog.danger .confirm-icon {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.confirm-dialog.primary .confirm-icon {
+  background: var(--lav-200);
+  color: var(--brand-800);
+}
+
+.confirm-reason {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--text-secondary);
+}
+
+.confirm-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .form-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;
@@ -1944,6 +2015,33 @@ tbody tr:last-child td {
 
 .tab.active:hover {
   color: #fff;
+}
+
+/* A follow-up and the report it continues, linked both ways. */
+.follow-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+
+.link-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  color: var(--brand-700);
+  text-align: left;
+  cursor: pointer;
+}
+
+.link-button:hover {
+  text-decoration: underline;
 }
 
 .attachments {
@@ -2026,6 +2124,9 @@ tbody tr:last-child td {
   background: #1d1030;
   border-radius: 14px;
   overflow: hidden;
+  /* Own stacking context: the rounded clip is composited as part of this
+     layer instead of being re-applied to the transformed image each frame. */
+  isolation: isolate;
 }
 
 .evidence-image-wrap {
@@ -2036,17 +2137,36 @@ tbody tr:last-child td {
   justify-content: center;
   overflow: hidden;
   touch-action: none;
+  overscroll-behavior: contain;
+  /* Keep the clipped image on one composited layer so dragging cannot leave
+     stale squares or frames behind on the surrounding chrome. */
+  contain: layout paint;
+  isolation: isolate;
 }
 
 .evidence-image-wrap.zoomed {
   cursor: grab;
 }
 
+.evidence-image-wrap.dragging {
+  cursor: grabbing;
+}
+
 .evidence-image-wrap img {
   max-width: 100%;
   max-height: 100%;
   object-fit: contain;
+  display: block;
   user-select: none;
+  -webkit-user-drag: none;
+  transform-origin: center center;
+  will-change: transform;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+/* Zooming from the buttons or a double-click animates; dragging does not. */
+.evidence-image-wrap.animate-zoom img {
   transition: transform 0.12s ease-out;
 }
 
@@ -2565,6 +2685,10 @@ tbody tr:last-child td {
 }
 
 .date-filter .input {
+  min-width: 132px;
+}
+
+.date-filter .select {
   min-width: 132px;
 }
 
@@ -3922,7 +4046,6 @@ tbody tr.row-link:focus-within {
 .row-ref:hover,
 .row-ref:focus-visible {
   color: var(--brand-700);
-  text-decoration: underline;
 }
 
 [data-theme='dark'] .row-ref:hover,
@@ -4250,6 +4373,86 @@ a.stat-card.attention:hover {
   border-color: var(--brand-500);
 }
 
+/* Semantic tones: the colour says what the number means before it is read.
+   A tinted card with an inset accent keeps the strip calm while making
+   "needs attention" (purple), "overdue" (red), "resolved" (green) and
+   "informational" (blue) distinguishable at a glance. */
+.stat-card.warning,
+.stat-card.info,
+.stat-card.positive,
+.stat-card.danger,
+.stat-card.neutral,
+.stat-card.total {
+  box-shadow: inset 4px 0 0 currentColor;
+}
+
+/* The headline total: a deeper lavender than the Open card, with the same
+   dark left accent, so it stands out without leaving the purple family. */
+.stat-card.total {
+  background: var(--lav-300);
+  color: var(--brand-900);
+  border-color: var(--brand-500);
+}
+
+.stat-card.warning {
+  background: var(--status-review-bg);
+  color: var(--status-review-fg);
+}
+
+.stat-card.info {
+  background: var(--status-info-bg);
+  color: var(--status-info-fg);
+}
+
+.stat-card.positive {
+  background: var(--status-resolved-bg);
+  color: var(--status-resolved-fg);
+}
+
+.stat-card.danger {
+  background: var(--danger-bg);
+  color: var(--danger);
+}
+
+.stat-card.neutral {
+  background: var(--status-submitted-bg);
+  color: var(--status-submitted-fg);
+}
+
+.stat-card.warning .stat-label,
+.stat-card.warning .stat-hint,
+.stat-card.info .stat-label,
+.stat-card.info .stat-hint,
+.stat-card.positive .stat-label,
+.stat-card.positive .stat-hint,
+.stat-card.danger .stat-label,
+.stat-card.danger .stat-hint,
+.stat-card.neutral .stat-label,
+.stat-card.neutral .stat-hint,
+.stat-card.total .stat-label,
+.stat-card.total .stat-hint {
+  color: inherit;
+  opacity: 0.82;
+}
+
+.stat-card.warning .stat-value,
+.stat-card.info .stat-value,
+.stat-card.positive .stat-value,
+.stat-card.danger .stat-value,
+.stat-card.neutral .stat-value,
+.stat-card.total .stat-value {
+  color: inherit;
+}
+
+a.stat-card.warning:hover,
+a.stat-card.info:hover,
+a.stat-card.positive:hover,
+a.stat-card.danger:hover,
+a.stat-card.neutral:hover,
+a.stat-card.total:hover {
+  border-color: currentColor;
+}
+
 /* Secondary numbers: present and comparable, but clearly not the headline. */
 .stat-strip.compact {
   grid-template-columns: repeat(auto-fit, minmax(142px, 1fr));
@@ -4531,6 +4734,64 @@ a.stat-card.attention:hover {
 .dept-card {
   display: flex;
   flex-direction: column;
+  border-top: 4px solid var(--dept-accent, var(--lav-300));
+}
+
+/* Each office keeps a colour of its own, so the five cards are told apart
+   before the name is read. Dark theme swaps the tint, not the hue. */
+.dept-card.dept-gad {
+  --dept-accent: #a83a5c;
+  --dept-tint: #fbe3ea;
+}
+
+.dept-card.dept-guidance {
+  --dept-accent: #2f6f5a;
+  --dept-tint: #d9efe8;
+}
+
+.dept-card.dept-registrar {
+  --dept-accent: #2d5590;
+  --dept-tint: #dce7fb;
+}
+
+.dept-card.dept-osas {
+  --dept-accent: #8a5514;
+  --dept-tint: #fbe8cf;
+}
+
+.dept-card.dept-deans {
+  --dept-accent: #5c3598;
+  --dept-tint: #eadffb;
+}
+
+[data-theme='dark'] .dept-card.dept-gad {
+  --dept-tint: #43202a;
+}
+
+[data-theme='dark'] .dept-card.dept-guidance {
+  --dept-tint: #17372f;
+}
+
+[data-theme='dark'] .dept-card.dept-registrar {
+  --dept-tint: #1e2e47;
+}
+
+[data-theme='dark'] .dept-card.dept-osas {
+  --dept-tint: #43331a;
+}
+
+[data-theme='dark'] .dept-card.dept-deans {
+  --dept-tint: #33204d;
+}
+
+.dept-code {
+  background: var(--dept-tint, var(--lav-200));
+  color: var(--dept-accent, var(--brand-800));
+  font-weight: 700;
+}
+
+.dept-open strong {
+  color: var(--dept-accent, var(--brand-900));
 }
 
 .dept-card-link {

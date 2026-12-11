@@ -83,14 +83,17 @@ class ManagedUserCreateSerializer(serializers.ModelSerializer):
         return value
 
     def validate(self, attrs):
+        # The API is for staff accounts only, so an omitted role means personnel.
+        # Without setting it here the model's default (student) would slip in.
+        attrs.setdefault("role", Role.PERSONNEL)
         # A personnel account works a department's caseload, so it needs an
         # office; without one it could see nothing.
-        if attrs.get("role", Role.PERSONNEL) == Role.PERSONNEL and not attrs.get("department"):
+        if attrs.get("role") == Role.PERSONNEL and not attrs.get("department"):
             raise serializers.ValidationError(
                 {"department": "Choose the office this person works in."}
             )
         if not attrs.get("username"):
-            attrs["username"] = next_account_id(attrs.get("role", Role.PERSONNEL))
+            attrs["username"] = next_account_id(attrs["role"])
         return attrs
 
     def create(self, validated_data):
@@ -277,7 +280,22 @@ class NotificationSerializer(serializers.ModelSerializer):
                 return f"/messages?report={obj.report_id}"
             if obj.kind == Notification.Kind.COORDINATION_REQUESTED:
                 return f"/dashboard?invite={obj.report_id}"
+            # A follow-up report opens its own page, which links to the parent.
             return f"/reports/{obj.report_id}"
+        # A report notice whose report was deleted has nowhere to go. Returning
+        # an empty target says "no destination" instead of sending the reader
+        # to the Account page, which looked like an unrelated tab opening.
+        if obj.kind in {
+            Notification.Kind.NEW_REPORT,
+            Notification.Kind.REPORT_UPDATE,
+            Notification.Kind.NEW_MESSAGE,
+            Notification.Kind.COORDINATION_REQUESTED,
+            Notification.Kind.COORDINATION_ACCEPTED,
+            Notification.Kind.COORDINATION_DECLINED,
+            Notification.Kind.REPORT_OVERDUE,
+            Notification.Kind.CRITICAL_ESCALATION,
+        }:
+            return ""
         if obj.kind == Notification.Kind.SECURITY_ALERT:
             return "/account?section=security"
         if obj.kind == Notification.Kind.SYSTEM:

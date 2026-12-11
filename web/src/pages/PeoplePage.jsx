@@ -3,6 +3,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { api, errorMessage } from '../api/client';
 import PasswordField from '../components/PasswordField';
 import PasswordRules from '../components/PasswordRules';
+import ConfirmDialog from '../components/ConfirmDialog';
 import { isStrongPassword } from '../lib/passwordPolicy';
 import { useAuth } from '../auth/AuthContext';
 import Avatar from '../components/Avatar';
@@ -54,6 +55,7 @@ function ChangeRequestPanel() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(null);
+  const [pending, setPending] = useState(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -71,18 +73,15 @@ function ChangeRequestPanel() {
     load();
   }, [load]);
 
-  const decide = async (row, decision) => {
+  const decide = async (row, decision, reason = '') => {
     const label = decision === 'approve' ? 'Approve' : 'Reject';
-    if (!window.confirm(`${label} ${row.user_name}'s ${row.field_label.toLowerCase()} change?`)) {
-      return;
-    }
-    const reason = window.prompt('Note for the requester (optional):') ?? '';
     setBusy(row.id);
     const result = await api(`/api/manage/change-requests/${row.id}/decision/`, {
       method: 'POST',
       body: { decision, reason },
     });
     setBusy(null);
+    setPending(null);
     if (result.ok) {
       setNotice(`${label}d ${row.user_name}'s request. They have been notified.`);
       load();
@@ -145,7 +144,7 @@ function ChangeRequestPanel() {
                       <button
                         type="button"
                         className="btn small"
-                        onClick={() => decide(row, 'approve')}
+                        onClick={() => setPending({ row, decision: 'approve' })}
                         disabled={busy === row.id}
                       >
                         <Icon name="check" size={14} /> Approve
@@ -153,7 +152,7 @@ function ChangeRequestPanel() {
                       <button
                         type="button"
                         className="btn ghost small"
-                        onClick={() => decide(row, 'reject')}
+                        onClick={() => setPending({ row, decision: 'reject' })}
                         disabled={busy === row.id}
                       >
                         Reject
@@ -166,6 +165,23 @@ function ChangeRequestPanel() {
           })}
         </div>
       )}
+
+      <ConfirmDialog
+        open={Boolean(pending)}
+        title={pending?.decision === 'approve' ? 'Approve this change?' : 'Reject this change?'}
+        message={
+          pending
+            ? `${pending.decision === 'approve' ? 'Approve' : 'Reject'} ${pending.row.user_name}'s ${pending.row.field_label.toLowerCase()} change?`
+            : ''
+        }
+        confirmLabel={pending?.decision === 'approve' ? 'Approve change' : 'Reject change'}
+        tone={pending?.decision === 'approve' ? 'primary' : 'danger'}
+        busy={busy === pending?.row.id}
+        reasonLabel="Note for the requester (optional)"
+        reasonPlaceholder="Explain the decision if it helps the requester."
+        onConfirm={(reason) => decide(pending.row, pending.decision, reason)}
+        onCancel={() => setPending(null)}
+      />
     </>
   );
 }
@@ -218,6 +234,8 @@ export default function PeoplePage() {
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmAction, setConfirmAction] = useState(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const [modal, setModal] = useState(null);
   const [form, setForm] = useState(BLANK_STAFF);
   const [edit, setEdit] = useState(null);
@@ -364,11 +382,26 @@ export default function PeoplePage() {
     }
   };
 
-  const toggleActive = async (person) => {
+  const toggleActive = (person) => {
+    setConfirmAction({
+      kind: 'toggle',
+      person,
+      title: person.is_active ? 'Disable this account?' : 'Enable this account?',
+      message: person.is_active
+        ? `${person.full_name || person.username} will be signed out and cannot sign in until the account is enabled again.`
+        : `${person.full_name || person.username}'s account will be re-enabled and they can sign in again.`,
+      confirmLabel: person.is_active ? 'Disable account' : 'Enable account',
+    });
+  };
+
+  const runToggleActive = async (person) => {
+    setConfirmBusy(true);
     const result = await api(`/api/manage/users/${person.id}/`, {
       method: 'PATCH',
       body: { is_active: !person.is_active },
     });
+    setConfirmBusy(false);
+    setConfirmAction(null);
     if (result.ok) {
       setNotice(`${person.full_name} is now ${person.is_active ? 'disabled' : 'active'}.`);
       load();
@@ -377,10 +410,22 @@ export default function PeoplePage() {
     }
   };
 
-  const removeAccount = async (person) => {
-    if (!window.confirm(`Delete ${person.full_name}'s account? Their reports and history are kept.`)) return;
-    const reason = window.prompt('Reason for deleting this account (optional):') ?? '';
+  const removeAccount = (person) => {
+    setConfirmAction({
+      kind: 'delete',
+      person,
+      title: 'Delete this account?',
+      message: `${person.full_name || person.username}'s account will be deleted. Their reports and audit history are kept, but they will no longer be able to sign in.`,
+      confirmLabel: 'Delete account',
+    });
+  };
+
+  const runDeleteAccount = async (reason) => {
+    const person = confirmAction.person;
+    setConfirmBusy(true);
     const result = await api(`/api/manage/users/${person.id}/`, { method: 'DELETE', body: { reason } });
+    setConfirmBusy(false);
+    setConfirmAction(null);
     if (result.ok) {
       setNotice(`${person.full_name}'s account was deleted. Reports and audit history are preserved.`);
       load();
@@ -400,6 +445,15 @@ export default function PeoplePage() {
   };
 
   const pages = Math.max(Math.ceil(data.count / 20), 1);
+  const activeFilters = (searchInput.trim() ? 1 : 0) + (role ? 1 : 0) + (access ? 1 : 0);
+
+  const resetFilters = () => {
+    setSearchInput('');
+    setSearch('');
+    setRole('');
+    setAccess('');
+    setPage(1);
+  };
 
   return (
     <>
@@ -479,6 +533,19 @@ export default function PeoplePage() {
             <Icon name="plus" size={16} /> Add staff account
           </button>
         ) : null}
+        <button
+          type="button"
+          className="btn ghost small"
+          onClick={resetFilters}
+          disabled={activeFilters === 0}
+          title={
+            activeFilters
+              ? `Reset ${activeFilters} filter${activeFilters === 1 ? '' : 's'}`
+              : 'No filters applied'
+          }
+        >
+          <Icon name="restore" size={14} /> Reset filters
+        </button>
       </div>
 
       {loading ? (
@@ -883,6 +950,26 @@ export default function PeoplePage() {
           </form>
         </Modal>
       ) : null}
+
+      <ConfirmDialog
+        open={Boolean(confirmAction)}
+        title={confirmAction?.title || ''}
+        message={confirmAction?.message || ''}
+        confirmLabel={confirmAction?.confirmLabel || 'Confirm'}
+        busy={confirmBusy}
+        reasonLabel={confirmAction?.kind === 'delete' ? 'Reason (optional)' : ''}
+        reasonPlaceholder={
+          confirmAction?.kind === 'delete'
+            ? 'For example: staff member has left the school.'
+            : ''
+        }
+        onConfirm={(reason) => {
+          if (confirmAction?.kind === 'delete') return runDeleteAccount(reason);
+          if (confirmAction?.kind === 'toggle') return runToggleActive(confirmAction.person);
+          return null;
+        }}
+        onCancel={() => (confirmBusy ? null : setConfirmAction(null))}
+      />
     </>
   );
 }
