@@ -81,12 +81,12 @@ python -m venv .venv
 pip install -r requirements.txt
 copy .env.example .env
 python manage.py migrate
-python manage.py seed_dummy_sis --with-admin --with-department-staff --with-student 'you can choose if you just want one role or two or all of them'
+python manage.py seed_dummy_sis --with-admin --with-department-staff --with-student
 python manage.py seed_demo_reports
 python manage.py runserver 0.0.0.0:8000
 ```
 
-*(Note: `python manage.py seed_demo_reports` is optional and populates sample accounts and reports. On macOS/Linux, use `source .venv/bin/activate` and `cp .env.example .env`.)*
+*(Note: `python manage.py seed_demo_reports` is optional and populates sample accounts and reports. On macOS/Linux, use `source .venv/bin/activate` and `cp .env.example .env`. `You can choose to include just one role or two or all of them for seed_dummy_sis`)*
 
 Open <http://127.0.0.1:8000/api/health/> to verify `"status": "ok"` and `"database": "ok"`. Binding to `0.0.0.0:8000` allows Expo Go on a phone over the same Wi-Fi to reach the API.
 
