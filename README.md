@@ -1,4 +1,4 @@
-# iCare — School Reporting and Case Management System
+# iCare — You Share, I Care: School Concern Reporting and Case Management System
 
 iCare lets students report bullying, harassment, safety, and welfare concerns from a mobile app, and lets school offices manage those cases from a web dashboard. Students submit reports **anonymously** or **confidentially**, attach evidence, track progress, and message the handling office. Every staff action is recorded in an append-only audit log.
 
@@ -40,8 +40,8 @@ Reports are routed automatically by the **tags** selected by the student (`backe
 | Other School-Related Concerns | OSAS |
 
 - **Ownership:** The first office of the first selected tag owns the report (`owning_department`) and is the only office (alongside administrators) permitted to change its status or priority. Any additional offices listed by the selected tags join automatically as active coordinating offices with read and reply access.
-- **Staff-involved reports:** If `personnel-concerns` is selected, the report routes **exclusively** to the **Dean's Office** (`DEANS`).
-- **Coordination:** The owning office or an administrator can invite another office with a written reason (`pending` → `accepted` or `declined`). Invited offices cannot read the case until they accept. Accepting grants read and conversation access only—never ownership, status, or priority control.
+- **Staff-involved reports:** If `personnel-concerns` is selected or the staff-involved switch is enabled, the report routes **exclusively** to the **Dean's Office** (`DEANS`).
+- **Coordination:** The owning office or an administrator can invite another office with a written reason (`pending` → `accepted`, `declined`, or `cancelled`). Invited offices cannot read the case until they accept. Accepting grants read and conversation access only—never ownership, status, or priority control.
 
 ### Privacy & Security Enforcement
 
@@ -64,7 +64,7 @@ Enforced on the backend API (`backend/accounts/permissions.py`), not only in the
 | Expo Go (optional) | Latest on iOS / Android | For testing on a physical phone |
 | PostgreSQL (optional) | Only when `POSTGRES_DB` is set | `psql --version` |
 
-> **Windows PowerShell note:** Use `npm.cmd` and `npx.cmd` if PowerShell blocks `.ps1` execution scripts, or run `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass` in the active terminal. Always activate `backend\.venv` before running `python manage.py`.
+> **Windows Command Prompt (`cmd.exe`) note:** All commands below use standard Windows Command Prompt (`cmd`) syntax. Always activate `backend\.venv` (`.venv\Scripts\activate.bat`) before running `python manage.py`.
 
 ---
 
@@ -74,46 +74,45 @@ Start the backend API first before signing in on either frontend.
 
 ### 1. Backend API (`backend/`)
 
-```powershell
+```cmd
 cd backend
 python -m venv .venv
-.\.venv\Scripts\Activate.ps1       # macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate.bat
 pip install -r requirements.txt
-Copy-Item .env.example .env        # cp .env.example .env on macOS/Linux
+copy .env.example .env
 python manage.py migrate
 python manage.py seed_dummy_sis
-python manage.py seed_demo_reports # optional sample accounts & reports
+python manage.py seed_demo_reports
 python manage.py runserver 0.0.0.0:8000
 ```
+
+*(Note: `python manage.py seed_demo_reports` is optional and populates sample accounts and reports. On macOS/Linux, use `source .venv/bin/activate` and `cp .env.example .env`.)*
 
 Open <http://127.0.0.1:8000/api/health/> to verify `"status": "ok"` and `"database": "ok"`. Binding to `0.0.0.0:8000` allows Expo Go on a phone over the same Wi-Fi to reach the API.
 
 ### 2. Web Dashboard (`web/`)
 
-```powershell
+```cmd
 cd web
-npm.cmd install
-Copy-Item .env.example .env        # sets VITE_API_URL (default [http://127.0.0.1:8000](http://127.0.0.1:8000))
-npm.cmd run dev                    # [http://127.0.0.1:5173/login](http://127.0.0.1:5173/login)
+npm install
+copy .env.example .env
+npm run dev
 ```
+
+*(Sets `VITE_API_URL`, defaulting to `http://127.0.0.1:8000`, and starts the web dashboard at `http://127.0.0.1:5173/login`.)*
 
 ### 3. Mobile App (`mobile/`)
 
-```powershell
+```cmd
 cd mobile
-npm.cmd install
-Copy-Item .env.example .env        # optional; auto-detects LAN host in Expo Go
-npx.cmd expo start
+npm install
+copy .env.example .env
+npx expo start
 ```
 
+*(Copying `.env.example` to `.env` is optional; Expo Go auto-detects the LAN host by default.)*
+
 Scan the QR code with **Expo Go** on a phone connected to the same Wi-Fi, or press `w` to open the web preview.
-
-### Windows Convenience Scripts
-
-Two helper scripts at the repository root manage all three servers at once (assumes `backend\.venv` already exists):
-
-- `.\start-icare.ps1` — Launches Django (`8000`), Vite (`5173`), and Expo (`8081`) in separate PowerShell windows.
-- `.\stop-icare.ps1` — Stops processes listening on those three ports.
 
 ---
 
@@ -183,7 +182,7 @@ Each app uses a git-ignored `.env` copied from `.env.example`. Never place secre
 
 ### Verifying Email Delivery
 
-```powershell
+```cmd
 python manage.py check_email
 python manage.py check_email --to another-inbox@example.com
 ```
@@ -258,19 +257,19 @@ Base URL: `http://127.0.0.1:8000`. Authenticated endpoints require `Authorizatio
 
 ## Testing & Verification
 
-```powershell
-# Backend (from backend/ with .venv active)
-.\.venv\Scripts\python.exe manage.py check
-.\.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
-.\.venv\Scripts\python.exe manage.py test
-.\.venv\Scripts\python.exe manage.py check_orphan_media   # read-only orphan scan
+```cmd
+REM Backend (from backend/ with .venv active)
+.venv\Scripts\python.exe manage.py check
+.venv\Scripts\python.exe manage.py makemigrations --check --dry-run
+.venv\Scripts\python.exe manage.py test
+.venv\Scripts\python.exe manage.py check_orphan_media
 
-# Web (from web/)
-npx.cmd vite build
+REM Web (from web/)
+npx vite build
 
-# Mobile (from mobile/)
-.\node_modules\.bin\eslint.cmd .
-npx.cmd expo export --platform web
+REM Mobile (from mobile/)
+node_modules\.bin\eslint.cmd .
+npx expo export --platform web
 ```
 
 ---
@@ -279,7 +278,7 @@ npx.cmd expo export --platform web
 
 | Symptom | Fix |
 |---|---|
-| `ModuleNotFoundError: No module named 'django'` | Activate `backend\.venv` (`.\.venv\Scripts\Activate.ps1`) or invoke `.\.venv\Scripts\python.exe` directly. |
+| `ModuleNotFoundError: No module named 'django'` | Activate `backend\.venv` (`.venv\Scripts\activate.bat`) or invoke `.venv\Scripts\python.exe` directly. |
 | Web dashboard shows network / CORS error | Confirm Django is running on port `8000` and check `CORS_ALLOWED_ORIGINS` in `backend/.env`. |
 | Phone cannot connect to API in Expo Go | Start Django with `runserver 0.0.0.0:8000`, keep both devices on the same Wi-Fi, and allow Python through Windows Firewall. |
 | Android emulator cannot reach localhost API | Set `EXPO_PUBLIC_API_URL=http://10.0.2.2:8000` in `mobile/.env`. |
@@ -305,4 +304,3 @@ iCare/
 ├── web/                 # React + Vite staff & administrator dashboard
 └── mobile/              # Expo + Expo Router student app
 ```
-````[cite: 1, 2]
