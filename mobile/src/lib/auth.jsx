@@ -5,6 +5,7 @@ import { api, errorMessage } from './api';
 import { releasePush } from './push';
 import { getSession, setSession } from './session';
 import { clearLegacySession } from './storage';
+import { isNativeActivityActive } from './nativeActivity';
 
 const AuthContext = createContext(null);
 
@@ -44,10 +45,17 @@ export function AuthProvider({ children }) {
    * Only "background" counts as leaving: on iOS "inactive" also fires for the
    * notification shade or a phone call, and signing out for those would punish
    * a student who never left the app.
+   *
+   * While a native activity (image/document picker) is open Android also
+   * reports "background", so that is ignored here. See lib/nativeActivity.js.
    */
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (state) => {
       if (state === 'active') return;
+      // A native activity (image/document picker) also reports "background"
+      // while it covers the app. The session is released only when the
+      // activity is over.
+      if (isNativeActivityActive()) return;
       setUser((current) => {
         if (!current) return current;
         // Release the phone while the token is still valid, then drop it. A

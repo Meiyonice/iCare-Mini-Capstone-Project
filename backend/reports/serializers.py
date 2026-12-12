@@ -448,9 +448,18 @@ class StaffReportListSerializer(serializers.ModelSerializer):
         )
 
     def get_follow_up_of(self, obj):
-        """Let the office see that this report continues an earlier one."""
+        """The earlier report this one continues, when the reader may see it.
+
+        An anonymous report never names its parent: the link would carry the
+        parent's reference, title and status into a case whose author chose to
+        stay unnamed. A confidential parent is also withheld from an office that
+        is not on that parent's case.
+        """
         parent = obj.related_report
-        if parent is None:
+        if parent is None or obj.report_type == ReportType.ANONYMOUS:
+            return None
+        user = self._user()
+        if user is None or not can_view_report(user, parent):
             return None
         return {
             "id": parent.pk,
@@ -506,15 +515,23 @@ class StaffReportDetailSerializer(StaffReportListSerializer):
         )
 
     def get_follow_ups(self, obj):
-        return [
-            {
-                "id": child.pk,
-                "reference": f"#{child.report_number}",
-                "title": child.title,
-                "status": child.status,
-            }
-            for child in obj.follow_ups.all()
-        ]
+        """Later reports on this one, limited to what the reader may open."""
+        user = self._user()
+        rows = []
+        for child in obj.follow_ups.all():
+            if child.report_type == ReportType.ANONYMOUS:
+                continue
+            if user is None or not can_view_report(user, child):
+                continue
+            rows.append(
+                {
+                    "id": child.pk,
+                    "reference": f"#{child.report_number}",
+                    "title": child.title,
+                    "status": child.status,
+                }
+            )
+        return rows
 
     def get_departments(self, obj):
         rows = getattr(obj, "_prefetched_objects_cache", {}).get("involvements")

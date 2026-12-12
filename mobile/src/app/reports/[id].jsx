@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
 import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -17,6 +16,7 @@ import {
 import AuthImage from '../../components/AuthImage';
 import { AppDialog } from '../../components/dialog';
 import { EmptyState, ErrorBanner, ScreenBackground, StatusPill, TopBar } from '../../components/ui';
+import VideoPlayer from '../../components/VideoPlayer';
 import { api, errorMessage } from '../../lib/api';
 import { API_URL } from '../../lib/config';
 import { formatDate, formatDateTime } from '../../lib/format';
@@ -188,28 +188,9 @@ function VideoEvidence({ attachment, token, style }) {
   }
 
   return (
-    <VideoPlayerView
+    <VideoPlayer
       style={style}
       source={Platform.OS === 'web' ? webUri : nativeSource(attachment, token)}
-    />
-  );
-}
-
-// Split out so the player is only created once the web blob (or the native
-// remote source) exists; useVideoPlayer reads its source on mount.
-function VideoPlayerView({ source, style }) {
-  const player = useVideoPlayer(source);
-  return (
-    <VideoView
-      style={style}
-      player={player}
-      nativeControls
-      contentFit="contain"
-      // textureView keeps the video clipped inside its rounded card while it
-      // scrolls; the default Android surface can float above neighbouring cards.
-      surfaceType="textureView"
-      playsInline
-      accessibilityLabel="Video evidence"
     />
   );
 }

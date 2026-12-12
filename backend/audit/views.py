@@ -6,6 +6,7 @@ from rest_framework.views import APIView
 
 from audit.models import AuditCategory, AuditLog
 from audit.serializers import AuditLogSerializer
+from config.query import parse_date_param
 from reports.permissions import IsAdministrator
 
 
@@ -29,10 +30,12 @@ class AuditLogListView(APIView):
 
         if request.query_params.get("action"):
             queryset = queryset.filter(action__startswith=request.query_params["action"])
-        if request.query_params.get("date_from"):
-            queryset = queryset.filter(created_at__date__gte=request.query_params["date_from"])
-        if request.query_params.get("date_to"):
-            queryset = queryset.filter(created_at__date__lte=request.query_params["date_to"])
+        date_from = parse_date_param(request.query_params, "date_from")
+        date_to = parse_date_param(request.query_params, "date_to")
+        if date_from:
+            queryset = queryset.filter(created_at__date__gte=date_from)
+        if date_to:
+            queryset = queryset.filter(created_at__date__lte=date_to)
         if request.query_params.get("search"):
             term = request.query_params["search"].strip()
             # Details are stored as JSON, so compare them through their text

@@ -1,17 +1,27 @@
 from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path, re_path
+from django.views.generic import RedirectView
 
 from config.views import health, serve_media
 
-# The Django admin is iCare's own back office, so its pages name iCare instead
-# of using Django's default wording.
-admin.site.site_header = "iCare Administration"
-admin.site.site_title = "iCare Administration"
-admin.site.index_title = "iCare administration"
+# The built-in admin is deliberately named "Django administration" so nobody
+# mistakes it for the iCare dashboard (the separate React app). Only Django
+# superusers can sign in; see config/admin_site.py.
+admin.site.site_header = "iCare — Django administration"
+admin.site.site_title = "iCare — Django administration"
+admin.site.index_title = "Django administration"
 
 urlpatterns = [
+    # Django's built-in administration site (superusers only).
     path("admin/", admin.site.urls),
+    # Readable alias for the same site. Kept as a redirect so there is only one
+    # admin URL namespace and every link inside the site stays on /admin/.
+    path(
+        "django-admin/",
+        RedirectView.as_view(url="/admin/", permanent=False),
+        name="django-admin",
+    ),
     path("api/health/", health, name="health"),
     path("api/auth/", include("accounts.urls")),
     path("api/reports/", include("reports.urls")),

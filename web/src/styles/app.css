@@ -3774,10 +3774,6 @@ td .pending-pill {
   border-left: 4px solid var(--status-review-fg);
 }
 
-.log-scope-note {
-  margin: -4px 0 12px;
-}
-
 /* --- dark appearance overrides -------------------------------------------
    Only surfaces that were written with a literal white (or a light gradient)
    need redirecting; everything else already reads a token. */

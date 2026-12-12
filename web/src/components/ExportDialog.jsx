@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import { api, errorMessage, BASE_URL, getSession } from '../api/client';
+import { api, authorizedFetch, errorMessage } from '../api/client';
 import { ErrorBanner, Modal } from './ui';
 import Icon from './Icon';
 
@@ -140,13 +140,15 @@ export default function ExportDialog({
     setError('');
     setDownloading(true);
     const query = new URLSearchParams({ ...params, file_format: fileFormat });
-    const { access } = getSession();
     try {
-      const response = await fetch(`${BASE_URL}/api/exports/download/?${query.toString()}`, {
-        headers: access ? { Authorization: `Bearer ${access}` } : {},
-      });
-      if (!response.ok) {
-        const data = await response.json().catch(() => null);
+      const response = await authorizedFetch(
+        `/api/exports/download/?${query.toString()}`,
+      );
+      if (!response || !response.ok) {
+        let data = null;
+        if (response && response.status) {
+          data = await response.json().catch(() => null);
+        }
         setError(errorMessage(data, 'The export could not be generated.'));
         return;
       }

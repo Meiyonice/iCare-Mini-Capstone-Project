@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { ActivityIndicator, Platform, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { MAX_EVIDENCE_BYTES, MAX_EVIDENCE_MB } from '../lib/evidence';
+import { beginNativeActivity, endNativeActivity } from '../lib/nativeActivity';
 import { colors, fonts, radii, spacing } from '../theme/tokens';
 
 const MAX_SECONDS = 300; // 5 minutes, well inside the backend size limit
@@ -173,6 +174,7 @@ export default function AudioRecorder({ values = [], onAdd, onRemove, onError })
 
   const pickFile = async () => {
     setPicking(true);
+    beginNativeActivity();
     try {
       const result = await DocumentPicker.getDocumentAsync({
         type: AUDIO_PICKER_TYPES,
@@ -206,6 +208,7 @@ export default function AudioRecorder({ values = [], onAdd, onRemove, onError })
     } catch {
       onError?.('The file picker could not open. Please try again.');
     } finally {
+      endNativeActivity();
       setPicking(false);
     }
   };

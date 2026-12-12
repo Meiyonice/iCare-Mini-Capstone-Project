@@ -53,7 +53,7 @@ async function rawRequest(path, { method = 'GET', body, token, timeoutMs } = {})
       data: {
         detail: timedOut
           ? `The iCare server at ${API_URL} did not answer in time. Check your connection and try again.`
-          : `Cannot reach the iCare server at ${API_URL}. Check that the phone is on the same Wi-Fi as the computer running Django.`,
+          : `Cannot reach the iCare server at ${API_URL}. Check that the phone is on the same Wi-Fi and that Django was started with "python manage.py runserver 0.0.0.0:8000".`,
       },
     };
   } finally {

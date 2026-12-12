@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 
+import { djangoAdminUrl } from './api/client';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import ErrorBoundary from './components/ErrorBoundary';
 import Layout from './components/Layout';
@@ -25,6 +26,18 @@ import SecurityPage from './pages/SecurityPage';
 import SettingsPage from './pages/SettingsPage';
 import SystemPage from './pages/SystemPage';
 import { installEnterToAdvance } from './lib/keyboard';
+
+/**
+ * The web dashboard owns `/`, so a bookmarked `/admin` used to fall through the
+ * catch-all route and land back on the iCare dashboard. Send it to the real
+ * Django administration site on the API host instead.
+ */
+function DjangoAdminRedirect() {
+  useEffect(() => {
+    window.location.replace(djangoAdminUrl());
+  }, []);
+  return <div className="empty">Opening Django administration…</div>;
+}
 
 function Protected({ adminOnly = false, children }) {
   const { user, loading, isAdmin } = useAuth();
@@ -52,6 +65,10 @@ export default function App() {
         <Route path="/verify-email" element={<VerifyEmailPage />} />
         {/* Public: an invited staff member has no account yet. */}
         <Route path="/staff-invitation" element={<StaffInvitationPage />} />
+
+        {/* The low-level Django back office, not the iCare dashboard. */}
+        <Route path="/admin/*" element={<DjangoAdminRedirect />} />
+        <Route path="/django-admin/*" element={<DjangoAdminRedirect />} />
 
         <Route
           path="/"

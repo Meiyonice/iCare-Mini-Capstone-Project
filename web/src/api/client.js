@@ -59,6 +59,23 @@ async function rawRequest(path, { method = 'GET', body, token, isForm } = {}) {
   return { ok: response.ok, status: response.status, data };
 }
 
+/** Exchange a refresh token for a new access token, storing it. */
+async function refreshAccessToken(refresh, remember) {
+  const refreshed = await rawRequest('/api/auth/refresh/', {
+    method: 'POST',
+    body: { refresh },
+  });
+  if (refreshed.ok && refreshed.data?.access) {
+    setSession(
+      { access: refreshed.data.access, refresh: refreshed.data.refresh || refresh },
+      remember,
+    );
+    return refreshed.data.access;
+  }
+  clearSession();
+  return null;
+}
+
 /** API call with one transparent token refresh on 401. */
 export async function api(path, options = {}) {
   const { access, refresh } = getSession();
@@ -66,18 +83,9 @@ export async function api(path, options = {}) {
   let result = await rawRequest(path, { ...options, token: access });
 
   if (result.status === 401 && refresh) {
-    const refreshed = await rawRequest('/api/auth/refresh/', {
-      method: 'POST',
-      body: { refresh },
-    });
-    if (refreshed.ok && refreshed.data?.access) {
-      setSession(
-        { access: refreshed.data.access, refresh: refreshed.data.refresh || refresh },
-        remember,
-      );
-      result = await rawRequest(path, { ...options, token: refreshed.data.access });
-    } else {
-      clearSession();
+    const access = await refreshAccessToken(refresh, remember);
+    if (access) {
+      result = await rawRequest(path, { ...options, token: access });
     }
   }
   return result;
@@ -93,9 +101,38 @@ export function errorMessage(data, fallback = 'Something went wrong.') {
   return fallback;
 }
 
-export function attachmentUrl(path) {
-  if (!path) return '';
-  return path.startsWith('http') ? path : `${BASE_URL}${path}`;
+export function djangoAdminUrl() {
+  const base = /^https?:\/\//i.test(BASE_URL) ? BASE_URL : window.location.origin;
+  return new URL('/admin/', base).href;
+}
+
+async function rawFetch(path, { token, signal } = {}) {
+  const url = path.startsWith('http') ? path : `${BASE_URL}${path}`;
+  try {
+    return await fetch(url, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal,
+    });
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Fetch with the session's token and one transparent refresh on 401.
+ * Used for endpoints that return a file (or a download) instead of JSON.
+ */
+export async function authorizedFetch(path, options = {}) {
+  const { access, refresh } = getSession();
+  const remember = isRemembered();
+  let response = await rawFetch(path, { token: access, signal: options.signal });
+  if (response && response.status === 401 && refresh) {
+    const access = await refreshAccessToken(refresh, remember);
+    if (access) {
+      response = await rawFetch(path, { token: access, signal: options.signal });
+    }
+  }
+  return response;
 }
 
 export { BASE_URL };

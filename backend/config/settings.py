@@ -69,7 +69,10 @@ if not DEBUG and SECRET_KEY.startswith("django-insecure"):
     )
 
 INSTALLED_APPS = [
-    "django.contrib.admin",
+    # The built-in administration site is for Django superusers only. The
+    # custom installer keeps ordinary staff and students out (see
+    # config/admin_site.py); the iCare dashboard is a separate web app.
+    "config.apps.SuperuserAdminConfig",
     "django.contrib.auth",
     "django.contrib.contenttypes",
     "django.contrib.sessions",
@@ -378,6 +381,19 @@ CORS_ALLOWED_ORIGINS = env_list(
     "CORS_ALLOWED_ORIGINS",
     "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8081,http://localhost:8081",
 )
+
+# In development the Expo web preview is also opened from the phone's browser
+# at http://<LAN-IP>:8081, and the dashboard may be opened from another device
+# at http://<LAN-IP>:5173. Those origins change with DHCP, so allow the private
+# IPv4 ranges rather than requiring an edit after every network change. This is
+# DEBUG-only; production uses the explicit CORS_ALLOWED_ORIGINS above.
+if DEBUG:
+    CORS_ALLOWED_ORIGIN_REGEXES = [
+        r"^http://(?:localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}"
+        r"|192\.168\.\d{1,3}\.\d{1,3}"
+        r"|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):\d+$",
+    ]
+
 CSRF_TRUSTED_ORIGINS = env_list(
     "CSRF_TRUSTED_ORIGINS",
     "http://127.0.0.1:5173,http://localhost:5173,http://127.0.0.1:8081,http://localhost:8081",

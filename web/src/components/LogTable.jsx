@@ -19,21 +19,6 @@ const ACTIONS = [
   ['attachment.', 'Attachments'],
 ];
 
-const CATEGORIES = [
-  ['', 'All categories'],
-  ['security', 'Security / authentication'],
-  ['account', 'Account management'],
-  ['report', 'Report activity'],
-  ['system', 'System configuration'],
-];
-
-const CATEGORY_TONES = {
-  security: ['#fbe2e0', '#b3261e'],
-  account: ['#e6d9fb', '#5c3598'],
-  report: ['#d8e6fb', '#2d5590'],
-  system: ['#ded7e6', '#4a4354'],
-};
-
 function formatTime(value) {
   const date = new Date(value);
   return Number.isNaN(date.getTime())
@@ -148,21 +133,12 @@ function detailLines(metadata) {
   return lines;
 }
 
-// Coordinators see the operational report trail only; the server enforces the
-// same rule, so these controls just avoid offering filters that do nothing.
-const REPORT_ACTIONS = [
-  ['', 'All report activity'],
-  ['report.', 'Reports'],
-];
-
 // The details column fits roughly this much before it clips at its normal
 // width; anything longer gets a tooltip so the remainder is still readable.
 const CLIPPED_AT = 30;
 
 export default function LogTable({
   endpoint,
-  showCategory = false,
-  restricted = false,
   emptyLabel = 'No entries match this filter.',
   // When set, an Export button opens the shared export dialog for this data set.
   exportKind = '',
@@ -174,7 +150,6 @@ export default function LogTable({
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [action, setAction] = useState('');
-  const [category, setCategory] = useState('');
   const [period, setPeriod] = useState('all_time');
   const [customFrom, setCustomFrom] = useState('');
   const [customTo, setCustomTo] = useState('');
@@ -197,7 +172,6 @@ export default function LogTable({
       const params = new URLSearchParams({ page: String(page) });
       if (search) params.set('search', search);
       if (action) params.set('action', action);
-      if (category) params.set('category', category);
       if (range.from) params.set('date_from', range.from);
       if (range.to) params.set('date_to', range.to);
       const result = await api(`${endpoint}?${params.toString()}`);
@@ -214,20 +188,18 @@ export default function LogTable({
     return () => {
       active = false;
     };
-  }, [endpoint, page, search, action, category, period, customFrom, customTo]);
+  }, [endpoint, page, search, action, period, customFrom, customTo]);
 
   const pages = Math.max(Math.ceil(count / 50), 1);
   const activeFilters =
     (searchInput.trim() ? 1 : 0) +
     (action ? 1 : 0) +
-    (category ? 1 : 0) +
     (period !== 'all_time' ? 1 : 0);
 
   const resetFilters = () => {
     setSearchInput('');
     setSearch('');
     setAction('');
-    setCategory('');
     setPeriod('all_time');
     setCustomFrom('');
     setCustomTo('');
@@ -253,28 +225,12 @@ export default function LogTable({
             setPage(1);
           }}
         >
-          {(restricted ? REPORT_ACTIONS : ACTIONS).map(([value, label]) => (
+          {ACTIONS.map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>
           ))}
         </select>
-        {showCategory && !restricted ? (
-          <select
-            className="select"
-            value={category}
-            onChange={(event) => {
-              setCategory(event.target.value);
-              setPage(1);
-            }}
-          >
-            {CATEGORIES.map(([value, label]) => (
-              <option key={value} value={value}>
-                {label}
-              </option>
-            ))}
-          </select>
-        ) : null}
         <label className="date-filter period-filter">
           {/* The selected range names itself, so a visible label only pushed
               the bar sideways. Screen readers still announce it. */}
@@ -362,13 +318,6 @@ export default function LogTable({
       ) : null}
 
       <ErrorBanner message={error} />
-      {restricted ? (
-        <p className="muted tiny log-scope-note">
-          Showing report workflow events — report creation, status and priority changes,
-          routing, coordination and case communication. Account and security events
-          remain with administrators.
-        </p>
-      ) : null}
 
       {loading ? (
         <EmptyState>Loading log…</EmptyState>
@@ -391,7 +340,6 @@ export default function LogTable({
             ]}
             rows={logs}
             renderRow={(entry) => {
-              const tone = CATEGORY_TONES[entry.category] || CATEGORY_TONES.system;
               const lines = detailLines(entry.metadata);
               const summary = lines.join(' · ');
               return (
@@ -400,11 +348,6 @@ export default function LogTable({
                   <td>
                     <div className="log-action">
                       <code>{entry.action}</code>
-                      {showCategory ? (
-                        <span className="pill" style={{ background: tone[0], color: tone[1] }}>
-                          {entry.category}
-                        </span>
-                      ) : null}
                     </div>
                   </td>
                   <td>{entry.actor_name}</td>

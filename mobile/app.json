@@ -27,7 +27,8 @@
       "expo-font",
       "expo-audio",
       "expo-video",
-      "expo-notifications"
+      "expo-notifications",
+      "expo-asset"
     ]
   }
 }

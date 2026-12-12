@@ -1,8 +1,8 @@
 import LogTable from '../components/LogTable';
 
 export default function AuditPage() {
-  // No category filter: the audit log already shows every category, and the
-  // second dropdown crowded the bar. The category pill stays on each row.
+  // No category filter: the audit log already shows every category, and a
+  // second dropdown crowded the bar. The action filter stays on the bar.
   return (
     <LogTable
       endpoint="/api/audit/"

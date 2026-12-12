@@ -1,7 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useVideoPlayer, VideoView } from 'expo-video';
 import { useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -18,7 +17,9 @@ import {
 import AudioRecorder from '../components/AudioRecorder';
 import { AppDialog } from '../components/dialog';
 import { ErrorBanner, PrimaryButton, ScreenBackground, StatusPill, TopBar } from '../components/ui';
+import VideoPlayer from '../components/VideoPlayer';
 import { api, errorMessage } from '../lib/api';
+import { beginNativeActivity, endNativeActivity } from '../lib/nativeActivity';
 import { MAX_EVIDENCE_BYTES, MAX_EVIDENCE_MB, prepareUpload } from '../lib/evidence';
 import { formatDate } from '../lib/format';
 import { markReportsDirty } from '../lib/refresh';
@@ -55,23 +56,6 @@ const KIND_ICON = {
   video: 'videocam-outline',
   audio: 'mic-outline',
 };
-
-// A video the student just picked, shown before it is uploaded. The player is
-// local, so no network request or token is involved.
-function VideoPreview({ uri, style }) {
-  const player = useVideoPlayer(uri);
-  return (
-    <VideoView
-      style={style}
-      player={player}
-      nativeControls
-      contentFit="contain"
-      surfaceType="textureView"
-      playsInline
-      accessibilityLabel="Video evidence preview"
-    />
-  );
-}
 
 /**
  * Submit a concern.
@@ -121,6 +105,11 @@ export default function SubmitConcernScreen() {
           const match = own.find((entry) => String(entry.id) === String(params.related));
           if (match) {
             setRelated(match);
+            // A follow-up of a confidential report must also be confidential,
+            // or the backend would reject it.
+            if (match.report_type === 'confidential') {
+              setReportType('confidential');
+            }
             setStep(2);
           }
         }
@@ -151,46 +140,53 @@ export default function SubmitConcernScreen() {
       setAudioOpen(true);
       return;
     }
-    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
-    if (!permission.granted) {
-      setError('Photo access is needed to attach evidence. Allow it in your phone settings.');
-      return;
-    }
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: kind === 'image' ? ['images'] : ['videos'],
-      quality: 0.7,
-      // A concern can have several photos or clips. The old picker closed after
-      // one file, so a second upload meant opening it again.
-      allowsMultipleSelection: true,
-      selectionLimit: 10,
-      videoMaxDuration: 300,
-    });
-    if (result.canceled || !result.assets?.length) return;
+    // The permission dialog and the picker open a native activity that covers
+    // the app; keep the session alive while they are open.
+    beginNativeActivity();
+    try {
+      const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+      if (!permission.granted) {
+        setError('Photo access is needed to attach evidence. Allow it in your phone settings.');
+        return;
+      }
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: kind === 'image' ? ['images'] : ['videos'],
+        quality: 0.7,
+        // A concern can have several photos or clips. The old picker closed after
+        // one file, so a second upload meant opening it again.
+        allowsMultipleSelection: true,
+        selectionLimit: 10,
+        videoMaxDuration: 300,
+      });
+      if (result.canceled || !result.assets?.length) return;
 
-    const room = MAX_ATTACHMENTS - attachments.length;
-    if (room <= 0) {
-      setError(`A report can carry at most ${MAX_ATTACHMENTS} files.`);
-      return;
-    }
+      const room = MAX_ATTACHMENTS - attachments.length;
+      if (room <= 0) {
+        setError(`A report can carry at most ${MAX_ATTACHMENTS} files.`);
+        return;
+      }
 
-    const picked = result.assets.slice(0, room).map((asset, index) => ({
-      uri: asset.uri,
-      name: asset.fileName || `${kind}-${Date.now()}-${index}`,
-      type: asset.mimeType || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
-      size: asset.fileSize,
-      kind,
-    }));
-    const oversized = picked.find(
-      (asset) => Number.isFinite(asset.size) && asset.size > MAX_EVIDENCE_BYTES,
-    );
-    if (oversized) {
-      setError(
-        `"${oversized.name}" is larger than ${MAX_EVIDENCE_MB} MB. Choose a smaller file.`,
+      const picked = result.assets.slice(0, room).map((asset, index) => ({
+        uri: asset.uri,
+        name: asset.fileName || `${kind}-${Date.now()}-${index}`,
+        type: asset.mimeType || (kind === 'image' ? 'image/jpeg' : 'video/mp4'),
+        size: asset.fileSize,
+        kind,
+      }));
+      const oversized = picked.find(
+        (asset) => Number.isFinite(asset.size) && asset.size > MAX_EVIDENCE_BYTES,
       );
-      return;
+      if (oversized) {
+        setError(
+          `"${oversized.name}" is larger than ${MAX_EVIDENCE_MB} MB. Choose a smaller file.`,
+        );
+        return;
+      }
+      setError('');
+      setAttachments((current) => [...current, ...picked]);
+    } finally {
+      endNativeActivity();
     }
-    setError('');
-    setAttachments((current) => [...current, ...picked]);
   };
 
   const goNext = () => {
@@ -282,7 +278,9 @@ export default function SubmitConcernScreen() {
 
             <ErrorBanner message={error} />
 
-            {TYPES.map((type) => {
+            {TYPES.filter(
+              (type) => !related || related.report_type !== 'confidential' || type.key === 'confidential',
+            ).map((type) => {
               const active = reportType === type.key;
               return (
                 <Pressable
@@ -309,6 +307,14 @@ export default function SubmitConcernScreen() {
                 </Pressable>
               );
             })}
+            {related && related.report_type === 'confidential' ? (
+              <View style={styles.noticeCard}>
+                <Ionicons name="shield-lock-outline" size={16} color={colors.brand700} />
+                <Text style={styles.noticeText}>
+                  This follows up a confidential report, so it must also be confidential.
+                </Text>
+              </View>
+            ) : null}
 
             <Text style={styles.sectionLabel}>What is this about?</Text>
             <Text style={styles.sectionHelper}>
@@ -512,7 +518,11 @@ export default function SubmitConcernScreen() {
                           />
                         </Pressable>
                       ) : (
-                        <VideoPreview uri={asset.uri} style={styles.mediaPreview} />
+                        <VideoPlayer
+                          source={asset.uri}
+                          style={styles.mediaPreview}
+                          accessibilityLabel="Video evidence preview"
+                        />
                       )}
                       <View style={styles.mediaMeta}>
                         <Ionicons
@@ -605,6 +615,11 @@ export default function SubmitConcernScreen() {
                   key={entry.id}
                   onPress={() => {
                     setRelated(entry);
+                    // A follow-up of a confidential report must also be
+                    // confidential; the backend rejects it otherwise.
+                    if (entry.report_type === 'confidential') {
+                      setReportType('confidential');
+                    }
                     setPickerOpen(false);
                   }}
                   style={[styles.pickerRow, styles.pickerRowStack, active && styles.pickerRowActive]}

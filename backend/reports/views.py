@@ -29,6 +29,7 @@ from accounts.departments import payload as department_payload
 from accounts.models import Notification, SystemSettings
 from accounts.permissions import codenames_for
 from audit.services import record
+from config.query import parse_date_param
 from reports import coordination
 from reports.catalog import routing_for
 from reports.models import (
@@ -146,10 +147,12 @@ def filtered_reports(queryset, request):
         queryset = queryset.exclude(status__in=CLOSED_REPORT_STATUSES).filter(
             last_activity_at__lt=cutoff
         )
-    if params.get("date_from"):
-        queryset = queryset.filter(created_at__date__gte=params["date_from"])
-    if params.get("date_to"):
-        queryset = queryset.filter(created_at__date__lte=params["date_to"])
+    date_from = parse_date_param(params, "date_from")
+    date_to = parse_date_param(params, "date_to")
+    if date_from:
+        queryset = queryset.filter(created_at__date__gte=date_from)
+    if date_to:
+        queryset = queryset.filter(created_at__date__lte=date_to)
     if params.get("search"):
         term = params["search"].strip()
         condition = (
@@ -270,6 +273,23 @@ class StudentReportListCreateView(APIView):
                 {"related_report": "You can only follow up on one of your own reports."},
                 status=http_status.HTTP_400_BAD_REQUEST,
             )
+        # An anonymous follow-up of a confidential case would link the two in
+        # staff payloads, which is exactly the identity the parent protected.
+        if (
+            related is not None
+            and related.report_type == ReportType.CONFIDENTIAL
+            and data["report_type"] == ReportType.ANONYMOUS
+        ):
+            return Response(
+                {
+                    "report_type": (
+                        "A follow-up of a confidential report must also be "
+                        "confidential, so the two cases can be linked without "
+                        "exposing who filed them."
+                    )
+                },
+                status=http_status.HTTP_400_BAD_REQUEST,
+            )
 
         # A double tap used to create two identical reports. Refuse an exact
         # repeat that arrives within a minute of the first one.
@@ -359,7 +379,11 @@ class StudentReportListCreateView(APIView):
             Notification.Kind.NEW_REPORT,
             f"New report {report.report_number}",
             f"{report.owning_department_label} · {report.title}"
-            + (f" · follow-up of #{related.report_number}" if related else ""),
+            + (
+                f" · follow-up of #{related.report_number}"
+                if related and report.report_type != ReportType.ANONYMOUS
+                else ""
+            ),
             report,
         )
 
@@ -588,8 +612,12 @@ class StaffReportPriorityView(APIView):
             "Your role cannot change report priority.",
         )
         report = get_object_or_404(Report, pk=pk)
-        if not can_view_report(request.user, report):
-            raise PermissionDenied("That report is not available to you.")
+        # Priority is a case decision like status, not a side effect of being
+        # invited to help: only the owning office or an administrator may set it.
+        if not can_update_status(request.user, report):
+            raise PermissionDenied(
+                "Only the office handling this report can change its priority."
+            )
         serializer = PriorityUpdateSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         new_priority = serializer.validated_data["priority"]
