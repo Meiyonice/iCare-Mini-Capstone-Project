@@ -81,7 +81,7 @@ python -m venv .venv
 pip install -r requirements.txt
 copy .env.example .env
 python manage.py migrate
-python manage.py seed_dummy_sis
+python manage.py seed_dummy_sis --with-admin --with-staff --with-student *only type a role you want*
 python manage.py seed_demo_reports
 python manage.py runserver 0.0.0.0:8000
 ```
