@@ -16,16 +16,7 @@ web/     (React dashboard)     ─┘                              └─ media/
 | **Department personnel** (`personnel`) | `web/` | Work reports routed to their office: reply, add internal notes, update status and priority (owning office only), invite or respond to office coordination |
 | **Administrator** (`admin`) | `web/` | Everything personnel can do, plus staff & student access management, department directory, announcements, system settings, audit/security logs, exports, and system metrics |
 
-There is no separate coordinator role. A report belongs to an **office**, not an individual staff member, so cases are never claimed, released, or transferred between people. School-wide oversight belongs to the administrator.
-
----
-
-## Documentation
-
-- [`docs/SRS.md`](docs/SRS.md) — Software Requirements Specification aligned with the implemented system.
-- [`docs/Process Flowchart.mmd`](docs/Process%20Flowchart.mmd) and [`docs/Process Flowchart.svg`](docs/Process%20Flowchart.svg) — End-to-end report, routing, coordination, and closure workflow.
-- [`docs/Technical Audit Report.md`](docs/Technical%20Audit%20Report.md) — Audit remediation summary and verification results.
-- [`docs/Remaining Issues and Recommendations.md`](docs/Remaining%20Issues%20and%20Recommendations.md) — Open items and physical device verification checklist.
+A report belongs to an **office**, not an individual staff member, so cases are never claimed, released, or transferred between people. School-wide oversight belongs to the administrator.
 
 ---
 
@@ -49,7 +40,7 @@ Reports are routed automatically by the **tags** selected by the student (`backe
 | Other School-Related Concerns | OSAS |
 
 - **Ownership:** The first office of the first selected tag owns the report (`owning_department`) and is the only office (alongside administrators) permitted to change its status or priority. Any additional offices listed by the selected tags join automatically as active coordinating offices with read and reply access.
-- **Staff-involved reports:** If **Is there staff involved?** (`staff_involved`) is enabled or `personnel-concerns` is selected, the report routes **exclusively** to the **Dean's Office** (`DEANS`).
+- **Staff-involved reports:** If `personnel-concerns` is selected, the report routes **exclusively** to the **Dean's Office** (`DEANS`).
 - **Coordination:** The owning office or an administrator can invite another office with a written reason (`pending` → `accepted` or `declined`). Invited offices cannot read the case until they accept. Accepting grants read and conversation access only—never ownership, status, or priority control.
 
 ### Privacy & Security Enforcement
