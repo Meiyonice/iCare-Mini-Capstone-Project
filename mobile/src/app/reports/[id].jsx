@@ -20,6 +20,7 @@ import VideoPlayer from '../../components/VideoPlayer';
 import { api, errorMessage } from '../../lib/api';
 import { API_URL } from '../../lib/config';
 import { formatDate, formatDateTime } from '../../lib/format';
+import { markReportsDirty } from '../../lib/refresh';
 import { getSession } from '../../lib/session';
 import { colors, fonts, radii, shadow, spacing } from '../../theme/tokens';
 
@@ -222,22 +223,47 @@ export default function ReportDetailScreen() {
 
   const load = useCallback(async () => {
     setError('');
-    const [reportResult, messageResult] = await Promise.all([
-      api(`/api/reports/${id}/`),
-      api(`/api/reports/${id}/messages/`),
-    ]);
-    if (reportResult.ok) setReport(reportResult.data);
-    else setError(errorMessage(reportResult.data, 'Could not open this report.'));
-    if (messageResult.ok) setMessages(messageResult.data);
+    const reportResult = await api(`/api/reports/${id}/`);
+    if (reportResult.ok) {
+      // The conversation is not read until its tab is opened, so keep the
+      // unread count on the segment. Once it is open there is nothing left to
+      // announce.
+      setReport({
+        ...reportResult.data,
+        unread_messages: tab === 'chat' ? 0 : reportResult.data.unread_messages,
+      });
+    } else {
+      setError(errorMessage(reportResult.data, 'Could not open this report.'));
+    }
     setLoading(false);
+  }, [id, tab]);
+
+  const loadMessages = useCallback(async () => {
+    const result = await api(`/api/reports/${id}/messages/`);
+    if (result.ok) {
+      setMessages(result.data);
+      setReport((current) =>
+        current ? { ...current, unread_messages: 0 } : current,
+      );
+      // Reading the thread clears the badge on the list the next time it is in
+      // view; without this it would wait for the next background refresh.
+      markReportsDirty();
+    } else {
+      setError(errorMessage(result.data, 'Could not load the conversation.'));
+    }
   }, [id]);
 
   // Reload whenever the screen regains focus, so a reply that arrived while
-  // the student was elsewhere is visible without leaving and re-entering.
+  // the student was elsewhere is visible without leaving and re-entering. The
+  // conversation is only fetched when its tab is shown, which is also when the
+  // backend marks the staff replies as read.
   useFocusEffect(
     useCallback(() => {
-      load();
-    }, [load]),
+      (async () => {
+        await load();
+        if (tab === 'chat') await loadMessages();
+      })();
+    }, [load, loadMessages, tab]),
   );
 
   // A report opens at the top of its details. Without this the screen could
@@ -273,7 +299,7 @@ export default function ReportDetailScreen() {
 
   const token = getSession().access;
   const closed = report ? ['resolved', 'closed'].includes(report.status) : false;
-  const messageCount = messages.length;
+  const unreadMessages = report?.unread_messages || 0;
 
   return (
     <ScreenBackground variant="compact">
@@ -294,13 +320,11 @@ export default function ReportDetailScreen() {
           <View style={styles.segments}>
             {[
               { key: 'details', label: 'Details', icon: 'document-text-outline' },
-              {
-                key: 'chat',
-                label: `Conversation${messageCount ? ` (${messageCount})` : ''}`,
-                icon: 'chatbubbles-outline',
-              },
+              { key: 'chat', label: 'Conversation', icon: 'chatbubbles-outline' },
             ].map((entry) => {
               const active = tab === entry.key;
+              const pending =
+                entry.key === 'chat' && tab !== 'chat' ? unreadMessages : 0;
               return (
                 <Pressable
                   key={entry.key}
@@ -308,6 +332,9 @@ export default function ReportDetailScreen() {
                   style={[styles.segment, active && styles.segmentActive]}
                   accessibilityRole="tab"
                   accessibilityState={{ selected: active }}
+                  accessibilityLabel={`${entry.label}${
+                    pending ? `, ${pending} unread` : ''
+                  }`}
                 >
                   <Ionicons
                     name={entry.icon}
@@ -317,6 +344,13 @@ export default function ReportDetailScreen() {
                   <Text style={[styles.segmentLabel, active && styles.segmentLabelActive]}>
                     {entry.label}
                   </Text>
+                  {pending > 0 ? (
+                    <View style={styles.segmentBadge}>
+                      <Text style={styles.segmentBadgeText}>
+                        {pending > 9 ? '9+' : pending}
+                      </Text>
+                    </View>
+                  ) : null}
                 </Pressable>
               );
             })}
@@ -621,6 +655,16 @@ const styles = StyleSheet.create({
   segmentActive: { backgroundColor: colors.brand700 },
   segmentLabel: { fontSize: 12.5, fontFamily: fonts.semi, color: colors.brand700 },
   segmentLabelActive: { color: colors.white },
+  segmentBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    backgroundColor: '#E0403F',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  segmentBadgeText: { color: colors.white, fontSize: 9, fontFamily: fonts.bold },
   content: { paddingHorizontal: spacing.xl },
   metaRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md, flexWrap: 'wrap' },
   reference: { fontSize: 18, fontFamily: fonts.bold, color: colors.textPrimary },

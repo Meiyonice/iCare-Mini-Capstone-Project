@@ -81,6 +81,8 @@ function audienceSummary(values) {
  */
 export default function AnnouncementsPage() {
   const [items, setItems] = useState([]);
+  const [count, setCount] = useState(0);
+  const [page, setPage] = useState(1);
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
@@ -93,21 +95,28 @@ export default function AnnouncementsPage() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const params = new URLSearchParams();
+    const params = new URLSearchParams({ page: String(page) });
     if (status) params.set('status', status);
     const result = await api(`/api/announcements/?${params.toString()}`);
     if (result.ok) {
       setItems(result.data.results);
+      setCount(result.data.count);
       setError('');
     } else {
       setError(errorMessage(result.data, 'Could not load announcements.'));
     }
     setLoading(false);
-  }, [status]);
+  }, [status, page]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  // A different tab is a different list; starting on page 4 of the old one
+  // would show an empty page.
+  useEffect(() => {
+    setPage(1);
+  }, [status]);
 
   const openCreate = () => {
     setForm(BLANK);
@@ -146,13 +155,16 @@ export default function AnnouncementsPage() {
     if (result.ok) {
       setModal(null);
       setForm(BLANK);
-      setStatus(publishNow ? 'published' : 'draft');
+      const nextStatus = publishNow ? 'published' : 'draft';
       setNotice(
         publishNow
           ? `Published to ${result.data.audience_label.toLowerCase()}.`
           : 'Draft saved. Publish it when you are ready to notify recipients.',
       );
-      load();
+      // Changing the tab already reloads the list; reloading again here made two
+      // identical requests for every new announcement.
+      if (nextStatus === status) load();
+      else setStatus(nextStatus);
     } else {
       setError(errorMessage(result.data, 'Could not save the announcement.'));
     }
@@ -500,6 +512,31 @@ export default function AnnouncementsPage() {
           ))}
         </div>
       )}
+
+      {count > 0 ? (
+        <div className="pagination">
+          <span>
+            {count} announcement{count === 1 ? '' : 's'} · page {page} of{' '}
+            {Math.max(Math.ceil(count / 20), 1)}
+          </span>
+          <button
+            type="button"
+            className="btn ghost small"
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((value) => Math.max(value - 1, 1))}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            className="btn ghost small"
+            disabled={page >= Math.max(Math.ceil(count / 20), 1) || loading}
+            onClick={() => setPage((value) => value + 1)}
+          >
+            Next
+          </button>
+        </div>
+      ) : null}
 
       {modal === 'create' ? (
         <Modal

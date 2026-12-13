@@ -103,7 +103,8 @@ export function errorMessage(data, fallback = 'Something went wrong.') {
 
 export function djangoAdminUrl() {
   const base = /^https?:\/\//i.test(BASE_URL) ? BASE_URL : window.location.origin;
-  return new URL('/admin/', base).href;
+  // The back office lives outside `/admin`, which the dashboard reserves.
+  return new URL('/django-admin/', base).href;
 }
 
 async function rawFetch(path, { token, signal } = {}) {

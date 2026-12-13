@@ -69,16 +69,12 @@ export default function ReportsPage() {
   const { isAdmin } = useAuth();
   const [categories, setCategories] = useState([]);
   const [departments, setDepartments] = useState([]);
-  // A dashboard card opens this page with one exact filter set (for example
-  // ?awaiting_reply=true), so the list matches the number that was clicked.
-  // A URL with any known filter starts clean; a plain /reports restores what
-  // the person was last looking at, and ?reset=1 clears everything.
   const [initialFilters] = useState(() => {
     // A dashboard card opens this page with one exact filter set (for example
     // ?awaiting_reply=true). Those links must not inherit a remembered filter
     // such as status=resolved, or the list would not match the number clicked.
     // A URL with any known filter starts clean; a plain /reports restores what
-    // the person was last looking at.
+    // the person was last looking at, and ?reset=1 clears everything.
     const fromUrl = {};
     Object.keys(BLANK).forEach((key) => {
       const value = searchParams.get(key);
@@ -179,7 +175,14 @@ export default function ReportsPage() {
   useLiveRefresh(fetchReports, { enabled: !exporting });
 
   const pages = useMemo(() => Math.max(Math.ceil((data?.count || 0) / 20), 1), [data?.count]);
-  const activeFilters = Object.entries(filters).filter(([, value]) => value).length;
+  // Date controls are represented by the concrete range they produce: an empty
+  // custom range filters nothing, while one filled bound is a real filter.
+  const dateRange = periodRange(filters.period, filters.date_from, filters.date_to);
+  const activeFilters =
+    Object.entries(filters).filter(
+      ([key, value]) =>
+        value && key !== 'period' && key !== 'date_from' && key !== 'date_to',
+    ).length + (dateRange.from || dateRange.to ? 1 : 0);
   const advancedCount = ADVANCED.filter((key) => filters[key]).length;
 
   const update = (key, value) => {
@@ -269,6 +272,16 @@ export default function ReportsPage() {
           initialFrom={filters.date_from}
           initialTo={filters.date_to}
           initialSearch={filters.search}
+          initialFilters={{
+            status: filters.status,
+            priority: filters.priority,
+            report_type: filters.report_type,
+            staff_involved: filters.staff_involved,
+            awaiting_reply: filters.awaiting_reply,
+            overdue: filters.overdue,
+            department: filters.department,
+            category: filters.category,
+          }}
           onClose={() => setExporting(false)}
         />
       ) : null}

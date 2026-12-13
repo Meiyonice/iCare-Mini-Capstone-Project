@@ -5,12 +5,14 @@ import { api, errorMessage } from '../api/client';
 import AuthFrame from '../components/AuthFrame';
 import Icon from '../components/Icon';
 import { ErrorBanner } from '../components/ui';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 // The one answer the server gives, whatever the Account ID turns out to be.
 const RECOVERY_MESSAGE =
   'If an account matches the information provided, password recovery instructions will be sent to its registered email address.';
 
 export default function ForgotPasswordPage() {
+  useDocumentTitle('Forgot password');
   const [accountId, setAccountId] = useState('');
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);

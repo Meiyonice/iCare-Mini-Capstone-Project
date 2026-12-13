@@ -8,15 +8,29 @@ import Icon from './Icon';
 import Tooltip from './Tooltip';
 import { EmptyState, ErrorBanner } from './ui';
 
-const ACTIONS = [
+// Only prefixes the backend really records. "role." and "category." were
+// listed here but no action ever starts with them, so those choices could only
+// return an empty table.
+const AUDIT_ACTIONS = [
   ['', 'All actions'],
-  ['auth.', 'Authentication'],
+  ['auth.', 'Sign-ins & passwords'],
+  ['security.', 'Security events'],
   ['report.', 'Reports'],
   ['user.', 'Accounts'],
-  ['role.', 'Roles'],
-  ['category.', 'Categories'],
-  ['settings.', 'Settings'],
+  ['account.', 'Account changes'],
+  ['announcement.', 'Announcements'],
   ['attachment.', 'Attachments'],
+  ['export.', 'Exports'],
+  ['settings.', 'Settings'],
+  ['tag.', 'Tag routing'],
+];
+
+// The security screen already asks the API for the security category, so
+// offering report/user/announcement prefixes there would only add dead filters.
+const SECURITY_ACTIONS = [
+  ['', 'All security actions'],
+  ['auth.', 'Sign-ins & passwords'],
+  ['security.', 'Security events'],
 ];
 
 function formatTime(value) {
@@ -191,10 +205,13 @@ export default function LogTable({
   }, [endpoint, page, search, action, period, customFrom, customTo]);
 
   const pages = Math.max(Math.ceil(count / 50), 1);
+  const actionOptions = endpoint === '/api/security/' ? SECURITY_ACTIONS : AUDIT_ACTIONS;
+  // An empty custom range and "All time" filter nothing, so they must not be
+  // counted (or the Reset button claims a filter is applied when it is not).
+  const periodActive =
+    period !== 'all_time' && (period !== 'custom' || customFrom || customTo);
   const activeFilters =
-    (searchInput.trim() ? 1 : 0) +
-    (action ? 1 : 0) +
-    (period !== 'all_time' ? 1 : 0);
+    (searchInput.trim() ? 1 : 0) + (action ? 1 : 0) + (periodActive ? 1 : 0);
 
   const resetFilters = () => {
     setSearchInput('');
@@ -219,13 +236,14 @@ export default function LogTable({
         </div>
         <select
           className="select"
+          aria-label="Action type"
           value={action}
           onChange={(event) => {
             setAction(event.target.value);
             setPage(1);
           }}
         >
-          {ACTIONS.map(([value, label]) => (
+          {actionOptions.map(([value, label]) => (
             <option key={value} value={value}>
               {label}
             </option>

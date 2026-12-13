@@ -6,12 +6,16 @@ import { colors, fonts, radii, shadow, spacing } from '../theme/tokens';
 import { StatusPill } from './ui';
 
 export default function ReportCard({ report, onPress }) {
+  const unread = report.unread_messages || 0;
+
   return (
     <Pressable
       onPress={onPress}
       style={({ pressed }) => [styles.card, pressed && styles.pressed]}
       accessibilityRole="button"
-      accessibilityLabel={`Report ${report.reference}, ${report.status_label}`}
+      accessibilityLabel={`Report ${report.reference}, ${report.status_label}${
+        unread ? `, ${unread} unread ${unread === 1 ? 'reply' : 'replies'}` : ''
+      }`}
     >
       <View style={styles.iconWrap}>
         <Ionicons
@@ -35,6 +39,12 @@ export default function ReportCard({ report, onPress }) {
         ) : null}
         <Text style={styles.date}>{formatDate(report.created_at)}</Text>
       </View>
+
+      {unread > 0 ? (
+        <View style={styles.unreadBadge}>
+          <Text style={styles.unreadBadgeText}>{unread > 9 ? '9+' : unread}</Text>
+        </View>
+      ) : null}
 
       <Ionicons name="chevron-forward" size={18} color={colors.brand700} />
     </Pressable>
@@ -80,4 +90,16 @@ const styles = StyleSheet.create({
     fontFamily: fonts.regular,
     color: colors.textMuted,
   },
+  // Same red notification dot used by the Updates bell and tab bar, so an
+  // unread staff reply reads as a notification rather than a status.
+  unreadBadge: {
+    minWidth: 20,
+    height: 20,
+    borderRadius: 10,
+    paddingHorizontal: 5,
+    backgroundColor: '#E0403F',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  unreadBadgeText: { color: colors.white, fontSize: 10, fontFamily: fonts.bold },
 });

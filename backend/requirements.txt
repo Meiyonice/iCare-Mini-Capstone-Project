@@ -9,5 +9,8 @@ pillow==13.0.0
 reportlab==4.4.4
 openpyxl==3.1.5
 
-# PostgreSQL driver — only needed once POSTGRES_DB is set in .env:
-# psycopg[binary]==3.2.10
+# Production serving: gunicorn runs the WSGI app, WhiteNoise serves collected
+# static files from the app process, and psycopg talks to PostgreSQL.
+gunicorn==23.0.0
+whitenoise==6.9.0
+psycopg[binary]==3.2.10

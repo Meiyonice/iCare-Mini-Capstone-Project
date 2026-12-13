@@ -90,6 +90,8 @@ python manage.py runserver 0.0.0.0:8000
 
 Open <http://127.0.0.1:8000/api/health/> to verify `"status": "ok"` and `"database": "ok"`. Binding to `0.0.0.0:8000` allows Expo Go on a phone over the same Wi-Fi to reach the API.
 
+Django's raw back office lives at <http://127.0.0.1:8000/django-admin/> (superusers only). It is intentionally **not** under `/admin`, which is reserved for the iCare dashboard's administrator view.
+
 ### 2. Web Dashboard (`web/`)
 
 ```cmd
@@ -188,6 +190,97 @@ python manage.py check_email --to another-inbox@example.com
 ```
 
 The first command validates active mail settings with secrets redacted; the second sends a test email through the production delivery path.
+
+---
+
+## Deployment
+
+The repository ships with the files the three apps need to deploy:
+
+| File | Purpose |
+|---|---|
+| `render.yaml` | Render Blueprint: Django API + PostgreSQL |
+| `backend/Procfile`, `backend/runtime.txt` | Gunicorn/WSGI start command and Python version |
+| `web/netlify.toml`, `web/public/_redirects` | Netlify build and SPA fallback |
+| `mobile/eas.json` | EAS Build profiles (APK preview, AAB production) |
+
+WhiteNoise serves the Django admin's static files from the app process, and the
+same `/media/avatars/` route used in development is mounted in production
+(evidence still only leaves through the permission-checked API endpoint).
+
+### Backend → Render (API + PostgreSQL)
+
+1. Push the repository to GitHub, then in Render choose **New → Blueprint** and
+   select it. Render reads `render.yaml`, creates `icare-api` and `icare-db`, and
+   asks for the values marked `sync: false`.
+2. Set them to the real deployment:
+   - `DJANGO_ALLOWED_HOSTS` — e.g. `icare-api.onrender.com`
+   - `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` — the Netlify URL, e.g. `https://icare-web.netlify.app`
+   - `FRONTEND_BASE_URL` — the same Netlify URL (used in emailed links)
+   - `EMAIL_*` / `DEFAULT_FROM_EMAIL` — the SMTP account (Gmail App Password)
+3. Wait for the first deploy, then open a shell and create a superuser:
+   ```bash
+   python manage.py createsuperuser
+   ```
+4. Verify `https://icare-api.onrender.com/api/health/` returns `"status": "ok"`.
+   The raw back office is at `/django-admin/`.
+5. **Uploads:** the free plan has an ephemeral disk. To keep evidence and avatars
+   across deploys, switch the service to `plan: starter`, uncomment the `disk:`
+   block in `render.yaml`, and add `ICARE_MEDIA_ROOT=/var/data/media`.
+
+Any Django host works the same way: run
+`pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`
+as the build step and `gunicorn config.wsgi:application --bind 0.0.0.0:$PORT` as
+the start step, with the production variables from `backend/.env.example`.
+
+### Web dashboard → Netlify
+
+1. **New site from Git**, base directory `web`. `netlify.toml` sets the build
+   command (`npm run build`) and publish directory (`dist`).
+2. Add an environment variable `VITE_API_URL=https://icare-api.onrender.com`
+   (no trailing slash) under **Site settings → Environment variables**.
+3. Deploy. `_redirects` makes a refresh on `/reports` etc. serve the SPA instead
+   of a 404. Re-deploy whenever `VITE_API_URL` changes, because Vite bakes it in
+   at build time.
+
+Cloudflare Pages and Vercel use the same build command and output directory; use
+their rewrite rule instead of `_redirects`.
+
+### Mobile → APK (EAS Build)
+
+`mobile/app.json` already declares the Android package `ph.school.icare`.
+
+1. In `mobile/eas.json`, replace `EXPO_PUBLIC_API_URL` in the `preview` profile
+   with the deployed API URL (for example the Render URL above). It must be
+   HTTPS: a release build cannot reach a phone-local `127.0.0.1` and Android
+   blocks cleartext HTTP.
+2. Build:
+   ```cmd
+   cd mobile
+   npm install
+   npx eas-cli@latest login
+   npx eas-cli@latest init
+   npx eas-cli@latest build -p android --profile preview
+   ```
+   `preview` produces a downloadable **APK**; `production` builds an **AAB** for
+   the Play Store. Install the APK with `adb install icare.apk` or by copying it
+   to the phone.
+3. Remote push notifications also need Firebase (FCM) credentials uploaded with
+   `npx eas-cli credentials` (create a Firebase Android app for
+   `ph.school.icare`). Without them the APK still works; the in-app **Updates**
+   screen shows everything and only lock-screen alerts are skipped.
+
+To build locally instead of in the cloud:
+```cmd
+cd mobile
+npx expo prebuild -p android
+cd android
+gradlew assembleRelease
+```
+The APK is written to `android/app/build/outputs/apk/release/`.
+
+> A release APK must point at a public HTTPS API. Set `EXPO_PUBLIC_API_URL`
+> before building; the default falls back to the development computer.
 
 ---
 

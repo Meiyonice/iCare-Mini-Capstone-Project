@@ -15,7 +15,7 @@ Layout of the module:
     render_xlsx()    workbook with a styled summary sheet and a sortable table
 """
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from io import BytesIO
 
@@ -23,10 +23,20 @@ from django.db.models import Count, Q
 from django.utils import timezone
 
 from accounts.departments import label as department_label
-from accounts.models import User
+from accounts.models import SystemSettings, User
 from audit.models import AuditCategory, AuditLog
 from reports import analytics
-from reports.models import Report, ReportDepartment, ReportStatus, ReportStatusHistory
+from reports.models import (
+    CLOSED_REPORT_STATUSES,
+    Category,
+    Priority,
+    Report,
+    ReportDepartment,
+    ReportStatus,
+    ReportStatusHistory,
+    ReportType,
+    SenderRole,
+)
 from reports.permissions import scoped_reports
 
 I_CARE = "iCare"
@@ -77,8 +87,10 @@ KINDS = {
             "reference", "submitted", "title", "tags", "status",
             "priority", "office", "offices",
         ],
-        "filters": ("status", "priority", "report_type", "staff_involved",
-                    "department", "category", "search"),
+        "filters": (
+            "status", "priority", "report_type", "staff_involved",
+            "awaiting_reply", "overdue", "department", "category", "search",
+        ),
     },
     "status-history": {
         "label": "Status history",
@@ -224,6 +236,16 @@ def options(user):
         "statuses": [
             {"key": value, "label": label} for value, label in ReportStatus.choices
         ],
+        "priorities": [
+            {"key": value, "label": label} for value, label in Priority.choices
+        ],
+        "report_types": [
+            {"key": value, "label": label} for value, label in ReportType.choices
+        ],
+        "report_categories": [
+            {"key": category.slug, "label": category.name}
+            for category in Category.objects.filter(is_active=True).order_by("name")
+        ],
         "audit_categories": [
             {"key": value, "label": label}
             for value, label in AuditLog._meta.get_field("category").choices
@@ -343,11 +365,28 @@ def human_filters(config):
             "Status: " + ", ".join(labels.get(item.strip(), item) for item in filters["status"].split(","))
         )
     if filters.get("priority"):
-        parts.append(f"Priority: {filters['priority']}")
+        labels = dict(Priority.choices)
+        parts.append(
+            "Priority: "
+            + ", ".join(
+                labels.get(item.strip(), item)
+                for item in filters["priority"].split(",")
+            )
+        )
     if filters.get("report_type"):
-        parts.append(f"Type: {filters['report_type']}")
+        parts.append(
+            f"Type: {dict(ReportType.choices).get(filters['report_type'], filters['report_type'])}"
+        )
     if filters.get("staff_involved"):
         parts.append("Staff involved only")
+    if filters.get("awaiting_reply"):
+        parts.append("Awaiting a staff reply")
+    if filters.get("overdue"):
+        parts.append(
+            "Overdue for first reply"
+            if filters["overdue"] == "response"
+            else "Overdue for follow-up"
+        )
     if filters.get("category"):
         parts.append(f"Category: {filters['category']}")
     if filters.get("search"):
@@ -423,6 +462,28 @@ def _report_queryset(config, user):
         queryset = queryset.distinct()
     if filters.get("staff_involved") and _as_bool(filters["staff_involved"]):
         queryset = queryset.filter(staff_involved=True)
+    if filters.get("awaiting_reply") and _as_bool(filters["awaiting_reply"]):
+        queryset = queryset.filter(
+            messages__sender_role=SenderRole.STUDENT,
+            messages__read_by_staff_at__isnull=True,
+        ).distinct()
+    overdue = filters.get("overdue")
+    if overdue in {"response", "followup"}:
+        settings_obj = SystemSettings.load()
+        if overdue == "response":
+            cutoff = timezone.now() - timedelta(
+                hours=settings_obj.acknowledge_within_hours
+            )
+            queryset = queryset.exclude(status__in=CLOSED_REPORT_STATUSES).filter(
+                status=ReportStatus.SUBMITTED, created_at__lt=cutoff
+            )
+        else:
+            cutoff = timezone.now() - timedelta(
+                hours=settings_obj.followup_within_hours
+            )
+            queryset = queryset.exclude(status__in=CLOSED_REPORT_STATUSES).filter(
+                last_activity_at__lt=cutoff
+            )
     if filters.get("search"):
         term = filters["search"]
         condition = Q(title__icontains=term) | Q(description__icontains=term)

@@ -37,34 +37,35 @@ class DjangoAdminAccessTests(TestCase):
         self.student = make_user("student.one", role=Role.STUDENT)
 
     def test_anonymous_visitor_is_sent_to_the_login_page(self):
-        response = self.client.get("/admin/")
+        response = self.client.get("/django-admin/")
         self.assertEqual(response.status_code, 302)
-        self.assertIn("/admin/login/", response.headers["Location"])
+        self.assertIn("/django-admin/login/", response.headers["Location"])
 
     def test_superuser_can_open_the_admin_index(self):
         self.client.force_login(self.superuser)
-        response = self.client.get("/admin/")
+        response = self.client.get("/django-admin/")
         self.assertEqual(response.status_code, 200)
 
     def test_non_superuser_staff_is_refused(self):
         self.client.force_login(self.staff_admin)
-        response = self.client.get("/admin/")
+        response = self.client.get("/django-admin/")
         self.assertEqual(response.status_code, 302)
 
     def test_personnel_is_refused(self):
         self.client.force_login(self.personnel)
-        response = self.client.get("/admin/")
+        response = self.client.get("/django-admin/")
         self.assertEqual(response.status_code, 302)
 
     def test_student_is_refused(self):
         self.client.force_login(self.student)
-        response = self.client.get("/admin/")
-        self.assertEqual(response.status_code, 302)
-
-    def test_django_admin_alias_points_at_the_same_site(self):
         response = self.client.get("/django-admin/")
         self.assertEqual(response.status_code, 302)
-        self.assertEqual(response.headers["Location"], "/admin/")
+
+    def test_dashboard_admin_path_is_not_the_django_site(self):
+        # `/admin` belongs to the iCare dashboard. The back office must not
+        # capture it, or administrators would land on raw Django instead.
+        response = self.client.get("/admin/")
+        self.assertEqual(response.status_code, 404)
 
     def test_login_form_allows_only_superusers(self):
         form = SuperuserAdminAuthenticationForm()

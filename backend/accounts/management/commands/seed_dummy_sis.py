@@ -27,7 +27,6 @@ from sis.models import EnrollmentStatus, StudentRecord
 DEMO_PASSWORD = "Sis@2026"
 ADMIN_USERNAME = demo_accounts.DEMO_ADMIN["username"]
 ADMIN_PASSWORD = demo_accounts.DEMO_ADMIN["password"]
-STAFF_USERNAME = demo_accounts.DEMO_PERSONNEL[0][0]
 STAFF_PASSWORD = demo_accounts.DEMO_STAFF_PASSWORD
 STUDENT_USERNAME = demo_accounts.DEMO_STUDENT_ID
 STUDENT_PASSWORD = demo_accounts.DEMO_STUDENT_PASSWORD
@@ -43,6 +42,18 @@ DEMO_STUDENTS = [
     ("2024-00310", "Diego Cruz", "BS Civil Engineering", "1st Year", EnrollmentStatus.DROPPED, 3),
     ("2024-00311", "Elena Ramos", "BS Psychology", "2nd Year", EnrollmentStatus.EXPELLED, 20),
     ("2021-00401", "Faith Mendoza", "BS Biology", "4th Year", EnrollmentStatus.OTHER_TERMINATION, 0),
+    ("2023-00104", "Noel Pascual", "BS Information Technology", "3rd Year", EnrollmentStatus.ACTIVE, None),
+    ("2023-00105", "Liza Fernandez", "BS Computer Science", "2nd Year", EnrollmentStatus.ACTIVE, None),
+    ("2024-00312", "Marco Bautista", "BS Accountancy", "1st Year", EnrollmentStatus.ACTIVE, None),
+    ("2024-00313", "Jasmine Tan", "BS Nursing", "2nd Year", EnrollmentStatus.ACTIVE, None),
+    ("2022-00207", "Paolo Reyes", "BS Education", "4th Year", EnrollmentStatus.ACTIVE, None),
+    ("2023-00106", "Rina Dela Cruz", "BS Psychology", "3rd Year", EnrollmentStatus.ACTIVE, None),
+    ("2024-00314", "Samuel Garcia", "BS Civil Engineering", "1st Year", EnrollmentStatus.ACTIVE, None),
+    ("2024-00316", "Sofia Villanueva", "BS Education", "1st Year", EnrollmentStatus.ACTIVE, None),
+    ("2021-00402", "Mika Aquino", "BS Biology", "4th Year", EnrollmentStatus.GRADUATED, 15),
+    ("2022-00208", "Angelo Navarro", "BS Accountancy", "4th Year", EnrollmentStatus.GRADUATED, 60),
+    ("2024-00315", "Patricia Lim", "BS Tourism", "2nd Year", EnrollmentStatus.DROPPED, 7),
+    ("2023-00107", "Kevin Mercado", "BS Information Technology", "3rd Year", EnrollmentStatus.OTHER_TERMINATION, 5),
 ]
 
 
@@ -54,11 +65,6 @@ class Command(BaseCommand):
             "--with-admin",
             action="store_true",
             help=f"Also create/update the demo administrator ({ADMIN_USERNAME}).",
-        )
-        parser.add_argument(
-            "--with-staff",
-            action="store_true",
-            help=f"Also create/update the demo staff account ({STAFF_USERNAME}).",
         )
         parser.add_argument(
             "--with-department-staff",
@@ -127,10 +133,9 @@ class Command(BaseCommand):
                 )
             )
 
-        if options["with_staff"] or options["with_department_staff"]:
+        if options["with_department_staff"]:
             User = get_user_model()
-            selected = DEMO_PERSONNEL if options["with_department_staff"] else DEMO_PERSONNEL[:1]
-            for username, office, full_name, position in selected:
+            for username, office, full_name, position in DEMO_PERSONNEL:
                 person, made = User.objects.get_or_create(
                     username=username,
                     defaults={"role": "personnel", "full_name": full_name},
@@ -254,10 +259,7 @@ class Command(BaseCommand):
             "to create every demo login.)"
         )
         self.stdout.write(
-            "Only Active / Currently Enrolled students can register (2023-00101, "
-            "2023-00102, 2023-00103)."
-        )
-        self.stdout.write(
-            "Verify those against POST /api/auth/sis/verify/, then register at "
-            "POST /api/auth/register/."
+            "Only Active / Currently Enrolled students can register; use any "
+            "Active ID listed above, then verify at POST /api/auth/sis/verify/ "
+            "and register at POST /api/auth/register/."
         )

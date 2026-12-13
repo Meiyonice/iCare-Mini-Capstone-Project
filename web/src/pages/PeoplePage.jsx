@@ -48,6 +48,8 @@ const REQUEST_TONES = {
 function ChangeRequestPanel() {
   const [status, setStatus] = useState('all');
   const [rows, setRows] = useState([]);
+  const [count, setCount] = useState(0);
+  const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -56,19 +58,24 @@ function ChangeRequestPanel() {
 
   const load = useCallback(async () => {
     setLoading(true);
-    const result = await api(`/api/manage/change-requests/?status=${status}`);
+    const result = await api(`/api/manage/change-requests/?status=${status}&page=${page}`);
     if (result.ok) {
       setRows(result.data.results);
+      setCount(result.data.count);
       setError('');
     } else {
       setError(errorMessage(result.data, 'Could not load change requests.'));
     }
     setLoading(false);
-  }, [status]);
+  }, [status, page]);
 
   useEffect(() => {
     load();
   }, [load]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [status]);
 
   const decide = async (row, decision, reason = '') => {
     const label = decision === 'approve' ? 'Approve' : 'Reject';
@@ -143,6 +150,11 @@ function ChangeRequestPanel() {
                         className="btn small"
                         onClick={() => setPending({ row, decision: 'approve' })}
                         disabled={busy === row.id}
+                        title={
+                          busy === row.id
+                            ? 'Recording the decision…'
+                            : 'Approve this change request'
+                        }
                       >
                         <Icon name="check" size={14} /> Approve
                       </button>
@@ -151,6 +163,11 @@ function ChangeRequestPanel() {
                         className="btn ghost small"
                         onClick={() => setPending({ row, decision: 'reject' })}
                         disabled={busy === row.id}
+                        title={
+                          busy === row.id
+                            ? 'Recording the decision…'
+                            : 'Reject this change request'
+                        }
                       >
                         Reject
                       </button>
@@ -162,6 +179,31 @@ function ChangeRequestPanel() {
           })}
         </div>
       )}
+
+      {count > 0 ? (
+        <div className="pagination">
+          <span>
+            {count} request{count === 1 ? '' : 's'} · page {page} of{' '}
+            {Math.max(Math.ceil(count / 20), 1)}
+          </span>
+          <button
+            type="button"
+            className="btn ghost small"
+            disabled={page <= 1 || loading}
+            onClick={() => setPage((value) => Math.max(value - 1, 1))}
+          >
+            Previous
+          </button>
+          <button
+            type="button"
+            className="btn ghost small"
+            disabled={page >= Math.max(Math.ceil(count / 20), 1) || loading}
+            onClick={() => setPage((value) => value + 1)}
+          >
+            Next
+          </button>
+        </div>
+      ) : null}
 
       <ConfirmDialog
         open={Boolean(pending)}
@@ -733,7 +775,11 @@ export default function PeoplePage() {
                             className="btn small"
                             onClick={() => resendInvitation(person)}
                             disabled={busy}
-                            title="Send a new invitation; the previous link stops working."
+                            title={
+                              busy
+                                ? 'Finish the current account action first.'
+                                : 'Send a new invitation; the previous link stops working.'
+                            }
                           >
                             Resend invite
                           </button>
@@ -742,6 +788,11 @@ export default function PeoplePage() {
                             className="btn ghost small"
                             onClick={() => cancelInvitation(person)}
                             disabled={busy}
+                            title={
+                              busy
+                                ? 'Finish the current account action first.'
+                                : 'Cancel the invitation and disable the pending account'
+                            }
                           >
                             Cancel invite
                           </button>

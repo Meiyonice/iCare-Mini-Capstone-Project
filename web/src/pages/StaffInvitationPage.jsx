@@ -8,6 +8,7 @@ import Icon from '../components/Icon';
 import PasswordRules from '../components/PasswordRules';
 import { ErrorBanner } from '../components/ui';
 import { isStrongPassword } from '../lib/passwordPolicy';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 const BLANK = { new_password: '', new_password_confirm: '' };
 
@@ -19,6 +20,7 @@ const BLANK = { new_password: '', new_password_confirm: '' };
  * only when a password that meets the existing policy is submitted.
  */
 export default function StaffInvitationPage() {
+  useDocumentTitle('Staff invitation');
   const [params] = useSearchParams();
   const token = params.get('token') || '';
   const navigate = useNavigate();

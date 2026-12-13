@@ -1,0 +1,16 @@
+# Netlify configuration for the iCare web dashboard.
+# The site's base directory is `web`, so these paths are relative to it.
+[build]
+  command = "npm run build"
+  publish = "dist"
+
+# The dashboard uses client-side routes (/reports, /people, ...). Serve the SPA
+# shell for any path that is not a real file, so a refresh does not 404.
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# VITE_API_URL is read at build time, so set it under Site settings →
+# Environment variables to the deployed API, e.g. https://icare-api.onrender.com
+# (no trailing slash). Re-deploy after changing it.

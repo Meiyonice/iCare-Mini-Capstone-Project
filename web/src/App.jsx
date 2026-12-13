@@ -28,9 +28,9 @@ import SystemPage from './pages/SystemPage';
 import { installEnterToAdvance } from './lib/keyboard';
 
 /**
- * The web dashboard owns `/`, so a bookmarked `/admin` used to fall through the
- * catch-all route and land back on the iCare dashboard. Send it to the real
- * Django administration site on the API host instead.
+ * The dashboard already owns common staff paths, so a bookmarked Django admin
+ * URL is forwarded to the API host's back office. Django's admin is mounted at
+ * `/django-admin/`, not `/admin/`, which stays available to the dashboard.
  */
 function DjangoAdminRedirect() {
   useEffect(() => {
@@ -59,44 +59,44 @@ export default function App() {
     <AuthProvider>
       <ErrorBoundary>
         <Routes>
-        <Route path="/login" element={<LoginPage />} />
-        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
-        <Route path="/reset-password" element={<ResetPasswordPage />} />
-        <Route path="/verify-email" element={<VerifyEmailPage />} />
-        {/* Public: an invited staff member has no account yet. */}
-        <Route path="/staff-invitation" element={<StaffInvitationPage />} />
+          <Route path="/login" element={<LoginPage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+          <Route path="/reset-password" element={<ResetPasswordPage />} />
+          <Route path="/verify-email" element={<VerifyEmailPage />} />
+          {/* Public: an invited staff member has no account yet. */}
+          <Route path="/staff-invitation" element={<StaffInvitationPage />} />
 
-        {/* The low-level Django back office, not the iCare dashboard. */}
-        <Route path="/admin/*" element={<DjangoAdminRedirect />} />
-        <Route path="/django-admin/*" element={<DjangoAdminRedirect />} />
+          {/* The low-level Django back office, not the iCare dashboard. `/admin`
+              is left alone so the dashboard can use it for its own admin view. */}
+          <Route path="/django-admin/*" element={<DjangoAdminRedirect />} />
 
-        <Route
-          path="/"
-          element={
-            <Protected>
-              <Layout />
-            </Protected>
-          }
-        >
-          <Route index element={<DashboardPage />} />
-          <Route path="reports" element={<ReportsPage />} />
-          <Route path="reports/:id" element={<ReportDetailPage />} />
-          <Route path="messages" element={<MessagesPage />} />
-          <Route path="account" element={<Protected><AccountPage /></Protected>} />
-          <Route path="notices" element={<Protected><NoticesPage /></Protected>} />
-          <Route path="help" element={<Protected><HelpPage /></Protected>} />
+          <Route
+            path="/"
+            element={
+              <Protected>
+                <Layout />
+              </Protected>
+            }
+          >
+            <Route index element={<DashboardPage />} />
+            <Route path="reports" element={<ReportsPage />} />
+            <Route path="reports/:id" element={<ReportDetailPage />} />
+            <Route path="messages" element={<MessagesPage />} />
+            <Route path="account" element={<AccountPage />} />
+            <Route path="notices" element={<NoticesPage />} />
+            <Route path="help" element={<HelpPage />} />
 
-          <Route path="audit" element={<Protected adminOnly><AuditPage /></Protected>} />
-          <Route path="security" element={<Protected adminOnly><SecurityPage /></Protected>} />
-          <Route path="system" element={<Protected adminOnly><SystemPage /></Protected>} />
-          <Route path="announcements" element={<Protected adminOnly><AnnouncementsPage /></Protected>} />
-          <Route path="announcements/:id" element={<Protected><AnnouncementDetailPage /></Protected>} />
-          <Route path="people" element={<Protected adminOnly><PeoplePage /></Protected>} />
-          <Route path="departments" element={<Protected adminOnly><DepartmentsPage /></Protected>} />
-          <Route path="settings" element={<Protected adminOnly><SettingsPage /></Protected>} />
-        </Route>
+            <Route path="audit" element={<Protected adminOnly><AuditPage /></Protected>} />
+            <Route path="security" element={<Protected adminOnly><SecurityPage /></Protected>} />
+            <Route path="system" element={<Protected adminOnly><SystemPage /></Protected>} />
+            <Route path="announcements" element={<Protected adminOnly><AnnouncementsPage /></Protected>} />
+            <Route path="announcements/:id" element={<AnnouncementDetailPage />} />
+            <Route path="people" element={<Protected adminOnly><PeoplePage /></Protected>} />
+            <Route path="departments" element={<Protected adminOnly><DepartmentsPage /></Protected>} />
+            <Route path="settings" element={<Protected adminOnly><SettingsPage /></Protected>} />
+          </Route>
 
-        <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </ErrorBoundary>
     </AuthProvider>

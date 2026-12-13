@@ -3,6 +3,7 @@ import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 
 import logoPale from '../assets/brand/logo-pale.png';
 import { useAuth } from '../auth/AuthContext';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 import { setSidebarState, sidebarState } from '../preferences';
 import Icon from './Icon';
 import NotificationBell from './NotificationBell';
@@ -164,6 +165,15 @@ export default function Layout() {
   const role = user?.role || 'personnel';
   const isReportDetail = /^\/reports\/\d+/.test(location.pathname);
   const isAnnouncementDetail = /^\/announcements\/\d+/.test(location.pathname);
+  // Account's three tabs share one path, so the browser tab names the open
+  // section instead of repeating a generic "Account" for all of them.
+  const accountSection = new URLSearchParams(location.search).get('section');
+  const accountLabel =
+    accountSection === 'personalization'
+      ? 'Personalization'
+      : accountSection === 'security'
+        ? 'Security'
+        : 'Profile';
   // Detail pages report their own label (a report number or title) once loaded.
   const [pageLabel, setPageLabel] = useState('');
   const base = isReportDetail
@@ -178,13 +188,14 @@ export default function Layout() {
       ]
     : isAnnouncementDetail
       ? [pageLabel || 'Announcement', 'Read the full notice sent to your account']
-      : TITLES[base] || ['iCare', ''];
+      : base === '/account'
+        ? [`Account · ${accountLabel}`, 'Your profile, appearance and security']
+        : TITLES[base] || ['iCare', ''];
 
   // Each route names itself in the browser tab, which is also what screen
-  // readers announce when the page changes.
-  useEffect(() => {
-    document.title = `${title} · iCare`;
-  }, [title]);
+  // readers announce when the page changes. Unmounting (sign-out) restores the
+  // title that was there before instead of leaving the last page's name behind.
+  useDocumentTitle(title);
 
   return (
     <div

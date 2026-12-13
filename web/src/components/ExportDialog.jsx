@@ -22,6 +22,9 @@ export default function ExportDialog({
   initialFrom = '',
   initialTo = '',
   initialSearch = '',
+  // The list's other active filters (status, priority, office, …) travel too,
+  // so an export is the same rows the reader narrowed, not a wider summary.
+  initialFilters = {},
 }) {
   const [options, setOptions] = useState(null);
   const [error, setError] = useState('');
@@ -37,9 +40,14 @@ export default function ExportDialog({
   const [customLimit, setCustomLimit] = useState('');
   const [order, setOrder] = useState('newest');
   const [columns, setColumns] = useState([]);
-  const [filters, setFilters] = useState(
-    initialSearch ? { search: initialSearch } : {},
-  );
+  const [filters, setFilters] = useState(() => {
+    const seed = { ...initialFilters };
+    if (initialSearch) seed.search = initialSearch;
+    Object.keys(seed).forEach((key) => {
+      if (!seed[key]) delete seed[key];
+    });
+    return seed;
+  });
   const [fileFormat, setFileFormat] = useState('pdf');
 
   useEffect(() => {
@@ -134,6 +142,15 @@ export default function ExportDialog({
     setColumns((current) =>
       current.includes(key) ? current.filter((item) => item !== key) : [...current, key],
     );
+  };
+
+  const setFilter = (key, value) => {
+    setFilters((current) => {
+      const next = { ...current };
+      if (value) next[key] = value;
+      else delete next[key];
+      return next;
+    });
   };
 
   const download = async () => {
@@ -343,9 +360,7 @@ export default function ExportDialog({
                     <select
                       className="input"
                       value={filters.department || ''}
-                      onChange={(event) =>
-                        setFilters({ ...filters, department: event.target.value })
-                      }
+                      onChange={(event) => setFilter('department', event.target.value)}
                     >
                       <option value="">All offices</option>
                       {options.departments.map((entry) => (
@@ -362,7 +377,7 @@ export default function ExportDialog({
                     <select
                       className="input"
                       value={filters.status || ''}
-                      onChange={(event) => setFilters({ ...filters, status: event.target.value })}
+                      onChange={(event) => setFilter('status', event.target.value)}
                     >
                       <option value="">Any status</option>
                       {options.statuses.map((entry) => (
@@ -373,21 +388,99 @@ export default function ExportDialog({
                     </select>
                   </label>
                 ) : null}
-                {spec.filters.includes('category') ? (
+                {spec.filters.includes('priority') ? (
                   <label className="field">
-                    <span>Audit category</span>
+                    <span>Priority</span>
                     <select
                       className="input"
-                      value={filters.category || ''}
-                      onChange={(event) => setFilters({ ...filters, category: event.target.value })}
+                      value={filters.priority || ''}
+                      onChange={(event) => setFilter('priority', event.target.value)}
                     >
-                      <option value="">Every category</option>
-                      {options.audit_categories.map((entry) => (
+                      <option value="">Any priority</option>
+                      <option value="critical,high">Critical and high</option>
+                      {(options.priorities || []).map((entry) => (
                         <option key={entry.key} value={entry.key}>
                           {entry.label}
                         </option>
                       ))}
                     </select>
+                  </label>
+                ) : null}
+                {spec.filters.includes('report_type') ? (
+                  <label className="field">
+                    <span>Report type</span>
+                    <select
+                      className="input"
+                      value={filters.report_type || ''}
+                      onChange={(event) => setFilter('report_type', event.target.value)}
+                    >
+                      <option value="">Any report type</option>
+                      {(options.report_types || []).map((entry) => (
+                        <option key={entry.key} value={entry.key}>
+                          {entry.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {spec.filters.includes('overdue') ? (
+                  <label className="field">
+                    <span>Handling time</span>
+                    <select
+                      className="input"
+                      value={filters.overdue || ''}
+                      onChange={(event) => setFilter('overdue', event.target.value)}
+                    >
+                      <option value="">Any handling time</option>
+                      <option value="response">Overdue for first reply</option>
+                      <option value="followup">Overdue for follow-up</option>
+                    </select>
+                  </label>
+                ) : null}
+                {spec.filters.includes('category') ? (
+                  <label className="field">
+                    <span>{kind === 'audit' ? 'Audit category' : 'Tag'}</span>
+                    <select
+                      className="input"
+                      value={filters.category || ''}
+                      onChange={(event) => setFilter('category', event.target.value)}
+                    >
+                      <option value="">
+                        {kind === 'audit' ? 'Every category' : 'Any tag'}
+                      </option>
+                      {(kind === 'audit'
+                        ? options.audit_categories
+                        : options.report_categories || []
+                      ).map((entry) => (
+                        <option key={entry.key} value={entry.key}>
+                          {entry.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {spec.filters.includes('staff_involved') ? (
+                  <label className="check-filter">
+                    <input
+                      type="checkbox"
+                      checked={filters.staff_involved === 'true'}
+                      onChange={(event) =>
+                        setFilter('staff_involved', event.target.checked ? 'true' : '')
+                      }
+                    />
+                    <span>Staff involved only</span>
+                  </label>
+                ) : null}
+                {spec.filters.includes('awaiting_reply') ? (
+                  <label className="check-filter">
+                    <input
+                      type="checkbox"
+                      checked={filters.awaiting_reply === 'true'}
+                      onChange={(event) =>
+                        setFilter('awaiting_reply', event.target.checked ? 'true' : '')
+                      }
+                    />
+                    <span>Awaiting a staff reply</span>
                   </label>
                 ) : null}
                 {spec.filters.includes('search') ? (
@@ -396,7 +489,7 @@ export default function ExportDialog({
                     <input
                       className="input"
                       value={filters.search || ''}
-                      onChange={(event) => setFilters({ ...filters, search: event.target.value })}
+                      onChange={(event) => setFilter('search', event.target.value)}
                       placeholder="Reference, title or action"
                     />
                   </label>
@@ -455,6 +548,15 @@ export default function ExportDialog({
               type="button"
               onClick={download}
               disabled={downloading || !preview}
+              title={
+                downloading
+                  ? 'Preparing the file…'
+                  : preview
+                    ? `Download ${fileFormat === 'pdf' ? 'PDF' : 'Excel'}`
+                    : period === 'custom' && (!dateFrom || !dateTo)
+                      ? 'Choose both dates in the custom range first.'
+                      : 'Fix the export configuration before downloading.'
+              }
             >
               <Icon name="download" size={16} />
               {downloading ? 'Preparing…' : `Download ${fileFormat === 'pdf' ? 'PDF' : 'Excel'}`}

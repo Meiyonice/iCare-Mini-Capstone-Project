@@ -33,12 +33,13 @@ function startOfDay(date) {
  * Turn a preset into an inclusive pair of YYYY-MM-DD dates.
  *
  * "All time" has no lower bound, so both values are empty and the request is
- * sent without a date filter. A custom range is passed through; if only one
- * bound is filled in, nothing is filtered until both are present.
+ * sent without a date filter. A custom range passes through whichever bound is
+ * filled in: one date is a real range ("from this day", "until this day"), not
+ * an empty filter that still looks active.
  */
 export function periodRange(period, dateFrom = '', dateTo = '', now = new Date()) {
   if (period === 'custom') {
-    return dateFrom && dateTo ? { from: dateFrom, to: dateTo } : { from: '', to: '' };
+    return { from: dateFrom || '', to: dateTo || '' };
   }
   if (!period || period === 'all_time') return { from: '', to: '' };
 

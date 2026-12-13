@@ -9,9 +9,11 @@
     "userInterfaceStyle": "light",
     "backgroundColor": "#512D8B",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": true,
+      "bundleIdentifier": "ph.school.icare"
     },
     "android": {
+      "package": "ph.school.icare",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "backgroundColor": "#512D8B",

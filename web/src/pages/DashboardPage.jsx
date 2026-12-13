@@ -63,6 +63,10 @@ export default function DashboardPage() {
   const focusInvite = searchParams.get('invite');
   const [stats, setStats] = useState(null);
   const [error, setError] = useState('');
+  const [statsError, setStatsError] = useState('');
+  const [invitesError, setInvitesError] = useState('');
+  // A failed chart must not take the rest of the dashboard with it.
+  const [trendError, setTrendError] = useState('');
   // Invitations addressed to this office. They have to be actionable here: the
   // report is not readable until the office accepts, so its own detail page
   // cannot be where the decision is made.
@@ -74,10 +78,19 @@ export default function DashboardPage() {
 
   const load = async () => {
     const result = await api('/api/reports/stats/');
-    if (result.ok) setStats(result.data);
-    else setError(errorMessage(result.data, 'Could not load statistics.'));
+    if (result.ok) {
+      setStats(result.data);
+      setStatsError('');
+    } else {
+      setStatsError(errorMessage(result.data, 'Could not load statistics.'));
+    }
     const inbox = await api('/api/reports/staff/coordination/?direction=incoming');
-    if (inbox.ok) setInvites(inbox.data.results || []);
+    if (inbox.ok) {
+      setInvites(inbox.data.results || []);
+      setInvitesError('');
+    } else {
+      setInvitesError(errorMessage(inbox.data, 'Could not load coordination requests.'));
+    }
   };
 
   useEffect(() => {
@@ -89,7 +102,13 @@ export default function DashboardPage() {
   useEffect(() => {
     (async () => {
       const result = await api(`/api/reports/analytics/?period=${range}`);
-      if (result.ok) setTrend(result.data);
+      if (result.ok) {
+        setTrend(result.data);
+        setTrendError('');
+      } else {
+        setTrend(null);
+        setTrendError(errorMessage(result.data, 'Could not load the report trend.'));
+      }
     })();
   }, [range]);
 
@@ -109,8 +128,16 @@ export default function DashboardPage() {
     }
   };
 
-  if (error) return <ErrorBanner message={error} />;
-  if (!stats) return <EmptyState>Loading overview…</EmptyState>;
+  if (!stats) {
+    // Only the overview itself is allowed to replace the page with an error;
+    // the invitations and the chart have their own messages below.
+    return (
+      <>
+        <ErrorBanner message={error || statsError} />
+        {!error && !statsError ? <EmptyState>Loading overview…</EmptyState> : null}
+      </>
+    );
+  }
 
   const maxStatus = Math.max(...stats.by_status.map((item) => item.count), 1);
   const maxType = Math.max(stats.by_type.anonymous || 0, stats.by_type.confidential || 0, 1);
@@ -123,6 +150,9 @@ export default function DashboardPage() {
 
   return (
     <>
+      <ErrorBanner message={error || statsError} />
+      <ErrorBanner message={invitesError} />
+
       {invites.length ? (
         <section className="card" style={{ marginBottom: 16 }}>
           <h2>Coordination requests for your office</h2>
@@ -150,6 +180,11 @@ export default function DashboardPage() {
                     type="button"
                     disabled={deciding === row.id}
                     onClick={() => decide(row, 'accept')}
+                    title={
+                      deciding === row.id
+                        ? 'Saving the decision…'
+                        : 'Accept coordination for this report'
+                    }
                   >
                     Accept
                   </button>
@@ -158,6 +193,11 @@ export default function DashboardPage() {
                     type="button"
                     disabled={deciding === row.id}
                     onClick={() => decide(row, 'decline')}
+                    title={
+                      deciding === row.id
+                        ? 'Saving the decision…'
+                        : 'Decline coordination for this report'
+                    }
                   >
                     Decline
                   </button>
@@ -243,7 +283,9 @@ export default function DashboardPage() {
             </button>
           </div>
         </div>
-        {trend ? (
+        {trendError ? (
+          <ErrorBanner message={trendError} />
+        ) : trend ? (
           <>
             <TrendChart points={trend.points} label={trend.range_label} />
             <p className="muted trend-note">
@@ -284,7 +326,11 @@ export default function DashboardPage() {
           ].map((row) => {
             const count = stats.by_type[row.key] || 0;
             return (
-              <div className="bar-row" key={row.key}>
+              <Link
+                className="bar-row link"
+                key={row.key}
+                to={`/reports?report_type=${row.key}`}
+              >
                 <span className="muted">{row.label}</span>
                 <div className="bar">
                   <span
@@ -295,7 +341,7 @@ export default function DashboardPage() {
                   />
                 </div>
                 <strong style={{ textAlign: 'right' }}>{count}</strong>
-              </div>
+              </Link>
             );
           })}
 
@@ -358,22 +404,37 @@ export default function DashboardPage() {
           {stats.by_department?.length ? (
             <>
               <h2 style={{ marginTop: 20 }}>Reports by responsible office</h2>
-              {stats.by_department.map((item, index) => (
-                <div className="bar-row" key={item.department || 'unrouted'}>
-                  <span className="muted" title={item.label}>
-                    {item.label}
-                  </span>
-                  <div className="bar">
-                    <span
-                      style={{
-                        width: `${(item.count / maxDepartment) * 100}%`,
-                        background: paletteColor(index + 1),
-                      }}
-                    />
+              {stats.by_department.map((item, index) => {
+                const row = (
+                  <>
+                    <span className="muted" title={item.label}>
+                      {item.label}
+                    </span>
+                    <div className="bar">
+                      <span
+                        style={{
+                          width: `${(item.count / maxDepartment) * 100}%`,
+                          background: paletteColor(index + 1),
+                        }}
+                      />
+                    </div>
+                    <strong style={{ textAlign: 'right' }}>{item.count}</strong>
+                  </>
+                );
+                return item.department ? (
+                  <Link
+                    className="bar-row link"
+                    key={item.department}
+                    to={`/reports?department=${encodeURIComponent(item.department)}`}
+                  >
+                    {row}
+                  </Link>
+                ) : (
+                  <div className="bar-row" key="unrouted">
+                    {row}
                   </div>
-                  <strong style={{ textAlign: 'right' }}>{item.count}</strong>
-                </div>
-              ))}
+                );
+              })}
             </>
           ) : null}
 
@@ -447,6 +508,7 @@ export default function DashboardPage() {
         <ExportDialog
           open
           defaultKind="dashboard"
+          initialPeriod={range}
           onClose={() => setExporting(false)}
         />
       ) : null}

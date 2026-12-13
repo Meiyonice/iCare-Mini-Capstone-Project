@@ -228,7 +228,7 @@ class ManagedUserUpdateSerializer(serializers.ModelSerializer):
                     revoke_open_invitations(instance, when=timezone.now())
 
         # Role and Django-admin rights must never drift apart: a demoted
-        # administrator keeps no /admin/ access.
+        # administrator keeps no back-office access.
         if instance.role == Role.ADMIN:
             instance.is_staff = True
         else:

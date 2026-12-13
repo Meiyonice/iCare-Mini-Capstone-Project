@@ -109,7 +109,13 @@ export default function NotificationBell() {
         <div className="dropdown bell-dropdown">
           <div className="dropdown-head between">
             <strong>Notifications</strong>
-            <button type="button" className="link-btn" onClick={markAll} disabled={!unread}>
+            <button
+              type="button"
+              className="link-btn"
+              onClick={markAll}
+              disabled={!unread}
+              title={unread ? 'Mark every notification as read' : 'No unread notifications'}
+            >
               Mark all read
             </button>
           </div>

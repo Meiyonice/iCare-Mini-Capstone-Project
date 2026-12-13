@@ -257,7 +257,15 @@ class StudentReportListCreateView(APIView):
             .annotate(
                 visible_messages_count=Count(
                     "messages", filter=Q(messages__is_internal=False)
-                )
+                ),
+                unread_messages_count=Count(
+                    "messages",
+                    filter=Q(
+                        messages__is_internal=False,
+                        messages__sender_role=SenderRole.STAFF,
+                        messages__read_by_student_at__isnull=True,
+                    ),
+                ),
             )
         )
         return paginated(request, filtered_reports(queryset, request), StudentReportSerializer)
@@ -404,7 +412,15 @@ class StudentReportDetailView(APIView):
             ).annotate(
                 visible_messages_count=Count(
                     "messages", filter=Q(messages__is_internal=False)
-                )
+                ),
+                unread_messages_count=Count(
+                    "messages",
+                    filter=Q(
+                        messages__is_internal=False,
+                        messages__sender_role=SenderRole.STAFF,
+                        messages__read_by_student_at__isnull=True,
+                    ),
+                ),
             ),
             pk=pk,
             submitted_by=request.user,

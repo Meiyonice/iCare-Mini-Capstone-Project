@@ -6,6 +6,7 @@ import AuthFrame from '../components/AuthFrame';
 import Icon from '../components/Icon';
 import { ErrorBanner } from '../components/ui';
 import { useAuth } from '../auth/AuthContext';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 function UserIcon() {
   return (
@@ -59,6 +60,7 @@ const HIGHLIGHTS = [
 ];
 
 export default function LoginPage() {
+  useDocumentTitle('Sign in');
   const navigate = useNavigate();
   const { login, logout, user } = useAuth();
   const [username, setUsername] = useState('');

@@ -294,6 +294,7 @@ class StudentReportSerializer(serializers.ModelSerializer):
     departments = serializers.SerializerMethodField()
     attachments = AttachmentSerializer(many=True, read_only=True)
     messages_count = serializers.SerializerMethodField()
+    unread_messages = serializers.SerializerMethodField()
     is_closed = serializers.SerializerMethodField()
     status_meaning = serializers.SerializerMethodField()
     status_timeline = serializers.SerializerMethodField()
@@ -307,7 +308,7 @@ class StudentReportSerializer(serializers.ModelSerializer):
             "report_type", "type_label", "categories", "title", "description",
             "status", "status_label", "department", "department_name",
             "departments", "staff_involved", "created_at", "last_activity_at",
-            "attachments", "messages_count", "is_closed",
+            "attachments", "messages_count", "unread_messages", "is_closed",
             "status_meaning", "status_timeline", "follow_up_of", "follow_ups",
         )
 
@@ -354,6 +355,17 @@ class StudentReportSerializer(serializers.ModelSerializer):
         if annotated is not None:
             return annotated
         return obj.messages.filter(is_internal=False).count()
+
+    def get_unread_messages(self, obj):
+        """Staff replies the student has not opened yet."""
+        annotated = getattr(obj, "unread_messages_count", None)
+        if annotated is not None:
+            return annotated
+        return obj.messages.filter(
+            is_internal=False,
+            sender_role=SenderRole.STAFF,
+            read_by_student_at__isnull=True,
+        ).count()
 
     def get_is_closed(self, obj):
         return obj.status in CLOSED_REPORT_STATUSES

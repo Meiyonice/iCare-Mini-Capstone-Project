@@ -4,8 +4,10 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { api, errorMessage, getSession } from '../api/client';
 import { useAuth } from '../auth/AuthContext';
 import AuthFrame from '../components/AuthFrame';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 export default function VerifyEmailPage() {
+  useDocumentTitle('Verify your email');
   const [params] = useSearchParams();
   const token = params.get('token') || '';
   const { user, refreshUser } = useAuth();

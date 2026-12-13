@@ -92,6 +92,10 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    # WhiteNoise serves collected static files (the Django admin's CSS in
+    # particular) from the app process. It belongs directly after the security
+    # middleware so it can answer before authentication and routing.
+    "whitenoise.middleware.WhiteNoiseMiddleware",
     # CorsMiddleware must sit above CommonMiddleware and as high as possible.
     "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
@@ -124,7 +128,7 @@ ASGI_APPLICATION = "config.asgi.application"
 
 # --- Database ---------------------------------------------------------------
 # SQLite for development. Set POSTGRES_DB (and friends) in .env to switch to
-# PostgreSQL; install the driver with: pip install "psycopg[binary]"
+# PostgreSQL; the psycopg driver is already in requirements.txt.
 if os.getenv("POSTGRES_DB"):
     DATABASES = {
         "default": {
@@ -409,9 +413,19 @@ USE_TZ = True
 STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
-# Evidence uploads (bare user input, validated later by serializers).
+# WhiteNoise compresses and fingerprints collected static files. The manifest is
+# deliberately not used: a missing reference then degrades to a normal URL
+# instead of raising at request time.
+STORAGES = {
+    "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedStaticFilesStorage"},
+}
+
+# Evidence uploads (bare user input, validated later by serializers). A host
+# with an ephemeral disk must point this at a persistent volume, or every
+# restart loses uploaded evidence and avatars.
 MEDIA_URL = "/media/"
-MEDIA_ROOT = BASE_DIR / "media"
+MEDIA_ROOT = Path(os.getenv("ICARE_MEDIA_ROOT", "").strip() or (BASE_DIR / "media"))
 
 # --- Deployment and maintenance --------------------------------------------
 # The System metrics page reads these. Development is the safe default; a

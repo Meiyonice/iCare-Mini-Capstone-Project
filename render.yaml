@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Render Blueprint for the iCare API and its PostgreSQL database.
+#
+# Apply it from the Render dashboard (New → Blueprint) or with:
+#   render blueprint apply
+#
+# The values marked `sync: false` have no safe default and are asked for on the
+# first deploy. See backend/.env.example for what each one means.
+#
+# NOTE ON THE FREE PLAN: a free web service has an ephemeral disk, so uploaded
+# evidence/avatars are lost on every deploy or restart. To keep them, change the
+# service to `plan: starter`, uncomment the `disk:` block below, and set
+# `ICARE_MEDIA_ROOT=/var/data/media`. The free PostgreSQL instance also expires
+# after 30 days; upgrade it for anything long-lived.
+
+services:
+  - type: web
+    name: icare-api
+    runtime: python
+    plan: free
+    rootDir: backend
+    buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
+    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 3 --timeout 120
+    healthCheckPath: /api/health/
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+      - key: DJANGO_DEBUG
+        value: "False"
+      - key: ICARE_ENVIRONMENT
+        value: production
+      - key: DJANGO_SECRET_KEY
+        generateValue: true
+      - key: DJANGO_ALLOWED_HOSTS
+        sync: false
+      - key: CORS_ALLOWED_ORIGINS
+        sync: false
+      - key: CSRF_TRUSTED_ORIGINS
+        sync: false
+      - key: FRONTEND_BASE_URL
+        sync: false
+      - key: EMAIL_PROVIDER
+        value: smtp
+      - key: EMAIL_HOST
+        value: smtp.gmail.com
+      - key: EMAIL_PORT
+        value: "587"
+      - key: EMAIL_USE_TLS
+        value: "True"
+      - key: EMAIL_USE_SSL
+        value: "False"
+      - key: EMAIL_HOST_USER
+        sync: false
+      - key: EMAIL_HOST_PASSWORD
+        sync: false
+      - key: DEFAULT_FROM_EMAIL
+        sync: false
+      - key: DJANGO_SECURE_SSL_REDIRECT
+        value: "True"
+      - key: POSTGRES_DB
+        fromDatabase:
+          name: icare-db
+          property: database
+      - key: POSTGRES_USER
+        fromDatabase:
+          name: icare-db
+          property: user
+      - key: POSTGRES_PASSWORD
+        fromDatabase:
+          name: icare-db
+          property: password
+      - key: POSTGRES_HOST
+        fromDatabase:
+          name: icare-db
+          property: host
+      - key: POSTGRES_PORT
+        fromDatabase:
+          name: icare-db
+          property: port
+    # Uncomment together with `plan: starter` to keep uploads across deploys.
+    # disk:
+    #   name: icare-data
+    #   mountPath: /var/data
+    #   sizeGB: 1
+
+databases:
+  - name: icare-db
+    plan: free
+    databaseName: icare
+    user: icare

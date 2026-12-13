@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 
 import { api, errorMessage } from '../api/client';
 import Icon from '../components/Icon';
+import { useLiveRefresh } from '../lib/useLiveRefresh';
 import {
   EmptyState,
   ErrorBanner,
@@ -28,7 +29,9 @@ export default function MessagesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const selectedId = searchParams.get('report') || '';
 
-  const [state, setState] = useState('active');
+  // Opening a link straight to a closed thread must not leave the list on
+  // Active and make the selected conversation look missing.
+  const [state, setState] = useState(() => (searchParams.get('report') ? 'all' : 'active'));
   const [searchInput, setSearchInput] = useState('');
   const [search, setSearch] = useState('');
   const [page, setPage] = useState(1);
@@ -123,6 +126,26 @@ export default function MessagesPage() {
     const node = threadRef.current;
     if (node) node.scrollTop = node.scrollHeight;
   }, [messages, selectedId]);
+
+  // A student reply or a status change reaches an open Messages screen without
+  // a manual reload. The list is re-fetched through `refreshKey`; the open
+  // thread is refreshed separately so an in-progress reply is not wiped.
+  const liveRefresh = useCallback(() => {
+    setRefreshKey((value) => value + 1);
+  }, []);
+  useLiveRefresh(liveRefresh);
+
+  useEffect(() => {
+    if (!selectedId || refreshKey === 0) return undefined;
+    let active = true;
+    (async () => {
+      const thread = await api(`/api/reports/staff/${selectedId}/messages/`);
+      if (active && thread.ok) setMessages(thread.data);
+    })();
+    return () => {
+      active = false;
+    };
+  }, [refreshKey, selectedId]);
 
   const pages = useMemo(() => Math.max(Math.ceil((data?.count || 0) / 20), 1), [data?.count]);
   const activeFilters = (searchInput.trim() ? 1 : 0) + (state !== 'active' ? 1 : 0);
@@ -429,6 +452,15 @@ export default function MessagesPage() {
                       type="button"
                       onClick={send}
                       disabled={busy || !body.trim()}
+                      title={
+                        busy
+                          ? 'Sending…'
+                          : !body.trim()
+                            ? 'Write a message first.'
+                            : internal
+                              ? 'Save this internal note'
+                              : 'Send this reply to the student'
+                      }
                     >
                       {internal ? 'Save note' : 'Send reply'}
                     </button>

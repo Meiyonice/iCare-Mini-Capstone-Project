@@ -1,7 +1,5 @@
-from django.conf import settings
 from django.contrib import admin
 from django.urls import include, path, re_path
-from django.views.generic import RedirectView
 
 from config.views import health, serve_media
 
@@ -13,15 +11,11 @@ admin.site.site_title = "iCare — Django administration"
 admin.site.index_title = "Django administration"
 
 urlpatterns = [
-    # Django's built-in administration site (superusers only).
-    path("admin/", admin.site.urls),
-    # Readable alias for the same site. Kept as a redirect so there is only one
-    # admin URL namespace and every link inside the site stays on /admin/.
-    path(
-        "django-admin/",
-        RedirectView.as_view(url="/admin/", permanent=False),
-        name="django-admin",
-    ),
+    # Django's built-in administration site (superusers only). It deliberately
+    # does not live at /admin/: that name belongs to the iCare dashboard's
+    # administrator view, and a second meaning would send administrators to the
+    # raw back office by mistake.
+    path("django-admin/", admin.site.urls),
     path("api/health/", health, name="health"),
     path("api/auth/", include("accounts.urls")),
     path("api/reports/", include("reports.urls")),
@@ -30,11 +24,10 @@ urlpatterns = [
     path("api/security/", include("audit.urls_security")),
     path("api/announcements/", include("announcements.urls")),
     path("api/", include("accounts.urls_admin")),
+    # Profile pictures are the one media file a browser may fetch by URL, and
+    # the view rejects everything outside avatars/, so evidence never bypasses
+    # the permission-checked attachment endpoint. Mounted in production as well
+    # as development: a plain host has no Nginx to serve it, and the view already
+    # applies the same allowlist either way.
+    re_path(r"^media/(?P<path>.*)$", serve_media, name="media"),
 ]
-
-if settings.DEBUG:
-    # Development only, and deliberately narrow: avatars are served, evidence is
-    # not. Django's static() helper would expose every upload without a token.
-    urlpatterns += [
-        re_path(r"^media/(?P<path>.*)$", serve_media, name="media"),
-    ]

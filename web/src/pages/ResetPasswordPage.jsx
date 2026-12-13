@@ -7,10 +7,12 @@ import Icon from '../components/Icon';
 import PasswordRules from '../components/PasswordRules';
 import { ErrorBanner } from '../components/ui';
 import { isStrongPassword } from '../lib/passwordPolicy';
+import { useDocumentTitle } from '../lib/useDocumentTitle';
 
 const BLANK = { new_password: '', new_password_confirm: '' };
 
 export default function ResetPasswordPage() {
+  useDocumentTitle('Reset password');
   const [params] = useSearchParams();
   const token = params.get('token') || '';
 

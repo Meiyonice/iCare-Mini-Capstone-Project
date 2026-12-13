@@ -335,6 +335,7 @@ export default function ReportDetailPage() {
                         type="button"
                         disabled={busy}
                         onClick={() => decide(row, 'accept')}
+                        title={busy ? 'Waiting for the coordination decision…' : 'Accept coordination'}
                       >
                         Accept
                       </button>
@@ -343,6 +344,7 @@ export default function ReportDetailPage() {
                         type="button"
                         disabled={busy}
                         onClick={() => decide(row, 'decline')}
+                        title={busy ? 'Waiting for the coordination decision…' : 'Decline coordination'}
                       >
                         Decline
                       </button>
@@ -392,6 +394,15 @@ export default function ReportDetailPage() {
                   style={{ marginTop: 8 }}
                   disabled={busy || !inviteDepartment || !inviteReason.trim()}
                   onClick={requestCoordination}
+                  title={
+                    busy
+                      ? 'Sending the request…'
+                      : !inviteDepartment
+                        ? 'Choose an office first.'
+                        : !inviteReason.trim()
+                          ? 'Explain why the office is needed.'
+                          : 'Send the coordination request'
+                  }
                 >
                   Send coordination request
                 </button>
@@ -474,6 +485,13 @@ export default function ReportDetailPage() {
                     type="button"
                     onClick={submitStatus}
                     disabled={busy || status === report.status}
+                    title={
+                      busy
+                        ? 'Saving the status…'
+                        : status === report.status
+                          ? 'This is already the current status.'
+                          : 'Update the status'
+                    }
                     style={{ marginTop: 10 }}
                   >
                     Update status
@@ -516,6 +534,13 @@ export default function ReportDetailPage() {
                     type="button"
                     onClick={applyPriority}
                     disabled={busy || priority === report.priority}
+                    title={
+                      busy
+                        ? 'Saving the priority…'
+                        : priority === report.priority
+                          ? 'This is already the current priority.'
+                          : 'Apply the priority change'
+                    }
                     style={{ marginTop: 10 }}
                   >
                     Update priority
