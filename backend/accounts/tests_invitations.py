@@ -311,6 +311,23 @@ class StaffInvitationTests(APITestCase):
         new_raw = token_from(mail.outbox[-1])
         self.assertEqual(self.activate(new_raw).status_code, 200)
 
+    def test_staff_list_reports_a_cancelled_invitation(self):
+        self.create_staff()
+        user = self.invitee()
+
+        response = self.client.delete(f"/api/manage/users/{user.pk}/invitation/")
+        self.assertEqual(response.status_code, 200, response.data)
+
+        # Cancelling revokes the link but does not give the account a password,
+        # so the account is still "never activated". The row must nevertheless
+        # report the invitation as cancelled rather than still pending.
+        listing = self.client.get("/api/manage/users/?scope=staff")
+        self.assertEqual(listing.status_code, 200, listing.data)
+        row = next(item for item in listing.data["results"] if item["id"] == user.pk)
+        self.assertTrue(row["is_pending"])
+        self.assertEqual(row["invitation"]["status"], "revoked")
+        self.assertFalse(row["is_active"])
+
     def test_active_accounts_do_not_get_invitations(self):
         active = make_user(
             "staff.active", role=Role.PERSONNEL, contact_email="active@school.edu.ph"

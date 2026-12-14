@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Render Blueprint for the iCare API and its PostgreSQL database.
+# Render Blueprint for the iCare API, its PostgreSQL database, and the Key
+# Value instance that carries the live conversation.
 #
 # Apply it from the Render dashboard (New → Blueprint) or with:
 #   render blueprint apply
@@ -12,6 +13,10 @@
 # service to `plan: starter`, uncomment the `disk:` block below, and set
 # `ICARE_MEDIA_ROOT=/var/data/media`. The free PostgreSQL instance also expires
 # after 30 days; upgrade it for anything long-lived.
+#
+# The Key Value instance is what makes the conversation live when the API runs
+# more than one uvicorn worker: a broadcast has to reach the worker holding the
+# other end of the socket. It stores nothing durable, so its free plan is enough.
 
 services:
   - type: web
@@ -20,7 +25,7 @@ services:
     plan: free
     rootDir: backend
     buildCommand: pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate
-    startCommand: gunicorn config.wsgi:application --bind 0.0.0.0:$PORT --workers 3 --timeout 120
+    startCommand: uvicorn config.asgi:application --host 0.0.0.0 --port $PORT --workers 3
     healthCheckPath: /api/health/
     envVars:
       - key: PYTHON_VERSION
@@ -77,11 +82,27 @@ services:
         fromDatabase:
           name: icare-db
           property: port
+      # Channel layer for the live conversation. Every uvicorn worker publishes
+      # and subscribes through the same Key Value instance.
+      - key: REDIS_URL
+        fromService:
+          type: keyvalue
+          name: icare-kv
+          property: connectionString
     # Uncomment together with `plan: starter` to keep uploads across deploys.
     # disk:
     #   name: icare-data
     #   mountPath: /var/data
     #   sizeGB: 1
+
+  # Ephemeral pub/sub for the conversation WebSocket. `ipAllowList: []` keeps it
+  # on Render's private network, so only the API can reach it.
+  - type: keyvalue
+    name: icare-kv
+    plan: free
+    ipAllowList: []
+    maxmemoryPolicy: noeviction
+    persistenceMode: off
 
 databases:
   - name: icare-db

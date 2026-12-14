@@ -238,6 +238,16 @@ const ACCESS_TONES = {
   disabled: { bg: 'var(--danger-bg)', fg: 'var(--danger)' },
 };
 
+// The invitation's own state, not just "never activated". Cancelling a link
+// leaves `is_pending` true (the account still has no password), so the row has
+// to read the invitation status to show that the link is gone.
+function invitationStatus(person) {
+  const invitation = person?.invitation;
+  if (!invitation) return '';
+  if (invitation.status) return invitation.status;
+  return invitation.expired ? 'expired' : 'pending';
+}
+
 function StatusPill({ person }) {
   if (person.is_deleted) {
     return (
@@ -249,6 +259,14 @@ function StatusPill({ person }) {
   // An invited account that has not chosen a password yet. It is inactive, but
   // "Disabled" would read as a decision an administrator made.
   if (person.is_pending) {
+    const status = invitationStatus(person);
+    if (status === 'expired' || status === 'revoked') {
+      return (
+        <span className="pill" style={{ background: 'var(--status-closed-bg)', color: 'var(--status-closed-fg)' }}>
+          {status === 'expired' ? 'Invitation expired' : 'Invitation cancelled'}
+        </span>
+      );
+    }
     return (
       <span className="pill" style={{ background: 'var(--status-review-bg)', color: 'var(--status-review-fg)' }}>
         Invitation pending
@@ -728,11 +746,13 @@ export default function PeoplePage() {
                 <StatusPill person={person} />
                 {person.is_pending && person.invitation ? (
                   <span className="muted tiny invitation-note">
-                    {person.invitation.expired
-                      ? `Invitation expired ${formatDate(person.invitation.expires_at)}`
-                      : person.invitation.sent_at
-                        ? `Invitation sent ${formatDate(person.invitation.sent_at)} · expires ${formatDate(person.invitation.expires_at)}`
-                        : 'Invitation not delivered — resend it'}
+                    {invitationStatus(person) === 'revoked'
+                      ? 'Invitation cancelled — send a new one so they can set a password'
+                      : person.invitation.expired
+                        ? `Invitation expired ${formatDate(person.invitation.expires_at)}`
+                        : person.invitation.sent_at
+                          ? `Invitation sent ${formatDate(person.invitation.sent_at)} · expires ${formatDate(person.invitation.expires_at)}`
+                          : 'Invitation not delivered — resend it'}
                   </span>
                 ) : null}
                 {person.must_change_password ? (
@@ -769,7 +789,38 @@ export default function PeoplePage() {
                         <Icon name="edit" size={15} />
                       </button>
                       {person.is_pending ? (
-                        <>
+                        invitationStatus(person) === 'pending' ? (
+                          <>
+                            <button
+                              type="button"
+                              className="btn small"
+                              onClick={() => resendInvitation(person)}
+                              disabled={busy}
+                              title={
+                                busy
+                                  ? 'Finish the current account action first.'
+                                  : 'Send a new invitation; the previous link stops working.'
+                              }
+                            >
+                              Resend invite
+                            </button>
+                            <button
+                              type="button"
+                              className="btn ghost small"
+                              onClick={() => cancelInvitation(person)}
+                              disabled={busy}
+                              title={
+                                busy
+                                  ? 'Finish the current account action first.'
+                                  : 'Cancel the invitation and disable the pending account'
+                              }
+                            >
+                              Cancel invite
+                            </button>
+                          </>
+                        ) : (
+                          // Expired or cancelled: there is no live link to
+                          // resend or cancel, only a fresh invitation to issue.
                           <button
                             type="button"
                             className="btn small"
@@ -778,25 +829,12 @@ export default function PeoplePage() {
                             title={
                               busy
                                 ? 'Finish the current account action first.'
-                                : 'Send a new invitation; the previous link stops working.'
+                                : 'Send a new invitation so this person can set a password.'
                             }
                           >
-                            Resend invite
+                            Send new invite
                           </button>
-                          <button
-                            type="button"
-                            className="btn ghost small"
-                            onClick={() => cancelInvitation(person)}
-                            disabled={busy}
-                            title={
-                              busy
-                                ? 'Finish the current account action first.'
-                                : 'Cancel the invitation and disable the pending account'
-                            }
-                          >
-                            Cancel invite
-                          </button>
-                        </>
+                        )
                       ) : (
                         <button type="button" className="btn ghost small" onClick={() => toggleActive(person)}>
                           {person.is_active ? 'Disable' : 'Enable'}

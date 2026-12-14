@@ -199,8 +199,8 @@ The repository ships with the files the three apps need to deploy:
 
 | File | Purpose |
 |---|---|
-| `render.yaml` | Render Blueprint: Django API + PostgreSQL |
-| `backend/Procfile`, `backend/runtime.txt` | Gunicorn/WSGI start command and Python version |
+| `render.yaml` | Render Blueprint: Django API + PostgreSQL + Key Value for live chat |
+| `backend/Procfile`, `backend/runtime.txt` | Uvicorn/ASGI start command and Python version |
 | `web/netlify.toml`, `web/public/_redirects` | Netlify build and SPA fallback |
 | `mobile/eas.json` | EAS Build profiles (APK preview, AAB production) |
 
@@ -208,30 +208,44 @@ WhiteNoise serves the Django admin's static files from the app process, and the
 same `/media/avatars/` route used in development is mounted in production
 (evidence still only leaves through the permission-checked API endpoint).
 
+The open student↔staff conversation is live: Django Channels serves
+`wss://…/ws/reports/<id>/`, and `render.yaml` provisions the free Key Value
+instance behind `REDIS_URL` so a broadcast reaches every uvicorn worker. The
+socket only announces that a thread changed; message bodies still come from the
+REST API, and a 10–20 second poll remains as the fallback. Locally no Redis is
+needed — the in-memory channel layer is used for the single `runserver`
+process.
+
 ### Backend → Render (API + PostgreSQL)
 
 1. Push the repository to GitHub, then in Render choose **New → Blueprint** and
-   select it. Render reads `render.yaml`, creates `icare-api` and `icare-db`, and
-   asks for the values marked `sync: false`.
+   select it. Render reads `render.yaml`, creates `icare-api`, `icare-db` and
+   `icare-kv`, and asks for the values marked `sync: false`.
 2. Set them to the real deployment:
    - `DJANGO_ALLOWED_HOSTS` — e.g. `icare-api.onrender.com`
    - `CORS_ALLOWED_ORIGINS` / `CSRF_TRUSTED_ORIGINS` — the Netlify URL, e.g. `https://icare-web.netlify.app`
    - `FRONTEND_BASE_URL` — the same Netlify URL (used in emailed links)
    - `EMAIL_*` / `DEFAULT_FROM_EMAIL` — the SMTP account (Gmail App Password)
+   No `REDIS_URL` entry is needed: the Blueprint fills it from `icare-kv`.
 3. Wait for the first deploy, then open a shell and create a superuser:
    ```bash
    python manage.py createsuperuser
    ```
 4. Verify `https://icare-api.onrender.com/api/health/` returns `"status": "ok"`.
-   The raw back office is at `/django-admin/`.
+   The raw back office is at `/django-admin/`. The conversation socket uses the
+   same host over `wss://`; open the Messages screen in two browsers, or the
+   phone and the web app, to confirm a reply arrives without a refresh.
 5. **Uploads:** the free plan has an ephemeral disk. To keep evidence and avatars
    across deploys, switch the service to `plan: starter`, uncomment the `disk:`
    block in `render.yaml`, and add `ICARE_MEDIA_ROOT=/var/data/media`.
 
 Any Django host works the same way: run
 `pip install -r requirements.txt && python manage.py collectstatic --noinput && python manage.py migrate`
-as the build step and `gunicorn config.wsgi:application --bind 0.0.0.0:$PORT` as
-the start step, with the production variables from `backend/.env.example`.
+as the build step and
+`uvicorn config.asgi:application --host 0.0.0.0 --port $PORT --workers 3` as the
+start step, with the production variables from `backend/.env.example`. A host
+that terminates WebSockets at its proxy must be configured to pass the upgrade;
+Render does this automatically.
 
 ### Web dashboard → Netlify
 

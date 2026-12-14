@@ -20,7 +20,9 @@ import VideoPlayer from '../../components/VideoPlayer';
 import { api, errorMessage } from '../../lib/api';
 import { API_URL } from '../../lib/config';
 import { formatDate, formatDateTime } from '../../lib/format';
+import { useLiveRefresh } from '../../lib/poll';
 import { markReportsDirty } from '../../lib/refresh';
+import { useReportSocket } from '../../lib/reportSocket';
 import { getSession } from '../../lib/session';
 import { colors, fonts, radii, shadow, spacing } from '../../theme/tokens';
 
@@ -218,6 +220,9 @@ export default function ReportDetailScreen() {
   // Updates about a reply open straight into the conversation.
   const [tab, setTab] = useState(params.tab === 'chat' ? 'chat' : 'details');
   const [followOpen, setFollowOpen] = useState(false);
+  // The socket only runs while this screen is on top, so a report left further
+  // back in the stack does not keep a connection open.
+  const [focused, setFocused] = useState(false);
   const scrollRef = useRef(null);
   const detailsRef = useRef(null);
 
@@ -266,6 +271,15 @@ export default function ReportDetailScreen() {
     }, [load, loadMessages, tab]),
   );
 
+  // Separate from the reload effect above: it must not re-run on a tab change,
+  // or every switch would drop and reopen the WebSocket.
+  useFocusEffect(
+    useCallback(() => {
+      setFocused(true);
+      return () => setFocused(false);
+    }, []),
+  );
+
   // A report opens at the top of its details. Without this the screen could
   // keep the scroll offset of the screen it came from, so the title and the
   // report description were already above the fold when it opened. The report
@@ -296,6 +310,31 @@ export default function ReportDetailScreen() {
       setError(errorMessage(result.data, 'Could not send the message.'));
     }
   };
+
+  // A staff reply is pushed over the WebSocket; the screen then reloads through
+  // the REST API. On the details tab only the unread badge needs updating; on
+  // the conversation tab the messages themselves are fetched and marked read.
+  const onSocketEvent = useCallback(
+    (event) => {
+      if (event.event === 'message') {
+        if (tab === 'chat') loadMessages();
+        else load();
+      } else if (event.event === 'status' || event.event === 'reconnected') {
+        load();
+      }
+    },
+    [load, loadMessages, tab],
+  );
+  useReportSocket(id, onSocketEvent, Boolean(id) && focused);
+
+  // Fallback for an expired token, a blocked port or a sleeping Render free
+  // instance: the screen still refreshes on an interval if the socket is down.
+  const pollConversation = useCallback(() => {
+    if (!focused) return;
+    if (tab === 'chat') loadMessages();
+    else load();
+  }, [focused, load, loadMessages, tab]);
+  useLiveRefresh(pollConversation);
 
   const token = getSession().access;
   const closed = report ? ['resolved', 'closed'].includes(report.status) : false;

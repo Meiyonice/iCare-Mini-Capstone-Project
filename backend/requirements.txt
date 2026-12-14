@@ -9,8 +9,15 @@ pillow==13.0.0
 reportlab==4.4.4
 openpyxl==3.1.5
 
-# Production serving: gunicorn runs the WSGI app, WhiteNoise serves collected
-# static files from the app process, and psycopg talks to PostgreSQL.
-gunicorn==23.0.0
+# Live conversation: Channels carries the WebSocket doorbell, Redis shares it
+# between workers on Render, and daphne makes `runserver` speak ASGI locally.
+channels==4.3.2
+channels-redis==4.3.0
+daphne==4.2.3
+
+# Production serving: uvicorn runs the ASGI app (HTTP + WebSockets), WhiteNoise
+# serves collected static files from the app process, and psycopg talks to
+# PostgreSQL.
+uvicorn[standard]==0.56.0
 whitenoise==6.9.0
 psycopg[binary]==3.2.10

@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom';
 import { api, errorMessage } from '../api/client';
 import Icon from '../components/Icon';
 import { useLiveRefresh } from '../lib/useLiveRefresh';
+import { useReportSocket } from '../lib/useReportSocket';
 import {
   EmptyState,
   ErrorBanner,
@@ -135,12 +136,29 @@ export default function MessagesPage() {
   }, []);
   useLiveRefresh(liveRefresh);
 
+  // The socket is the fast path: it only says that this thread changed, and the
+  // same refresh does the actual REST reads (including read markers and the
+  // internal-note filter). The interval above remains the fallback.
+  const onSocketEvent = useCallback((event) => {
+    if (event.event === 'message' || event.event === 'status') {
+      setRefreshKey((value) => value + 1);
+    }
+  }, []);
+  useReportSocket(selectedId, onSocketEvent, { enabled: Boolean(selectedId) });
+
   useEffect(() => {
     if (!selectedId || refreshKey === 0) return undefined;
     let active = true;
     (async () => {
-      const thread = await api(`/api/reports/staff/${selectedId}/messages/`);
-      if (active && thread.ok) setMessages(thread.data);
+      const [summary, thread] = await Promise.all([
+        api(`/api/reports/staff/conversations/${selectedId}/`),
+        api(`/api/reports/staff/${selectedId}/messages/`),
+      ]);
+      if (!active) return;
+      // The summary carries status/can_reply, so a closed report disables the
+      // composer immediately instead of after the next manual reload.
+      if (summary.ok) setConversation(summary.data);
+      if (thread.ok) setMessages(thread.data);
     })();
     return () => {
       active = false;

@@ -62,3 +62,44 @@ class AccessAwareJWTAuthentication(JWTAuthentication):
                     code="password_change_required",
                 )
         return result
+
+
+def user_from_access_token(raw_token):
+    """Resolve an access token for a WebSocket connection, or return None.
+
+    DRF's authentication class only runs on HTTP requests, so the consumer
+    applies the same rules here: the token must be valid, belong to a live
+    account, still carry the current password fingerprint, and not be a
+    temporary-password session. Any failure closes the socket rather than
+    raising, because there is no HTTP response to attach a 401 to.
+    """
+    from rest_framework_simplejwt.exceptions import TokenError
+    from rest_framework_simplejwt.settings import api_settings
+    from rest_framework_simplejwt.tokens import AccessToken
+
+    from accounts.models import User
+
+    if not raw_token:
+        return None
+    try:
+        token = AccessToken(raw_token)
+    except (TokenError, TypeError):
+        return None
+
+    user_id = token.get(api_settings.USER_ID_CLAIM)
+    if user_id is None:
+        return None
+    try:
+        user = User.objects.get(**{api_settings.USER_ID_FIELD: user_id})
+    except (User.DoesNotExist, TypeError, ValueError):
+        return None
+
+    if not user.is_active or not user.has_active_access():
+        return None
+
+    recorded = token.get("pwd")
+    if recorded and not hmac.compare_digest(recorded, session_fingerprint(user)):
+        return None
+    if token.get("must_change_password"):
+        return None
+    return user
