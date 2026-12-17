@@ -1,8 +1,4 @@
-"""Live conversation: WebSocket auth, room privacy and view broadcast hooks.
-
-The socket only carries a doorbell, so these tests check who may connect, which
-room they land in, and that each message/status path rings the right room.
-"""
+"""WebSocket auth, room privacy and view broadcast hooks."""
 
 import asyncio
 from unittest.mock import patch
@@ -63,7 +59,6 @@ def access_token(user):
 @override_settings(CHANNEL_LAYERS=TEST_CHANNEL_LAYERS)
 class ReportChatConsumerTests(TransactionTestCase):
     def setUp(self):
-        # A settings override does not rebuild an already cached layer.
         channel_layers.backends.clear()
         self.addCleanup(channel_layers.backends.clear)
         self.category = Category.objects.get(slug="bullying")
@@ -126,7 +121,6 @@ class ReportChatConsumerTests(TransactionTestCase):
             "report": self.report.pk,
         }
 
-        # A public reply rings both rooms.
         await layer.group_send(student_group(self.report.pk), payload)
         self.assertEqual(
             await student_socket.receive_json_from(timeout=2),
@@ -138,7 +132,6 @@ class ReportChatConsumerTests(TransactionTestCase):
             {"event": "message", "report": self.report.pk},
         )
 
-        # An internal note rings the staff room only; the student never sees it.
         await layer.group_send(staff_group(self.report.pk), payload)
         self.assertEqual(
             await staff_socket.receive_json_from(timeout=2),
@@ -176,8 +169,6 @@ class BroadcastHelperTests(TransactionTestCase):
             async_to_sync(layer.receive)(staff_channel),
             {"type": "report.event", "event": "message", "report": self.report.pk},
         )
-        # The student channel must stay empty. `receive` blocks until a message
-        # arrives, so wait a moment for one instead of hanging the test.
         async_to_sync(self._expect_no_event)(layer, student_channel)
 
 

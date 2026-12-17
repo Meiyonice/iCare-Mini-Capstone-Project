@@ -4,12 +4,6 @@ import { BASE_URL, getSession } from '../api/client';
 
 const MAX_RETRY_MS = 15_000;
 
-/**
- * The WebSocket address for one report conversation.
- *
- * In production the API is HTTPS, so the socket must be `wss://`. In local
- * development the same rule turns `http://127.0.0.1:8000` into `ws://…`.
- */
 export function reportSocketUrl(reportId) {
   const wsBase = BASE_URL.replace(/\/+$/, '')
     .replace(/^https:/i, 'wss:')
@@ -17,18 +11,6 @@ export function reportSocketUrl(reportId) {
   return `${wsBase}/ws/reports/${reportId}/`;
 }
 
-/**
- * Keep one conversation open over a WebSocket.
- *
- * The socket is a doorbell: it delivers `{ event, report }` and the caller then
- * reloads the thread through the REST API. Authentication is the first message,
- * because a browser WebSocket cannot send an Authorization header and a token
- * in the URL would land in logs and history.
- *
- * `onEvent` may change between renders without reconnecting. A dropped socket
- * reconnects with exponential backoff, and a fresh access token is read from
- * the session on every attempt, so a token refreshed by the REST layer is used.
- */
 export function useReportSocket(reportId, onEvent, { enabled = true } = {}) {
   const handlerRef = useRef(onEvent);
 
@@ -74,8 +56,6 @@ export function useReportSocket(reportId, onEvent, { enabled = true } = {}) {
         if (!stopped) scheduleRetry();
       };
       socket.onerror = () => {
-        // A failed handshake ends with onclose; closing here avoids waiting for
-        // the browser's own timeout.
         socket?.close();
       };
     };

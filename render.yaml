@@ -14,9 +14,7 @@
 # `ICARE_MEDIA_ROOT=/var/data/media`. The free PostgreSQL instance also expires
 # after 30 days; upgrade it for anything long-lived.
 #
-# The Key Value instance is what makes the conversation live when the API runs
-# more than one uvicorn worker: a broadcast has to reach the worker holding the
-# other end of the socket. It stores nothing durable, so its free plan is enough.
+# The Key Value instance is ephemeral pub/sub; its free plan is enough.
 
 services:
   - type: web
@@ -82,8 +80,6 @@ services:
         fromDatabase:
           name: icare-db
           property: port
-      # Channel layer for the live conversation. Every uvicorn worker publishes
-      # and subscribes through the same Key Value instance.
       - key: REDIS_URL
         fromService:
           type: keyvalue
@@ -95,8 +91,6 @@ services:
     #   mountPath: /var/data
     #   sizeGB: 1
 
-  # Ephemeral pub/sub for the conversation WebSocket. `ipAllowList: []` keeps it
-  # on Render's private network, so only the API can reach it.
   - type: keyvalue
     name: icare-kv
     plan: free

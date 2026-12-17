@@ -65,14 +65,7 @@ class AccessAwareJWTAuthentication(JWTAuthentication):
 
 
 def user_from_access_token(raw_token):
-    """Resolve an access token for a WebSocket connection, or return None.
-
-    DRF's authentication class only runs on HTTP requests, so the consumer
-    applies the same rules here: the token must be valid, belong to a live
-    account, still carry the current password fingerprint, and not be a
-    temporary-password session. Any failure closes the socket rather than
-    raising, because there is no HTTP response to attach a 401 to.
-    """
+    """Resolve a WebSocket access token, or return None if it is not valid."""
     from rest_framework_simplejwt.exceptions import TokenError
     from rest_framework_simplejwt.settings import api_settings
     from rest_framework_simplejwt.tokens import AccessToken

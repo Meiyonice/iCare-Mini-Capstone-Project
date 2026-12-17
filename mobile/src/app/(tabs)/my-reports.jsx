@@ -127,22 +127,7 @@ export default function MyReportsScreen() {
     <ScreenBackground>
       <View style={styles.header}>
         <Text style={styles.title}>My Reports</Text>
-        {/* The page's own icon from the tab bar, in the same top-right slot as
-            Updates. Tap it to reload the list; the spinner shows that the tap
-            was taken, so a refresh with no new report does not look broken. */}
-        <Pressable
-          onPress={refresh}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Refresh your reports"
-          style={styles.refresh}
-        >
-          {refreshing ? (
-            <ActivityIndicator size="small" color={colors.white} />
-          ) : (
-            <Ionicons name="document-text-outline" size={22} color={colors.white} />
-          )}
-        </Pressable>
+        <Ionicons name="document-text-outline" size={22} color={colors.white} />
       </View>
 
       <FilterBar items={FILTERS} value={filter} onChange={setFilter} />
@@ -201,7 +186,6 @@ const styles = StyleSheet.create({
     paddingTop: spacing.lg,
   },
   title: { fontSize: 26, fontFamily: fonts.bold, color: colors.white },
-  refresh: { width: 32, height: 32, alignItems: 'center', justifyContent: 'center' },
   list: {
     paddingHorizontal: spacing.xl,
     paddingBottom: layout.tabBarHeight + spacing.lg,

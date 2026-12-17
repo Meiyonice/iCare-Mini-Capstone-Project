@@ -1670,15 +1670,15 @@ tbody tr:last-child td {
 }
 
 .bubble.staff {
-  background: var(--lav-100);
-  align-self: flex-start;
+  background: var(--brand-700);
+  color: #fff;
+  align-self: flex-end;
   max-width: 92%;
 }
 
 .bubble.student {
-  background: var(--brand-700);
-  color: #fff;
-  align-self: flex-end;
+  background: var(--lav-100);
+  align-self: flex-start;
   max-width: 92%;
 }
 

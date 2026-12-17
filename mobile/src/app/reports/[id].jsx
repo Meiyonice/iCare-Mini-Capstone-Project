@@ -220,8 +220,6 @@ export default function ReportDetailScreen() {
   // Updates about a reply open straight into the conversation.
   const [tab, setTab] = useState(params.tab === 'chat' ? 'chat' : 'details');
   const [followOpen, setFollowOpen] = useState(false);
-  // The socket only runs while this screen is on top, so a report left further
-  // back in the stack does not keep a connection open.
   const [focused, setFocused] = useState(false);
   const scrollRef = useRef(null);
   const detailsRef = useRef(null);
@@ -271,8 +269,6 @@ export default function ReportDetailScreen() {
     }, [load, loadMessages, tab]),
   );
 
-  // Separate from the reload effect above: it must not re-run on a tab change,
-  // or every switch would drop and reopen the WebSocket.
   useFocusEffect(
     useCallback(() => {
       setFocused(true);
@@ -311,9 +307,6 @@ export default function ReportDetailScreen() {
     }
   };
 
-  // A staff reply is pushed over the WebSocket; the screen then reloads through
-  // the REST API. On the details tab only the unread badge needs updating; on
-  // the conversation tab the messages themselves are fetched and marked read.
   const onSocketEvent = useCallback(
     (event) => {
       if (event.event === 'message') {
@@ -327,8 +320,6 @@ export default function ReportDetailScreen() {
   );
   useReportSocket(id, onSocketEvent, Boolean(id) && focused);
 
-  // Fallback for an expired token, a blocked port or a sleeping Render free
-  // instance: the screen still refreshes on an interval if the socket is down.
   const pollConversation = useCallback(() => {
     if (!focused) return;
     if (tab === 'chat') loadMessages();

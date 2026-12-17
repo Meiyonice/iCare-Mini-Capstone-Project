@@ -69,8 +69,7 @@ if not DEBUG and SECRET_KEY.startswith("django-insecure"):
     )
 
 INSTALLED_APPS = [
-    # daphne must precede staticfiles so `manage.py runserver` serves ASGI,
-    # which is what carries the conversation WebSocket in development.
+    # Precedes staticfiles so runserver serves ASGI (WebSockets included).
     "daphne",
     # The built-in administration site is for Django superusers only. The
     # custom installer keeps ordinary staff and students out (see
@@ -130,14 +129,7 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
 
-# --- Live conversation ------------------------------------------------------
-# A WebSocket carries only a small "this thread changed" doorbell. Clients then
-# re-fetch through the existing REST endpoints, so permissions, internal-note
-# filtering, read markers and ordering stay exactly as they are over HTTP.
-#
-# On Render, Key Value supplies REDIS_URL so a broadcast reaches clients
-# connected to any uvicorn worker. Locally there is no Redis: the in-memory
-# layer is enough while `runserver` is a single process.
+# WebSocket channel layer: Redis when REDIS_URL is set, in-memory otherwise.
 REDIS_URL = os.getenv("REDIS_URL", "").strip()
 if REDIS_URL:
     CHANNEL_LAYERS = {

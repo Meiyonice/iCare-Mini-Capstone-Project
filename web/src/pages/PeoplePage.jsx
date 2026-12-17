@@ -238,9 +238,6 @@ const ACCESS_TONES = {
   disabled: { bg: 'var(--danger-bg)', fg: 'var(--danger)' },
 };
 
-// The invitation's own state, not just "never activated". Cancelling a link
-// leaves `is_pending` true (the account still has no password), so the row has
-// to read the invitation status to show that the link is gone.
 function invitationStatus(person) {
   const invitation = person?.invitation;
   if (!invitation) return '';
@@ -819,8 +816,6 @@ export default function PeoplePage() {
                             </button>
                           </>
                         ) : (
-                          // Expired or cancelled: there is no live link to
-                          // resend or cancel, only a fresh invitation to issue.
                           <button
                             type="button"
                             className="btn small"

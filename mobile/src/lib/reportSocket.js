@@ -6,12 +6,6 @@ import { getSession } from './session';
 
 const MAX_RETRY_MS = 15_000;
 
-/**
- * The WebSocket address for one report conversation, derived from API_URL.
- *
- * `http://192.168.x.x:8000` becomes `ws://192.168.x.x:8000`, and the deployed
- * HTTPS API becomes `wss://…`, which is what a phone needs over the internet.
- */
 export function reportSocketUrl(reportId) {
   const wsBase = API_URL.replace(/\/+$/, '')
     .replace(/^https:/i, 'wss:')
@@ -19,14 +13,6 @@ export function reportSocketUrl(reportId) {
   return `${wsBase}/ws/reports/${reportId}/`;
 }
 
-/**
- * Keep one conversation open over a WebSocket.
- *
- * The socket only says that a thread changed; the screen then reloads through
- * the REST API, which stays the source of truth for message bodies, read
- * markers and permissions. It reconnects with exponential backoff, and when the
- * app returns to the foreground a dead socket is replaced immediately.
- */
 export function useReportSocket(reportId, onEvent, enabled = true) {
   const handlerRef = useRef(onEvent);
 
@@ -60,8 +46,6 @@ export function useReportSocket(reportId, onEvent, enabled = true) {
         retry = 0;
         socket.send(JSON.stringify({ type: 'authenticate', token: access }));
         if (connectedBefore) {
-          // A reconnect may have missed an event while the phone was offline.
-          // Ask the screen to catch up through REST.
           handlerRef.current?.({ event: 'reconnected', report: reportId });
         }
         connectedBefore = true;

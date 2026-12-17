@@ -62,16 +62,7 @@ export default function ProfileScreen() {
           body is short enough that it does not scroll at all. */}
       <View style={styles.header}>
         <Text style={styles.title}>Profile</Text>
-        {/* The page's own icon from the tab bar, in the same top-right slot as
-            Updates. It opens Help & Support. */}
-        <Pressable
-          onPress={onHelp}
-          hitSlop={8}
-          accessibilityRole="button"
-          accessibilityLabel="Help and support"
-        >
-          <Ionicons name="person-outline" size={22} color={colors.white} />
-        </Pressable>
+        <Ionicons name="person-outline" size={22} color={colors.white} />
       </View>
 
       {/* bounces: a short phone can still scroll, but the list does not bounce. */}

@@ -479,8 +479,6 @@ class StudentMessageView(APIView):
         report.touch()
         record("report.student_message", actor=request.user, target=report, request=request)
 
-        # The reporter already has the POST response. Only the staff side needs
-        # the doorbell, and it must not reach the student room.
         broadcast_report_event(report.pk, "message", include_student=False)
 
         _notify_thread(
@@ -609,9 +607,6 @@ class StaffReportStatusView(APIView):
         record("report.status_changed", actor=request.user, target=report, request=request,
                from_status=old_status, to_status=new_status)
 
-        # The reporter's composer and the staff thread both depend on the status
-        # (closed conversations cannot be replied to), so tell both sides once
-        # the change is committed.
         transaction.on_commit(lambda: broadcast_report_event(report.pk, "status"))
 
         notify(
@@ -813,8 +808,6 @@ class StaffMessageView(APIView):
         record("report.internal_note" if is_internal else "report.staff_message",
                actor=request.user, target=report, request=request)
 
-        # An internal note is staff-only; a public reply also reaches the
-        # reporter's open conversation.
         broadcast_report_event(report.pk, "message", include_student=not is_internal)
 
         if not is_internal:

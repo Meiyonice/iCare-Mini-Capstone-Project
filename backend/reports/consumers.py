@@ -1,16 +1,4 @@
-"""WebSocket consumer for one report conversation.
-
-The socket is a doorbell: it says that a thread changed, and the client reloads
-the existing REST endpoint. Message bodies, permissions and read markers never
-travel over the socket, so there is one implementation of each rule.
-
-Authentication is a first message rather than a query string, so the access
-token does not end up in URLs, proxy logs or browser history::
-
-    {"type": "authenticate", "token": "<access token>"}
-
-An unauthenticated socket is closed after ``AUTH_TIMEOUT_SECONDS``.
-"""
+"""WebSocket doorbell for one report conversation."""
 
 import asyncio
 
@@ -47,8 +35,6 @@ class ReportChatConsumer(AsyncJsonWebsocketConsumer):
 
     async def receive_json(self, content, **kwargs):
         if self.user is not None:
-            # This channel accepts no traffic after authentication. A message
-            # body is sent through the REST endpoint, never here.
             return
         if content.get("type") == "authenticate":
             await self._authenticate(content.get("token"))
@@ -66,8 +52,6 @@ class ReportChatConsumer(AsyncJsonWebsocketConsumer):
 
         self.user = user
         self._cancel_auth_timer()
-        # Staff and students join separate rooms: an internal note is broadcast
-        # to the staff room only, so it can never reach a student socket.
         group = (
             student_group(self.report_id)
             if user.role == Role.STUDENT
